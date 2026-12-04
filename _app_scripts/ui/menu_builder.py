@@ -1,10 +1,9 @@
 """Menu / toolbar builder and keyboard-shortcut infrastructure.
 
 Builds tk.Menus from the declarative registry (_app_scripts/ui/menu_registry.py),
-resolves shortcut accelerators, binds shortcuts to the root window, maintains the
-runtime key->command dispatch table, and constructs the first-row toolbar buttons
-+ search bar. The GUI factory helpers ``create_button`` and ``attach_menu_tooltip``
-live here too.
+resolves shortcut accelerators, maintains the runtime key->command dispatch
+table, and constructs the first-row toolbar buttons and search bar. The GUI
+factory helpers ``create_button`` and ``attach_menu_tooltip`` live here too.
 
 Shortcut overrides live in ``state.shortcuts.config``; the runtime shortcut
 dispatch table lives in ``state.shortcuts.dispatch``. The toolbar button widgets
@@ -288,8 +287,7 @@ def build_menu(parent_menu, items):
 # ---------------------------------------------------------------------------
 
 # Default shortcuts: {id → key_char_or_name}.
-# Single-char shortcuts are the literal character pynput returns via key.char.
-# "BackSpace" is the only special-key name currently used.
+# Printable shortcuts use their character. Named shortcuts use Tk keysyms.
 DEFAULT_SHORTCUTS = {
     # ── Playlist / Queue ──────────────────────────────────────────────────
     "view_playlist":        "p",
@@ -338,6 +336,7 @@ DEFAULT_SHORTCUTS = {
 # Human-readable display overrides for special key names
 _SHORTCUT_DISPLAY = {
     "BackSpace": "Bksp",
+    " ":         "Space",
     "space":     "Space",
     "esc":       "Esc",
     "right":     "Right",
@@ -346,6 +345,7 @@ _SHORTCUT_DISPLAY = {
     "down":      "Down",
     "tab":       "Tab",
     "enter":     "Enter",
+    "Return":   "Enter",
 }
 
 def _shortcut_display_name(key_str):
@@ -365,9 +365,6 @@ FIXED_SHORTCUTS = {
     "list_move_up":  ("up",    "Navigate List Up",     None),
     "list_move_down":("down",  "Navigate List Down",   None),
 }
-
-# Currently active bindings: {id → key_string} — used by shortcuts editor for display
-bound_shortcuts = {}
 
 def get_shortcut(item_id, default=None):
     """Return the active shortcut key for item_id.
@@ -402,39 +399,6 @@ def get_flat_registry():
     for section_items in registry.values():
         _walk(section_items)
     return flat
-
-def bind_shortcuts():
-    """Bind all registry shortcuts to root, respecting user overrides.
-
-    Safe to call multiple times — unbinds old key before binding new one.
-    Only binds items that have an 'id' with a shortcut in DEFAULT_SHORTCUTS or state.shortcuts.config.
-    Does not bind items whose shortcut has been cleared (set to "" in state.shortcuts.config).
-    """
-    flat = get_flat_registry()
-    for item_id, item in flat.items():
-        key = get_shortcut(item_id)
-
-        # Unbind previous binding for this id if key changed
-        old_key = bound_shortcuts.get(item_id)
-        if old_key and old_key != key:
-            try:
-                state.widgets.root.unbind(f"<{old_key}>")
-            except Exception:
-                pass
-            bound_shortcuts.pop(item_id, None)
-
-        if not key:
-            continue
-
-        cmd = item.get("command")
-        if not cmd:
-            continue
-
-        try:
-            state.widgets.root.bind(f"<{key}>", lambda e, c=cmd: c())
-            bound_shortcuts[item_id] = key
-        except Exception:
-            pass
 
 def rebuild_shortcut_dispatch():
     """Build the in-memory key → command dispatch table.

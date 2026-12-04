@@ -9,6 +9,7 @@ from core.game_state import state
 from _app_scripts.data import metadata_io
 from _app_scripts.file.metadata import metadata_display, metadata_fetch
 from _app_scripts.playback import cache_download
+from _app_scripts.playlists import entry_paths
 from _app_scripts.search import search as search_ops
 from _app_scripts.theme import source_preferences as sources
 
@@ -203,6 +204,24 @@ def test_file_map_rebuild_keeps_shared_anime_search_results(catalog):
     ]
 
 
+def test_search_prefers_the_linked_anime_over_its_provider_placeholder(catalog):
+    state.metadata.file_metadata["123"]["animethemes_id"] = 42
+    state.metadata.file_metadata["ANIMETHEMES:42"] = {
+        "animethemes_id": 42,
+        "themes": {"ED2": {"1": {RED: {"resolution": 1080}}}},
+    }
+    state.metadata.anime_metadata["ANIMETHEMES:42"] = {
+        "title": "Banana Fish", "songs": [{"slug": "ED2", "title": "RED", "artist": ["Survive Said The Prophet"]}],
+    }
+    metadata_fetch.build_filename_to_mal_map()
+
+    expected = entry_paths.make_theme_reference(RED, "123", "ED2", "1")
+    assert search_ops.search_playlist("Survive Said The Prophet") == [expected]
+    assert search_ops.get_catalog_matches("artist", "Survive Said The Prophet") == [expected]
+    old_reference = entry_paths.make_theme_reference(RED, "ANIMETHEMES:42", "ED2", "1")
+    assert metadata_fetch.get_metadata(old_reference)["title"] == "Banana Fish"
+
+
 def test_only_latest_waiting_query_runs(monkeypatch):
     started = threading.Event()
     release = threading.Event()
@@ -252,6 +271,7 @@ def test_result_waiting_for_ui_is_rejected_after_typing_or_clearing(monkeypatch,
 
 def test_artist_and_studio_index_reuses_search_and_preserves_file_ranking(catalog, monkeypatch):
     search_ops.search_playlist("banana")
+    assert not metadata_fetch._metadata_cache
     monkeypatch.setattr(metadata_fetch, "get_metadata", lambda *a, **k:
                         pytest.fail("Artist/studio lookup rescanned metadata"))
     assert metadata_display.get_filenames_from_artist("King Gnu") == sorted([MAIN, ACOUSTIC])

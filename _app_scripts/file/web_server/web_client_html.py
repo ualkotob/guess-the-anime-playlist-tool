@@ -3675,19 +3675,18 @@ HTML = r"""<!DOCTYPE html>
     let _timerLastTs   = null;
     if (playerName) showQuestionBox();
 
-    /* ── Populate player name datalist for autocomplete ── */
-    (function loadPlayerNames() {
-      fetch('/player_names').then(r => r.json()).then(names => {
-        const dl = document.getElementById('player-names-list');
-        if (!dl) return;
-        dl.innerHTML = '';
-        names.forEach(n => {
-          const opt = document.createElement('option');
-          opt.value = n;
-          dl.appendChild(opt);
-        });
-      }).catch(() => {});
-    })();
+    socket.on('player_names', names => {
+      const dl = document.getElementById('player-names-list');
+      if (!dl || !Array.isArray(names)) return;
+      if (names.length === dl.options.length && names.every((name, i) => name === dl.options[i].value)) return;
+      const options = document.createDocumentFragment();
+      names.forEach(name => {
+        const opt = document.createElement('option');
+        opt.value = name;
+        options.appendChild(opt);
+      });
+      dl.replaceChildren(options);
+    });
 
     /* ── Name management ── */
     function _toggleHostPwField() {
@@ -6806,6 +6805,7 @@ HTML = r"""<!DOCTYPE html>
       _ctrlDiffListOpen = false;
       _ctrlAutoBonusListOpen = false;
       _ctrlDirListOpen = false;
+      _ctrlDirThemeView = null;
       _ctrlBuzzSoundListOpen = false;
       _ctrlBuzzerTimerListOpen = false;
       _ctrlRulesListOpen = false;
@@ -7103,6 +7103,8 @@ HTML = r"""<!DOCTYPE html>
     let _scLastData    = null; // most recent scores_update payload
     let _scOptimisticUntil = 0;       // timestamp — ignore incoming renders until this time
     let _scOptimisticPlayers = null;  // snapshot of _scPlayers after last optimistic op
+    let _scDeferredScores = null;
+    let _scScoreSyncTimer = null;
     let _scTeamNames   = [];   // cached team name list for autocomplete
     let _scPlayerTeams = {};   // player name -> team display name; shields UI from scoreboard row ids
     let _scDraggedPlayer = ''; // player row currently being dragged to a team header
@@ -7469,6 +7471,8 @@ HTML = r"""<!DOCTYPE html>
       });
       document.querySelectorAll('.sc-row-dragging').forEach(el => el.classList.remove('sc-row-dragging'));
       _scDraggedPlayer = '';
+      // A drop can start a new team edit in the same event.
+      setTimeout(_scApplyDeferredScores, 0);
     }
     function _scEnablePlayerTeamDrag(row, player) {
       if (!_isHost || !row || !player || !player.name) return;
@@ -7904,14 +7908,33 @@ HTML = r"""<!DOCTYPE html>
       });
     }
 
-    /**
-     * Always render when visible. Cache data when hidden so toggling shows fresh state.
-     */
-    function _scPatchOrRender(data) {
-      if (!data) return;
-      _scLastData = data;          // always cache latest data
-      if (_scViewOpen) _scRender(data);
+    function _scApplyDeferredScores() {
+      clearTimeout(_scScoreSyncTimer);
+      _scScoreSyncTimer = null;
+      if (!_scDeferredScores) return;
+
+      const wait = _scOptimisticUntil - Date.now();
+      if (_scOptimisticPlayers && wait > 0) {
+        _scScoreSyncTimer = setTimeout(_scApplyDeferredScores, wait);
+        return;
+      }
+      if (_scIsScoreboardEditing()) return;
+
+      _scLastData = _scDeferredScores;
+      _scDeferredScores = null;
+      _scOptimisticUntil = 0;
+      _scOptimisticPlayers = null;
+      const view = document.getElementById('scoreboard-view');
+      if (_scViewOpen || (view && view.style.display !== 'none' && view.style.display !== '')) {
+        _scViewOpen = true;
+        _scRender(_scLastData);
+      }
+      _scApplyViewState();
     }
+    document.getElementById('sc-players').addEventListener('focusout', () => {
+      // Wait for the field's commit handler and any resulting focus change.
+      setTimeout(_scApplyDeferredScores, 0);
+    });
 
     function _scUpdateAllPendingLabels() {
       document.querySelectorAll('.sc-pending-lbl').forEach(el => {
@@ -8202,12 +8225,13 @@ HTML = r"""<!DOCTYPE html>
     }
 
     socket.on('scores_update', data => {
-      if (data && data.auto_send !== undefined)
+      if (!data) return;
+      if (data.auto_send !== undefined)
         _scLoadPrefs(data.auto_send, data.delay_together, data.commit_delay, data.score_font, data.name_font, data.player_sort);
 
       if (_scArchiveBusy) {
         const now = Date.now();
-        const playersCount = (data && Array.isArray(data.players)) ? data.players.length : -1;
+        const playersCount = Array.isArray(data.players) ? data.players.length : -1;
         const elapsed = now - (_scArchiveRequestedAt || now);
         if (playersCount === 0 && (elapsed > 500 || _scArchivePreCount > 0)) {
           _scSetArchiveBusy(false);
@@ -8221,7 +8245,7 @@ HTML = r"""<!DOCTYPE html>
       //   b) the 5-second hard timeout expires.
       if (Date.now() < _scOptimisticUntil && _scOptimisticPlayers) {
         const sp = _scOptimisticPlayers;
-        const dp = data && data.players;
+        const dp = data.players;
         // Order-independent match (by unique player name): the rendered list is
         // reordered per the active sort mode, so the server's sheet-order list
         // can't be compared position-by-position.
@@ -8229,29 +8253,22 @@ HTML = r"""<!DOCTYPE html>
         const matches = dp && dp.length === sp.length &&
           sp.every(op => { const d = dmap.get(op.name); return d && d.score === op.score && _scDisplayTeam(d) === _scDisplayTeam(op); });
         // Always cache prefs/structure fields
-        if (_scLastData && data) {
+        if (_scLastData) {
           _scLastData.auto_send      = data.auto_send;
           _scLastData.delay_together = data.delay_together;
           _scLastData.commit_delay   = data.commit_delay;
           _scLastData.score_font     = data.score_font;
           _scLastData.name_font      = data.name_font;
           _scLastData.delta_buttons  = data.delta_buttons;
-        } else if (!_scLastData) {
-          _scLastData = data;
         }
-        if (!matches) return; // server hasn't caught up yet
-        // Server confirmed our change — release lock early
-        _scOptimisticUntil = 0;
-        _scOptimisticPlayers = null;
+        if (matches) {
+          // Server confirmed our change — release lock early.
+          _scOptimisticUntil = 0;
+          _scOptimisticPlayers = null;
+        }
       }
-      _scLastData = data;
-      // Render whenever the scoreboard div is actually visible, unless an edit field has focus.
-      const sv = document.getElementById('scoreboard-view');
-      if (_scViewOpen || (sv && sv.style.display !== 'none' && sv.style.display !== '')) {
-        if (!_scViewOpen) _scViewOpen = true; // re-sync state if DOM is ahead
-        if (!_scIsScoreboardEditing()) _scRender(data);
-      }
-      _scApplyViewState();
+      _scDeferredScores = data;
+      _scApplyDeferredScores();
     });
 
     socket.on('teams_update', data => {
@@ -8563,7 +8580,7 @@ HTML = r"""<!DOCTYPE html>
       return out;
     }
 
-    function _ctrlBuildSearchRow(r, index) {
+    function _ctrlBuildSearchRow(r, index, query = _ctrlSearchQuery) {
       const row = document.createElement('div');
       row.className = 'ctrl-popup-item';
       row.title = r.filename;
@@ -8572,7 +8589,7 @@ HTML = r"""<!DOCTYPE html>
       const titleEn = String(r.title_en || '').trim();
       const titleJp = String(r.title_jp || '').trim();
       const titleFallback = String(r.title || '').trim();
-      const qLower = _ctrlSearchQuery.toLowerCase();
+      const qLower = query.toLowerCase();
       const enMatch = !!(qLower && titleEn && titleEn.toLowerCase().includes(qLower));
       const jpMatch = !!(qLower && titleJp && titleJp.toLowerCase().includes(qLower));
       const fnMatch = !!(qLower && r.filename && r.filename.toLowerCase().includes(qLower));
@@ -8597,8 +8614,6 @@ HTML = r"""<!DOCTYPE html>
       const metaParts = [seasonText, formatText, studioText].filter(Boolean);
       const metaText = metaParts.join(' | ');
 
-      const actionId = _themeActionRegister(r.filename, labelText);
-
       const textCol = document.createElement('div');
       textCol.className = 'ctrl-popup-search-text';
       const lineSong = document.createElement('div');
@@ -8606,13 +8621,13 @@ HTML = r"""<!DOCTYPE html>
       const favHtml = r.favorited
         ? '<span class="mt-fav-mark leading" title="Favorite" aria-label="Favorite">♥</span> '
         : '';
-      lineSong.innerHTML = favHtml + _ctrlHighlightSearchText(topText, _ctrlSearchQuery);
+      lineSong.innerHTML = favHtml + _ctrlHighlightSearchText(topText, query);
       const lineArtist = document.createElement('div');
       lineArtist.className = 'ctrl-popup-search-line artist';
-      lineArtist.innerHTML = _ctrlHighlightSearchText(songByText, _ctrlSearchQuery);
+      lineArtist.innerHTML = _ctrlHighlightSearchText(songByText, query);
       const lineMeta = document.createElement('div');
       lineMeta.className = 'ctrl-popup-search-line meta';
-      let metaHtml = _ctrlHighlightSearchText(metaText, _ctrlSearchQuery);
+      let metaHtml = _ctrlHighlightSearchText(metaText, query);
       if (r.plays > 0 || r.lightning_plays > 0) metaHtml += ' <span class="mt-plays">Theme Plays: ' + r.plays + 'x' + (r.plays_ago != null ? ' (' + r.plays_ago + ' ago)' : '') + (r.lightning_plays ? ' (' + r.lightning_plays + ' L)' : '') + '</span>';
       if (r.series_plays > 0 || r.series_lightning_plays > 0) metaHtml += ' <span class="mt-plays">Series Plays: ' + r.series_plays + 'x' + (r.series_plays_ago != null ? ' (' + r.series_plays_ago + ' ago)' : '') + (r.series_lightning_plays ? ' (' + r.series_lightning_plays + ' L)' : '') + '</span>';
       lineMeta.innerHTML = metaHtml;
@@ -8622,7 +8637,7 @@ HTML = r"""<!DOCTYPE html>
 
       row.appendChild(textCol);
 
-      row.onclick = () => _openThemeActionPrompt(actionId);
+      row.onclick = () => _openThemeActionPrompt(_themeActionRegister(r.filename, labelText));
 
       return row;
     }
@@ -8678,9 +8693,10 @@ HTML = r"""<!DOCTYPE html>
 
     // ── Directory browser ──
     let _ctrlDirListOpen = false;
-    let _ctrlDirStatType = null;   // e.g. 'artist'
-    let _ctrlDirGroupLabel = null; // e.g. 'Yuki Kajiura'
-    let _ctrlDirGroupFiles = [];   // filenames for level-3 back navigation
+    let _ctrlDirStatType = null;
+    let _ctrlDirGroupLabel = null;
+    let _ctrlDirThemeView = null;
+    let _ctrlDirRequestId = 0;
 
     const _CTRL_DIR_LS_KEY = 'ctrl_dir_pos';
     function _ctrlDirSavePos(statType, groupLabel) {
@@ -8756,6 +8772,32 @@ HTML = r"""<!DOCTYPE html>
       return _ctrlDirDisplayLabel(entry) || 'Directory';
     }
 
+    function _ctrlOpenDirectoryThemes(statType, groupLabel) {
+      _ctrlDirStatType = statType;
+      _ctrlDirGroupLabel = groupLabel;
+      _ctrlDirSavePos(statType, groupLabel);
+      const title = document.getElementById('ctrl-list-popup-title');
+      const list = document.getElementById('ctrl-list-popup-list');
+      title.textContent = groupLabel + ' — Loading…';
+      list.innerHTML = '<div style="padding:8px;color:#556;font-size:0.85em">Loading…</div>';
+      list.scrollTop = 0;
+      _ctrlDirThemeView = {id: ++_ctrlDirRequestId, statType, groupLabel, offset: 0, pending: false};
+      _ctrlLoadDirectoryThemePage(_ctrlDirThemeView);
+    }
+
+    function _ctrlLoadDirectoryThemePage(view) {
+      if (_ctrlDirThemeView !== view || view.pending) return;
+      view.pending = true;
+      if (view.moreButton) {
+        view.moreButton.disabled = true;
+        view.moreButton.textContent = 'Loading…';
+      }
+      socket.emit('host_action', {
+        action: 'get_directory_themes', stat_type: view.statType, group_label: view.groupLabel,
+        request_id: view.id, offset: view.offset
+      });
+    }
+
     function _ctrlToggleDirectoryList() {
       const opening = !_ctrlDirListOpen;
       _ctrlCloseAllLists();
@@ -8766,21 +8808,16 @@ HTML = r"""<!DOCTYPE html>
           // Restore to last-used stat type (or group if one was open)
           _ctrlDirStatType = saved.statType;
           _ctrlDirGroupLabel = saved.groupLabel || null;
-          // For a restored playlist+sort, the group is the playlist itself, so
-          // title with the playlist name; otherwise use the stat-type label.
-          const statLabel = (saved.groupLabel && _ctrlPlaylistScopeFromKey(saved.statType))
-            ? saved.groupLabel
-            : _ctrlDirStatLabelForKey(saved.statType);
+          const statLabel = saved.groupLabel || _ctrlDirStatLabelForKey(saved.statType);
           _ctrlListPopupOpen(statLabel + ' — Loading…', 'dir_type');
-          const list = document.getElementById('ctrl-list-popup-list');
-          if (list) list.innerHTML = '<div style="padding:8px;color:#556;font-size:0.85em">Loading…</div>';
           if (saved.groupLabel) {
-            socket.emit('host_action', {action: 'get_directory_themes', stat_type: saved.statType, group_label: saved.groupLabel});
+            _ctrlOpenDirectoryThemes(saved.statType, saved.groupLabel);
           } else {
             socket.emit('host_action', {action: 'get_directory_groups', stat_type: saved.statType});
           }
         } else {
           _ctrlDirStatType = null;
+          _ctrlDirGroupLabel = null;
           _ctrlListPopupOpen('Directory', 'dir_type');
           _ctrlRenderDirStatTypes();
         }
@@ -8871,20 +8908,14 @@ HTML = r"""<!DOCTYPE html>
         el.className = 'ctrl-popup-item';
         el.textContent = opt.label;
         el.onclick = () => {
-          const fullKey = 'playlist_' + scope + '_' + opt.mode;
-          _ctrlDirStatType = fullKey;
-          _ctrlDirGroupLabel = name;
-          _ctrlDirSavePos(fullKey, name);
-          if (titleEl) titleEl.textContent = _ctrlEscapeHtml(name) + ' — Loading…';
-          list.innerHTML = '<div style="padding:8px;color:#556;font-size:0.85em">Loading…</div>';
-          socket.emit('host_action', {action: 'get_directory_themes', stat_type: fullKey, group_label: name});
+          _ctrlOpenDirectoryThemes('playlist_' + scope + '_' + opt.mode, name);
         };
         list.appendChild(el);
       });
     }
 
     socket.on('directory_groups', data => {
-      if (!_ctrlDirListOpen) return;
+      if (!_ctrlDirListOpen || _ctrlDirGroupLabel !== null || data.stat_type !== _ctrlDirStatType) return;
       const list = document.getElementById('ctrl-list-popup-list');
       if (!list) return;
       list.innerHTML = '';
@@ -8926,62 +8957,97 @@ HTML = r"""<!DOCTYPE html>
             _ctrlShowPlaylistSortMenu(_scope, g.label);
             return;
           }
-          _ctrlDirGroupLabel = g.label;
-          _ctrlDirSavePos(data.stat_type, g.label);
-          if (titleEl) titleEl.textContent = _ctrlEscapeHtml(g.label) + ' — Loading…';
-          list.innerHTML = '<div style="padding:8px;color:#556;font-size:0.85em">Loading…</div>';
-          socket.emit('host_action', {action: 'get_directory_themes', stat_type: _ctrlDirStatType, group_label: g.label});
+          _ctrlOpenDirectoryThemes(data.stat_type, g.label);
         };
         list.appendChild(el);
       });
     });
 
-    socket.on('directory_themes', data => {
-      if (!_ctrlDirListOpen) return;
-      const list = document.getElementById('ctrl-list-popup-list');
-      if (!list) return;
+    function _ctrlRenderDirectoryThemeHeader(list, view, total) {
       const box = document.getElementById('ctrl-list-popup-box');
       if (box) box.classList.add('search-mode');
       list.innerHTML = '';
-      const titleEl = document.getElementById('ctrl-list-popup-title');
-      const groupLabel = data.group_label || _ctrlDirGroupLabel || '';
-      const _plScope = _ctrlPlaylistScopeFromKey(data.stat_type);
-      const statLabel = _ctrlDirStatLabelForKey(data.stat_type);
-      const results = Array.isArray(data.results) ? data.results : [];
-      if (titleEl) titleEl.textContent = _ctrlEscapeHtml(groupLabel) + ' (' + results.length + ')';
+      const title = document.getElementById('ctrl-list-popup-title');
+      const {statType, groupLabel} = view;
+      const scope = _ctrlPlaylistScopeFromKey(statType);
+      const statLabel = _ctrlDirStatLabelForKey(statType);
+      title.textContent = total === null ? groupLabel : groupLabel + ' (' + total + ')';
       // Back button → playlist sort menu (playlists) or group list (everything else).
       const back = document.createElement('div');
       back.className = 'ctrl-popup-item-back';
-      back.innerHTML = '&#x2190; ' + _ctrlEscapeHtml(_plScope ? groupLabel : statLabel);
+      back.textContent = '← ' + (scope ? groupLabel : statLabel);
       back.onclick = () => {
+        _ctrlDirThemeView = null;
         if (box) box.classList.remove('search-mode');
-        if (_plScope) {
-          // Return to this playlist's sort menu.
-          _ctrlDirStatType = 'playlist_' + _plScope;
-          _ctrlDirSavePos('playlist_' + _plScope, null);
-          _ctrlShowPlaylistSortMenu(_plScope, groupLabel);
+        if (scope) {
+          _ctrlDirStatType = 'playlist_' + scope;
+          _ctrlDirSavePos(_ctrlDirStatType, null);
+          _ctrlShowPlaylistSortMenu(scope, groupLabel);
           return;
         }
         _ctrlDirGroupLabel = null;
-        _ctrlDirSavePos(data.stat_type, null);
-        if (titleEl) titleEl.textContent = statLabel + ' — Loading…';
+        _ctrlDirSavePos(statType, null);
+        title.textContent = statLabel + ' — Loading…';
         list.innerHTML = '<div style="padding:8px;color:#556;font-size:0.85em">Loading…</div>';
-        socket.emit('host_action', {action: 'get_directory_groups', stat_type: data.stat_type});
+        socket.emit('host_action', {action: 'get_directory_groups', stat_type: statType});
       };
       list.appendChild(back);
       const divEl = document.createElement('div'); divEl.className = 'ctrl-popup-divider'; list.appendChild(divEl);
-      if (!results.length) {
+    }
+
+    socket.on('directory_themes', data => {
+      const view = _ctrlDirThemeView;
+      const page = data.page;
+      if (!view || !view.pending || !page || page.request_id !== view.id || page.offset !== view.offset) return;
+      const list = document.getElementById('ctrl-list-popup-list');
+      view.pending = false;
+      view.moreButton?.parentElement?.remove();
+      view.moreButton = null;
+      view.error = page.error;
+      if (page.offset === 0) _ctrlRenderDirectoryThemeHeader(list, view, page.error ? null : page.total);
+      const results = Array.isArray(data.results) ? data.results : [];
+      if (!page.total && !page.error) {
         const empty = document.createElement('div');
         empty.style.cssText = 'padding:8px;color:#556;font-size:0.85em';
         empty.textContent = 'No themes found';
         list.appendChild(empty);
         return;
       }
-      // Re-use search row builder — set query to empty so no highlighting
-      const savedQuery = _ctrlSearchQuery;
-      _ctrlSearchQuery = '';
-      results.forEach((r, i) => list.appendChild(_ctrlBuildSearchRow(r, i)));
-      _ctrlSearchQuery = savedQuery;
+
+      const fragment = document.createDocumentFragment();
+      results.forEach((row, i) => fragment.appendChild(_ctrlBuildSearchRow(row, page.offset + i, '')));
+      list.appendChild(fragment);
+      view.offset += results.length;
+      if (page.error || view.offset < page.total) {
+        const wrap = document.createElement('div');
+        wrap.className = 'ctrl-search-more-wrap';
+        wrap.style.cssText = 'display:flex;justify-content:center;padding:8px 0 4px;';
+        const button = document.createElement('button');
+        button.className = 'ctrl-popup-item-add';
+        button.style.cssText = 'font-size:0.85em;padding:4px 10px;';
+        button.textContent = page.error === 'reload' ? 'Reload themes'
+          : page.error ? 'Retry loading themes' : 'Load more themes';
+        button.onclick = () => {
+          if (page.error === 'reload') _ctrlOpenDirectoryThemes(view.statType, view.groupLabel);
+          else _ctrlLoadDirectoryThemePage(view);
+        };
+        view.moreButton = button;
+        wrap.appendChild(button);
+        list.appendChild(wrap);
+      }
+    });
+
+    document.getElementById('ctrl-list-popup-list').addEventListener('scroll', event => {
+      const view = _ctrlDirThemeView;
+      const list = event.currentTarget;
+      if (view?.moreButton && !view.error && list.scrollHeight - list.scrollTop - list.clientHeight < 200) {
+        _ctrlLoadDirectoryThemePage(view);
+      }
+    });
+
+    socket.on('host_granted', () => {
+      const view = _ctrlDirThemeView;
+      if (view) _ctrlOpenDirectoryThemes(view.statType, view.groupLabel);
     });
 
     // ── Lightning settings preset selector ───────────────────────────────────

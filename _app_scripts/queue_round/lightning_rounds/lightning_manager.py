@@ -460,6 +460,32 @@ def get_light_round_time():
 # active overlay, restores mpv state (mismatch hook, original video track,
 # audio mute), and resets the cross-cutting round state to its defaults.
 # ---------------------------------------------------------------------------
+def _prepare_fixed_answer_playback(fixed_round):
+    """Position an answer before unmuting; let an on-cue theme keep playing."""
+    if not fixed_round:
+        return
+    player = state.widgets.player
+    target_ms = None
+    tolerance_ms = 500
+    if streaming.currently_streaming:
+        if fixed_round.get("clip_for_answer") and state.lightning.stream_start_time is not None:
+            if fixed_round.get("clip_replay_for_answer"):
+                target_ms = round((fixed_round.get("clip_start_time") or 0) * 1000)
+            else:
+                target_ms = round((state.lightning.stream_start_time + state.lightning.light_round_length) * 1000)
+                tolerance_ms = 2000
+    elif (fixed_round.get("start_time") is not None
+          and fixed_round.get("type") not in ("regular", "reveal", "blind", "song")
+          and not fixed_round.get("clip_for_answer")):
+        target_ms = round(fixed_round["start_time"] * 1000)
+    if target_ms is None:
+        return
+    if abs(player.get_time() - target_ms) > tolerance_ms:
+        player.set_time(target_ms)
+    if not player.is_playing():
+        player.play()
+
+
 def _restore_lightning_answer_audio(new_round, fixed_current_round, disable_video_audio):
     """Restore answer audio without unnecessarily replacing an answer clip."""
     keep_answer_clip = bool(
@@ -467,6 +493,8 @@ def _restore_lightning_answer_audio(new_round, fixed_current_round, disable_vide
         and fixed_current_round
         and fixed_current_round.get("clip_for_answer")
     )
+    if not new_round:
+        _prepare_fixed_answer_playback(fixed_current_round)
     if not keep_answer_clip:
         streaming.stop_stream(restore=not new_round)
 
@@ -942,37 +970,13 @@ def update_light_round(time):
                             # Correct answer shown via highlighted MC overlay; show header only
                             _ans_header = (state.lightning.fixed_current_round or {}).get("answer_header", "")
                             if _ans_header:
-                                osd_text.top_info(_ans_header, width_max=max_width_size)
+                                osd_text.top_info(_ans_header, width_max=max_width_size, wrap=True)
                         else:
                             _ans_header = (state.lightning.fixed_current_round or {}).get("answer_header", "")
                             _ans_display = f"{_ans_header}:\n{trivia_answer}" if _ans_header else trivia_answer
-                            osd_text.top_info(_ans_display, width_max=max_width_size)
+                            osd_text.top_info(_ans_display, width_max=max_width_size, wrap=True)
                     if image_answer_source:
                         osd_text.top_info(image_answer_source, width_max=max_width_size)
-                    # For clip_for_answer rounds the stream keeps playing during the answer phase.
-                    # If clip_replay_for_answer is set, seek back to clip_start_time (or 0) to
-                    # replay the clip from the beginning. Otherwise seek forward to where the
-                    # answer portion starts (stream_start_time + round_length).
-                    if (state.lightning.fixed_current_round and state.lightning.fixed_current_round.get("clip_for_answer")
-                            and state.lightning.stream_start_time is not None):
-                        if state.lightning.fixed_current_round.get("clip_replay_for_answer"):
-                            _replay_target_sec = state.lightning.fixed_current_round.get("clip_start_time") or 0
-                            state.widgets.player.set_time(round(_replay_target_sec * 1000))
-                            state.widgets.player.play()
-                        else:
-                            _clip_answer_target_ms = int((state.lightning.stream_start_time + state.lightning.light_round_length) * 1000)
-                            if abs(state.widgets.player.get_time() - _clip_answer_target_ms) > 2000:
-                                state.widgets.player.set_time(_clip_answer_target_ms)
-                    # For fixed rounds where start_time means the theme's answer entry point
-                    # (i.e. non-regular/peek/blind/song types), seek the theme to start_time and unmute
-                    # so the theme plays during the answer phase regardless of where Player currently is.
-                    _seek_types = ["regular", "reveal", "blind", "song"]
-                    if (state.lightning.fixed_current_round and state.lightning.fixed_current_round.get("start_time") is not None
-                            and state.lightning.fixed_current_round.get("type") not in _seek_types
-                            and not state.lightning.fixed_current_round.get("clip_for_answer")):
-                        state.widgets.player.set_time(round(state.lightning.fixed_current_round["start_time"] * 1000))
-                        state.widgets.player.play()
-                        audio_toggles.toggle_mute(False, True)
                 if not state.lightning.light_mode or (state.lightning.fixed_lightning_round_playlist_data and state.lightning.fixed_lightning_round_playlist_data.get("current_index") == state.lightning.fixed_lightning_round_playlist_data.get("round_count") - 1):
                     start_str = "end"
                 osd_text.set_countdown(start_str + " in..." + str(round(state.lightning.light_round_answer_length - _answer_elapsed)))
@@ -1264,71 +1268,59 @@ def update_light_round(time):
                     allowed_blind_modes = allowed_blind_modes or [m for m in blind_modes if m != 'mismatch']
                     blind_mode = random.choice(allowed_blind_modes)
                 if blind_mode == "mismatch":
-                    # Explicitly init the round here — the mismatch seek moves the
-                    # player past position 1s so the normal time < 1 gate won't fire.
-                    if not state.lightning.light_round_started:
-                        state.lightning.light_round_started = True
-                        progress_overlay_ops.set_progress_overlay(0, state.lightning.light_round_length * 100)
-                    # Mute the player directly (not toggle_mute — that triggers background music)
-                    # so the theme audio doesn't play from position 0 while we load the
-                    # mismatch video and seek to light_round_start_time.
-                    state.widgets.player.audio_set_mute(True)
+                    # Keep the round paused and disarmed while the decoy is picked.
+                    # The shared startup seek must wait until the video is attached.
+                    state.lightning.light_round_started = False
+                    player = state.widgets.player
+                    player.pause()
+                    progress_overlay_ops.set_progress_overlay(0, state.lightning.light_round_length * 100)
+                    round_token = round_start_guard.capture()
+
                     def _start_mismatch_after_theme(theme_path):
-                        if state.playback.currently_playing.get("filename") != _cur_fn:
-                            state.widgets.player.audio_set_mute(False)
-                            return
-                        if not theme_path:
-                            state.widgets.player.audio_set_mute(False)
-                            return
-                        # Add the mismatch video as an external track on the main player.
-                        # Stay paused through video-add AND the seek so mpv's internal
-                        # sync operations don't interrupt the audio pipeline.
-                        try:
-                            mismatch_round._mismatch_orig_vid = state.widgets.player._p.vid
-                            _was_paused = state.widgets.player._p.pause
-                            if not _was_paused:
-                                state.widgets.player._p.pause = True
-                            state.widgets.player._p.command('video-add', theme_path, 'select')
-                            # Seek to round start while still paused — no audio disruption
+                        if theme_path:
                             try:
-                                state.widgets.player._p.seek(float(state.lightning.light_round_start_time), 'absolute')
-                            except Exception:
-                                pass
-                            # Find the newly added external video track ID
-                            mismatch_round._mismatch_vid_track_id = None
-                            try:
-                                tracks = state.widgets.player._p.track_list or []
-                                ext_vids = [t for t in tracks if t.get('type') == 'video' and t.get('external')]
-                                if ext_vids:
-                                    mismatch_round._mismatch_vid_track_id = ext_vids[-1].get('id')
-                            except Exception:
-                                pass
-                            # Keep the startup blind in place until mpv emits
-                            # playback-restart for this selected external track.
-                            # Track selection is synchronous, but first-frame
-                            # decoding is not; uncovering here leaked the
-                            # original theme video for a moment.
-                            mismatch_round._mismatch_active = True
-                            mismatch_round._mismatch_reveal_pending = True
-                            # Always unpause — we want the round playing regardless of initial state
-                            state.widgets.player._p.pause = False
-                        except Exception as e:
-                            print(f"[mismatch] exception in video-add block: {e}")
-                            state.widgets.player.audio_set_mute(False)
-                            return
-                        # Unmute now that we're at the right position with the right video
-                        state.widgets.player.audio_set_mute(False)
-                        audio_toggles.set_volume(state.controls.volume_level)
-                        overlay_primitives.spawn_pulsating_music_note()
-                        osd_text.top_info("MISMATCHED VISUALS")
-                        osd_text.bottom_info("GUESS BY MUSIC ONLY")
-                        update_light_round_number()
-                    _cur_fn = state.playback.currently_playing.get("filename")
+                                original_vid = player._p.vid
+                                player._p.command('video-add', theme_path, 'select')
+                            except Exception as e:
+                                print(f"[mismatch] could not add decoy video: {e}")
+                            else:
+                                mismatch_round._mismatch_orig_vid = original_vid
+                                mismatch_round._mismatch_active = True
+                                mismatch_round._mismatch_reveal_pending = True
+                                try:
+                                    tracks = player._p.track_list or []
+                                    mismatch_round._mismatch_vid_track_id = next(
+                                        (track.get('id') for track in reversed(tracks)
+                                         if track.get('type') == 'video' and track.get('external')),
+                                        None,
+                                    )
+                                except Exception:
+                                    mismatch_round._mismatch_vid_track_id = None
+
+                        target_ms = round(float(state.lightning.light_round_start_time) * 1000)
+                        if not player.seek_startup_audio(target_ms):
+                            player.set_time(target_ms)
+                        state.lightning.light_round_started = True
+                        player.play()
+                        if mismatch_round._mismatch_active:
+                            audio_toggles.set_volume(state.controls.volume_level)
+                            overlay_primitives.spawn_pulsating_music_note()
+                            osd_text.top_info("MISMATCHED VISUALS")
+                            osd_text.bottom_info("GUESS BY MUSIC ONLY")
+                            update_light_round_number()
+                        else:
+                            mismatch_round.mismatch_visuals = None
+
                     def _theme_worker():
-                        theme_path = state.metadata.directory_files.get(mismatch_round.get_mismatched_theme())
+                        try:
+                            theme_path = state.metadata.directory_files.get(mismatch_round.get_mismatched_theme())
+                        except Exception as e:
+                            print(f"[mismatch] could not pick decoy video: {e}")
+                            theme_path = None
                         round_start_guard.after(
-                            0, _start_mismatch_after_theme, theme_path
+                            0, _start_mismatch_after_theme, theme_path, token=round_token
                         )
+
                     threading.Thread(target=_theme_worker, daemon=True).start()
                 else:
                     if not state.lightning.fixed_current_round:
@@ -1642,8 +1634,10 @@ def update_light_round(time):
             update_light_round_number(inverse=state.lightning.character_round_answer)
         if not streaming.currently_streaming and state.lightning.light_round_started and state.lightning.light_answer_wall_start is None:
             #only if not already at time (skip during answer phase — answer seek may target an earlier position)
-            if state.lightning.light_round_start_time is not None and state.seek.projected_player_time < round(float(state.lightning.light_round_start_time) * 1000):
-                state.widgets.player.set_time(round(float(state.lightning.light_round_start_time) * 1000))
+            if state.lightning.light_round_start_time is not None:
+                target_ms = round(float(state.lightning.light_round_start_time) * 1000)
+                if not state.widgets.player.seek_startup_audio(target_ms) and state.seek.projected_player_time < target_ms:
+                    state.widgets.player.set_time(target_ms)
 
 # =========================================
 #       *LIGHTNING QUEUE DISPATCHER

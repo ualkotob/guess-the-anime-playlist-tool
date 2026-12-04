@@ -7,7 +7,7 @@ from _app_scripts.file import session_end
 
 class _Root:
     def winfo_rgb(self, _color):
-        return 0, 0, 0
+        return (65535, 65535, 65535) if _color == "white" else (0, 0, 0)
 
 
 class _Player:
@@ -25,28 +25,11 @@ class _Font:
         return ImageFont.load_default().getmask(text)
 
 
-@pytest.mark.parametrize("first_plays", [None, 0, 1, 23])
-def test_end_screen_uses_regular_font_on_every_machine(monkeypatch, first_plays):
-    narrow_requests = []
-    rendered_text = []
-
-    original_text = session_end.ImageDraw.ImageDraw.text
-
-    def draw_text(draw, xy, text, *args, **kwargs):
-        rendered_text.append(text)
-        return original_text(draw, xy, text, *args, **kwargs)
-
-    monkeypatch.setattr(session_end.ImageDraw.ImageDraw, "text", draw_text)
-    monkeypatch.setattr(session_end, "_get_first_time_plays", lambda: first_plays)
-
-    def get_font(_size, *, bold, narrow):
-        del bold
-        narrow_requests.append(narrow)
-        return _Font()
-
+@pytest.fixture
+def end_screen(monkeypatch):
     monkeypatch.setattr(session_end.state.widgets, "root", _Root())
     monkeypatch.setattr(session_end.state.widgets, "player", _Player())
-    monkeypatch.setattr(session_end.osd_text, "_get_ass_font", get_font)
+    monkeypatch.setattr(session_end, "_get_first_time_plays", lambda: None)
     monkeypatch.setattr(
         session_end.session_stats,
         "get_session_summary_counts",
@@ -76,6 +59,28 @@ def test_end_screen_uses_regular_font_on_every_machine(monkeypatch, first_plays)
     monkeypatch.setattr(session_end.state.colors, "OVERLAY_BACKGROUND_COLOR", "black")
     monkeypatch.setattr(session_end.state.colors, "OVERLAY_TEXT_COLOR", "white")
 
+
+@pytest.mark.parametrize("first_plays", [None, 0, 1, 23])
+def test_end_screen_uses_regular_font_on_every_machine(monkeypatch, end_screen, first_plays):
+    narrow_requests = []
+    rendered_text = []
+
+    original_text = session_end.ImageDraw.ImageDraw.text
+
+    def draw_text(draw, xy, text, *args, **kwargs):
+        rendered_text.append(text)
+        return original_text(draw, xy, text, *args, **kwargs)
+
+    monkeypatch.setattr(session_end.ImageDraw.ImageDraw, "text", draw_text)
+    monkeypatch.setattr(session_end, "_get_first_time_plays", lambda: first_plays)
+
+    def get_font(_size, *, bold, narrow):
+        del bold
+        narrow_requests.append(narrow)
+        return _Font()
+
+    monkeypatch.setattr(session_end.osd_text, "_get_ass_font", get_font)
+
     assert session_end._end_msg_build_canvas(0) is not None
     assert narrow_requests
     assert not any(narrow_requests)
@@ -85,6 +90,53 @@ def test_end_screen_uses_regular_font_on_every_machine(monkeypatch, first_plays)
     else:
         suffix = "S" if first_plays != 1 else ""
         assert first_play_lines == [f"{first_plays} FIRST-TIME PLAY{suffix}"]
+
+
+@pytest.mark.parametrize("osd_size", [(1280, 720), (1920, 1080), (2560, 1440)])
+def test_anniversary_message_renders_centered_color_emoji(monkeypatch, end_screen, osd_size):
+    if session_end._get_end_message_emoji_font(95) is None:
+        pytest.skip("Windows emoji fonts unavailable")
+    if session_end.osd_text._get_ass_font(95) is None:
+        pytest.skip("Windows Arial fonts unavailable")
+
+    player = session_end.state.widgets.player._p
+    player.osd_width, player.osd_height = osd_size
+    monkeypatch.setattr(session_end.state.config, "end_session_txt", r"THANKS FOR\n2 YEARS! 🎉")
+    drawn = []
+    original_text = session_end.ImageDraw.ImageDraw.text
+
+    def draw_text(draw, xy, text, *args, **kwargs):
+        drawn.append((xy, text, kwargs))
+        return original_text(draw, xy, text, *args, **kwargs)
+
+    monkeypatch.setattr(session_end.ImageDraw.ImageDraw, "text", draw_text)
+    canvas = session_end._end_msg_build_canvas(0)
+
+    assert canvas.size == osd_size
+    assert [item[1] for item in drawn[:3]] == ["THANKS FOR", "2 YEARS! ", "🎉"]
+    (text_xy, _, text_style), (emoji_xy, _, emoji_style) = drawn[1:3]
+    text_font, emoji_font = text_style["font"], emoji_style["font"]
+    assert emoji_style["embedded_color"] is True
+    assert emoji_font is not text_font
+    assert emoji_xy[0] == pytest.approx(text_xy[0] + text_font.getlength("2 YEARS! "))
+    assert text_xy[1] + text_font.getmetrics()[0] == emoji_xy[1] + emoji_font.getmetrics()[0]
+
+    # Both the complete mixed-font line and the plain first line stay centered.
+    centers = [
+        drawn[0][0][0] + drawn[0][2]["font"].getlength("THANKS FOR") / 2,
+        text_xy[0] + (text_font.getlength("2 YEARS! ") + emoji_font.getlength("🎉")) / 2,
+    ]
+    assert centers[0] == pytest.approx(centers[1], abs=1)
+    sprite = session_end._end_msg_build_canvas._sprite
+    assert any(r != g or g != b for r, g, b, a in sprite.getdata() if a)
+
+
+def test_end_message_falls_back_when_emoji_font_is_unavailable(monkeypatch, end_screen):
+    monkeypatch.setattr(session_end, "_get_end_message_emoji_font", lambda _size: None)
+    monkeypatch.setattr(session_end.osd_text, "_get_ass_font", lambda *args, **kwargs: _Font())
+    monkeypatch.setattr(session_end.state.config, "end_session_txt", r"THANKS FOR\n2 YEARS! 🎉")
+
+    assert session_end._end_msg_build_canvas(0) is not None
 
 
 def _theme(filename, **extra):

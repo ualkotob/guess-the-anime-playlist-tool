@@ -209,7 +209,7 @@ def player_play(override_autoplay=False):
 
 
 def _pre_mute_incoming_lightning_media():
-    """Apply a muted lightning mode before mpv begins loading its theme.
+    """Apply the incoming lightning mode's intended mute before loading.
 
     ``set_media`` starts playback immediately.  Waiting for the lightning
     ticker to apply the mode's mute setting can therefore leak the first beat
@@ -222,9 +222,14 @@ def _pre_mute_incoming_lightning_media():
         light_mode
         and state.playback.lightning_mode_settings.get(light_mode, {}).get("muted")
     )
-    if should_mute:
-        state.controls.light_muted = True
-        state.widgets.player.audio_set_mute(True)
+    if light_mode:
+        # An audible round must explicitly discard the previous round's mute.
+        # The player's startup hold still keeps the opening silent until the
+        # random seek completes, then restores this round's requested state.
+        state.controls.light_muted = should_mute
+        state.widgets.player.audio_set_mute(
+            should_mute or state.controls.disable_video_audio
+        )
     return should_mute
 
 
@@ -232,8 +237,8 @@ def _load_incoming_media(filepath, start_seconds=None):
     """Apply the startup safety cover/audio policy before loading media.
 
     Mode-specific lightning setup still happens in ``update_light_round``.
-    This helper only establishes the invariant that a lightning theme cannot
-    begin loading before its existing blind and initial mute have been applied.
+    Apply the blind and initial mute before loading. Hold lightning audio
+    until its random seek completes; frame rounds use their own paused setup.
     """
     light_mode = state.lightning.light_mode
     queued_manual_cover = (
@@ -245,19 +250,16 @@ def _load_incoming_media(filepath, start_seconds=None):
     if light_mode:
         blind_screen.set_black_screen(True, smooth=False)
     elif queued_manual_cover:
-        pre_load_color = (
-            censors.get_image_color()
-            if blind_screen.blind_round_toggle
-            else "black"
-        )
         blind_screen.set_black_screen(
-            True, smooth=False, color=pre_load_color
+            True, smooth=False,
+            color=None if blind_screen.blind_round_toggle else "black",
         )
     _pre_mute_incoming_lightning_media()
     state.widgets.player.set_media(
         filepath,
         start_seconds=start_seconds,
         cover_video=cover_video,
+        defer_audio=bool(light_mode and light_mode != "frame"),
     )
 
 
@@ -267,7 +269,7 @@ def set_skip_direction(dir):
 
 def thread_prefetch_metadata():
     if state.config.auto_fetch_missing:
-        threading.Thread(target=metadata_fetch.pre_fetch_metadata, daemon=True).start()
+        threading.Thread(target=metadata_fetch.pre_fetch_metadata, name="prefetch-theme-metadata", daemon=True).start()
 
 
 def skip_to_lightning_answer():
@@ -455,7 +457,7 @@ def play_video(index=-1, *, explicit_file=False):  # def-time default was BLANK_
         if state.lightning.light_mode != rnd_mode:
             lightning_manager.toggle_light_mode(rnd_mode, queue=False, show_popup=False)
         if play_filename(filename):
-            state.widgets.root.after(3000, thread_prefetch_metadata)
+            round_start_guard.after(3000, thread_prefetch_metadata)
             state.widgets.root.after(1000, lightning_manager.queue_next_lightning_mode)
         metadata_display.up_next_text()
     elif state.playback.youtube_queue is not None:
@@ -585,11 +587,11 @@ def play_video(index=-1, *, explicit_file=False):  # def-time default was BLANK_
                         youtube_ui.stream_youtube(os.path.join("youtube", filename))  # Try anyway
             else:
                 if play_filename(playlist_entry, fullscreen=not same_index or state.controls.autoplay_toggle != 1):
-                    state.widgets.root.after(3000, thread_prefetch_metadata)
+                    round_start_guard.after(3000, thread_prefetch_metadata)
                     state.widgets.root.after(1000, lightning_manager.queue_next_lightning_mode)
         else:
             if play_filename(playlist_entry, fullscreen=not same_index or state.controls.autoplay_toggle != 1):
-                state.widgets.root.after(3000, thread_prefetch_metadata)
+                round_start_guard.after(3000, thread_prefetch_metadata)
                 state.widgets.root.after(1000, lightning_manager.queue_next_lightning_mode)
     else:
         if index < 0:

@@ -515,11 +515,11 @@ lightning_mode_settings_default = {
         "length": 20,
         "muted": True,
         "automatic_curve_strength": {
-            "blur": 100,
-            "pixelize": 100,
-            "outline": 100,
+            "blur": 80,
+            "pixelize": 80,
+            "outline": 80,
             "wave": 100,
-            "zoom": 100
+            "zoom": 80
         },
         "variants": {
             "blur": True,

@@ -21,15 +21,17 @@ def tk_root():
 
 
 @pytest.fixture
-def preferences(monkeypatch, tk_root):
+def preferences(monkeypatch, tk_root, request):
     root = tk_root
     monkeypatch.setattr(state.widgets, "root", root)
     monkeypatch.setattr(settings_popup, "settings_window", None)
     monkeypatch.setattr(settings_popup.windowing, "get_window_position_and_setup", lambda window: window.withdraw())
     monkeypatch.setattr(settings_popup.scoreboard_control, "get_available_rules_files", lambda: [])
     monkeypatch.setattr(settings_popup.scoreboard_control, "AVAILABLE", True)
-    monkeypatch.setattr(settings_popup.web_server, "NGROK_AVAILABLE", True)
-    monkeypatch.setattr(settings_popup.web_server, "CLOUDFLARED_AVAILABLE", True)
+    tunnels_available = getattr(request, "param", True)
+    monkeypatch.setattr(settings_popup.web_server, "NGROK_AVAILABLE", tunnels_available)
+    monkeypatch.setattr(settings_popup.web_server, "CLOUDFLARED_AVAILABLE", tunnels_available)
+    monkeypatch.setattr(settings_popup.web_server, "FLASK_AVAILABLE", True)
     monkeypatch.setattr(state.config, "theme_online_source", "prefer_animethemes")
     monkeypatch.setattr(state.config, "theme_downloaded_first", True)
     monkeypatch.setattr(state.config, "theme_allow_excluded_downloads", True)
@@ -45,6 +47,13 @@ def _widgets(widget):
     for child in widget.winfo_children():
         yield child
         yield from _widgets(child)
+
+
+@pytest.mark.parametrize("preferences", [False], indirect=True)
+def test_host_password_is_visible_without_tunnels(preferences):
+    labels = {widget["text"] for widget in _widgets(preferences) if isinstance(widget, tk.Label)}
+    assert "Host Password:" in labels
+    assert "Auto-start Web Server:" not in labels
 
 
 def test_source_choices_enable_download_exception_only_for_only_modes(preferences):

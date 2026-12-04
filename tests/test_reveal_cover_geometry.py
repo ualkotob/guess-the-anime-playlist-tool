@@ -37,14 +37,13 @@ class _FakeMpv:
     def command_async(self, *args):
         self.commands.append(args)
 
+    def observe_property(self, *_args):
+        pass
+
 
 def _player(osd_size, display_size=None):
     """A MediaPlayer on a fake mpv, sized `osd_size`, showing `display_size`."""
-    player = MediaPlayer.__new__(MediaPlayer)
-    player._p = _FakeMpv()
-    player._c_time_pos = player._c_duration = None
-    player._c_width = player._c_height = None
-    player._c_disp_width = player._c_disp_height = None
+    player = MediaPlayer(_FakeMpv())
     player._c_osd_width, player._c_osd_height = osd_size
     if display_size:
         w, h = display_size

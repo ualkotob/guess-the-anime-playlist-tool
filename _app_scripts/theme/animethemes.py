@@ -1,10 +1,10 @@
 """AnimeThemes full-catalog provider and metadata projection.
 
-AnimeThemes does not publish a public one-request catalog dump.  Its anime
-index can, however, return the complete playable catalog in pages with all of
-the relationships needed by the app.  This module downloads those pages,
-retains the raw records, and projects them into the same ``file_metadata`` and
-``anime_metadata`` stores used by local files.
+AnimeThemes does not publish a public one-request catalog dump.  Its GraphQL
+API can, however, return the complete playable catalog in pages with all of
+the relationships needed by the app.  This module downloads those pages through
+``animethemes_api``, retains the raw records, and projects them into the same
+``file_metadata`` and ``anime_metadata`` stores used by local files.
 
 The projection is deliberately self-contained: it must work when the user has
 no downloaded metadata package and no local theme directory.
@@ -14,24 +14,19 @@ from __future__ import annotations
 
 import os
 import time
+from contextlib import nullcontext
 from typing import Callable
 
 import requests
 
-from core.app_meta import APP_VERSION
 from core.game_state import state
+from _app_scripts.theme import animethemes_api
 
 
-CATALOG_URL = "https://api.animethemes.moe/anime"
-PAGE_SIZE = 100
 PROJECTION_VERSION = 2
 CATALOG_MARKER = "animethemes_catalog"
 CATALOG_OWNED_MARKER = "animethemes_catalog_owned"
-
-INCLUDE_PATHS = (
-    "series,resources,images,studios,"
-    "animethemes.animethemeentries.videos,animethemes.song.artists"
-)
+ANIME_KEY_PREFIX = "ANIMETHEMES:"
 
 _indexes: dict[str, dict] = {}
 _index_signature = None
@@ -52,79 +47,45 @@ def has_catalog() -> bool:
     return isinstance(_catalog().get("anime"), list) and bool(_catalog()["anime"])
 
 
-def _raise_for_status(response) -> None:
-    response.raise_for_status()
-
-
-def _retry_after_seconds(response) -> float:
-    try:
-        return max(0.0, float(response.headers.get("Retry-After", 1)))
-    except (AttributeError, TypeError, ValueError):
-        return 1.0
-
-
 def fetch_catalog(
     *,
     timeout=90,
-    request_session=requests,
+    request_session=None,
     progress_callback: Callable[[int, int], None] | None = None,
     sleep_func=time.sleep,
 ) -> dict:
     """Download and validate every playable AnimeThemes anime page.
 
-    The public API permits 100 results per page and returns a ``links.next``
-    URL rather than a reliable total.  Pages are sorted by stable primary key,
-    fetched sequentially, and accumulated entirely before the caller replaces
-    the active catalog.
+    Pages are sorted by stable primary key, fetched sequentially, and
+    accumulated entirely before the caller replaces the active catalog.
     """
     anime_rows = []
     page = 1
-    while True:
-        params = {
-            "filter[has]": "animethemes.animethemeentries.videos",
-            "include": INCLUDE_PATHS,
-            "sort": "id",
-            "page[number]": page,
-            "page[size]": PAGE_SIZE,
-        }
-        response = None
-        for attempt in range(4):
-            response = request_session.get(
-                CATALOG_URL,
-                params=params,
-                headers={
-                    "User-Agent": (
-                        f"GuessTheAnime/{APP_VERSION} "
-                        "(https://github.com/ualkotob/guess-the-anime-playlist-tool)"
-                    )
-                },
+    cursor = None
+    session_context = requests.Session() if request_session is None else nullcontext(request_session)
+    with session_context as session:
+        while True:
+            page_rows, cursor = animethemes_api.fetch_playable_anime_page(
+                cursor,
                 timeout=timeout,
+                request_session=session,
+                sleep_func=sleep_func,
             )
-            if getattr(response, "status_code", None) != 429:
+            anime_rows.extend(page_rows)
+            if progress_callback:
+                progress_callback(page, len(anime_rows))
+
+            if cursor is None:
                 break
-            if attempt == 3:
-                _raise_for_status(response)
-            sleep_func(_retry_after_seconds(response))
-
-        _raise_for_status(response)
-        payload = response.json()
-        if not isinstance(payload, dict) or not isinstance(payload.get("anime"), list):
-            raise ValueError("AnimeThemes returned an unexpected catalog response.")
-        page_rows = payload["anime"]
-        if any(not isinstance(anime, dict) for anime in page_rows):
-            raise ValueError("AnimeThemes returned a malformed anime catalog page.")
-        anime_rows.extend(page_rows)
-        if progress_callback:
-            progress_callback(page, len(anime_rows))
-
-        links = payload.get("links")
-        next_url = links.get("next") if isinstance(links, dict) else None
-        if not next_url or not page_rows:
-            break
-        page += 1
+            page += 1
 
     if not anime_rows:
         raise ValueError("AnimeThemes returned an empty playable catalog.")
+    # Anime are keyed by this ID, so a catalog without it would re-register
+    # everything under placeholder keys.
+    linked_count = sum(1 for anime in anime_rows if _resource_id(anime, "MyAnimeList"))
+    if linked_count * 2 < len(anime_rows):
+        raise ValueError("AnimeThemes returned a catalog without MyAnimeList links.")
     return {
         "anime": anime_rows,
         "fetched_at": int(time.time()),
@@ -152,7 +113,7 @@ def update_cached_anime(anime: dict) -> bool:
     for index, previous in enumerate(rows):
         if str(previous.get("id")) != str(anime["id"]):
             continue
-        # Per-file lookups omit some catalog relationships, such as studios.
+        # A retained row can hold fields the live query does not select.
         updated = {**previous, **anime}
         if updated == previous:
             return False
@@ -172,12 +133,34 @@ def _resource_id(anime: dict, site: str) -> str | None:
     return None
 
 
-def _anime_key(anime: dict) -> str | None:
+def saved_mal_links() -> dict[str, str]:
+    """Return unambiguous mappings from AnimeThemes IDs to saved MAL keys."""
+    links = {}
+    ambiguous = set()
+    for key, entry in state.metadata.file_metadata.copy().items():
+        mal_id = str(key)
+        if not (mal_id.isascii() and mal_id.isdigit() and isinstance(entry, dict)):
+            continue
+        anime_id = entry.get("animethemes_id")
+        if anime_id in (None, ""):
+            continue
+        anime_id = str(anime_id)
+        if links.setdefault(anime_id, mal_id) != mal_id:
+            ambiguous.add(anime_id)
+    for anime_id in ambiguous:
+        links.pop(anime_id)
+    return links
+
+
+def anime_key(anime: dict) -> str | None:
+    """Use the linked MyAnimeList ID or a namespaced AnimeThemes ID."""
     mal_id = _resource_id(anime, "MyAnimeList")
     if mal_id:
         return mal_id
     anime_id = anime.get("id")
-    return f"ANIMETHEMES:{anime_id}" if anime_id not in (None, "") else None
+    if anime_id in (None, ""):
+        return None
+    return saved_mal_links().get(str(anime_id)) or f"{ANIME_KEY_PREFIX}{anime_id}"
 
 
 def _catalog_signature():
@@ -186,7 +169,7 @@ def _catalog_signature():
 
 
 def build_indexes(*, force=False) -> None:
-    """Build raw-catalog lookups by video basename, prefix, and linked IDs."""
+    """Build raw-catalog lookups by video basename, prefix, and anime IDs."""
     global _indexes, _index_signature
     signature = _catalog_signature()
     if not force and _index_signature == signature:
@@ -194,11 +177,14 @@ def build_indexes(*, force=False) -> None:
     by_basename = {}
     by_prefix = {}
     by_mal = {}
+    by_id = {}
     video_flags = {}
     video_owners = {}
     for anime in _catalog().get("anime", []):
         if not isinstance(anime, dict):
             continue
+        if anime.get("id") is not None:
+            by_id[str(anime["id"])] = anime
         mal_id = _resource_id(anime, "MyAnimeList")
         if mal_id:
             by_mal.setdefault(mal_id, anime)
@@ -227,6 +213,7 @@ def build_indexes(*, force=False) -> None:
         "basename": by_basename,
         "prefix": by_prefix,
         "mal": by_mal,
+        "id": by_id,
         "video_flags": video_flags,
         "catalog_shared_videos": {key for key, owners in video_owners.items() if len(owners) > 1},
         "shared_videos": {key for key, owners in video_owners.items() if len(owners) > 1},
@@ -353,11 +340,13 @@ def reconcile_shared_video_flags() -> int:
     return updated_count
 
 
-def find_anime(*, filename=None, mal_id=None, split=True) -> dict | None:
+def find_anime(*, filename=None, mal_id=None, anime_id=None, split=True) -> dict | None:
     """Resolve an AnimeThemes anime from the retained raw catalog."""
     if not has_catalog():
         return None
     build_indexes()
+    if anime_id is not None:
+        return _indexes["id"].get(str(anime_id))
     if mal_id not in (None, ""):
         return _indexes["mal"].get(str(mal_id))
     if not filename:
@@ -599,8 +588,9 @@ def clear_registered_metadata() -> None:
             state.metadata.anime_metadata.pop(key, None)
 
 
-def _register_anime(anime: dict) -> int:
-    key = _anime_key(anime)
+def register_anime(anime: dict) -> int:
+    """Project a single AnimeThemes row and return its video count."""
+    key = anime_key(anime)
     if not key:
         return 0
     existing = state.metadata.file_metadata.get(key)
@@ -672,7 +662,7 @@ def sync_catalog_to_metadata() -> int:
     registered = 0
     for anime in _catalog().get("anime", []):
         if isinstance(anime, dict):
-            registered += _register_anime(anime)
+            registered += register_anime(anime)
     reconcile_shared_video_flags()
     _catalog()["projection_version"] = PROJECTION_VERSION
     build_indexes(force=True)

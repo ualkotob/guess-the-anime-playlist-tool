@@ -1,10 +1,92 @@
+import json
 from types import SimpleNamespace
 
 from core.game_state import state
+from _app_scripts.bonus import answers
 from _app_scripts.data import config_io
-from _app_scripts.file import scoreboard_control
-from _app_scripts.file.web_server import web_host_actions
+from _app_scripts.file import scoreboard_control, session_stats
+from _app_scripts.file.web_server import web_host_actions, web_server
 from _app_scripts.playback import transport
+
+
+def test_player_names_include_current_roster_and_refresh_from_exports(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    data = tmp_path / "scoreboard_data"
+    data.mkdir()
+    leaderboard = data / "scoreboard_leaderboard.json"
+    scores = data / "scoreboard_scores.json"
+    leaderboard.write_text(json.dumps(["Returning", "New"]), encoding="utf-8")
+    scores.write_text(json.dumps({"players": [{"name": "New"}, {"name": "Newest"}]}), encoding="utf-8")
+
+    assert web_host_actions._get_player_names() == ["Returning", "New", "Newest"]
+
+    leaderboard.write_text(json.dumps(["Returning", "New", "Archived"]), encoding="utf-8")
+    scores.write_text(json.dumps({"players": []}), encoding="utf-8")
+    assert web_host_actions._get_player_names() == ["Returning", "New", "Archived"]
+
+
+def test_player_names_can_use_either_export_independently(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    data = tmp_path / "scoreboard_data"
+    data.mkdir()
+    leaderboard = data / "scoreboard_leaderboard.json"
+    scores = data / "scoreboard_scores.json"
+    scores.write_text(json.dumps({"players": [{"name": "Current"}]}), encoding="utf-8")
+
+    assert web_host_actions._get_player_names() == ["Current"]
+
+    leaderboard.write_text(json.dumps(["Saved"]), encoding="utf-8")
+    scores.write_text("{", encoding="utf-8")
+    assert web_host_actions._get_player_names() == ["Saved"]
+
+
+def test_player_names_refresh_once_per_scoreboard_revision(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    data = tmp_path / "scoreboard_data"
+    data.mkdir()
+    scores = data / "scoreboard_scores.json"
+    names = ["First"]
+    emitted_names = []
+    emitted_scores = []
+    monkeypatch.setattr(web_server, "_player_names_provider", lambda: names.copy())
+    monkeypatch.setattr(web_server, "_session_player_names", None)
+    monkeypatch.setattr(web_server, "FLASK_AVAILABLE", True)
+    monkeypatch.setattr(web_server, "_socketio", SimpleNamespace(emit=lambda event, payload: emitted_names.append((event, payload))))
+    monkeypatch.setattr(web_server, "push_scores", emitted_scores.append)
+    monkeypatch.setattr(answers, "_last_player_names_revision", None)
+    monkeypatch.setattr(answers, "_last_pushed_scores_snapshot", {})
+
+    scores.write_text(json.dumps({"player_names_revision": 1, "players": []}), encoding="utf-8")
+    answers._push_web_scores()
+    names[:] = ["Switched"]
+    answers._push_web_scores()
+    assert web_server._get_session_player_names() == ["First"]
+    assert emitted_names == [("player_names", ["First"])]
+
+    scores.write_text(json.dumps({"player_names_revision": 2, "players": []}), encoding="utf-8")
+    answers._push_web_scores()
+    assert web_server._get_session_player_names() == ["Switched"]
+    assert emitted_names[-1] == ("player_names", ["Switched"])
+    assert emitted_scores == [{"players": []}] * 3
+
+
+def test_new_session_and_reset_request_scoreboard_player_names(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(session_stats, "session_data", [])
+    monkeypatch.setattr(session_stats, "session_start_time", None)
+    monkeypatch.setattr(session_stats, "_last_web_revealed_theme_entry", None)
+    monkeypatch.setattr(session_stats, "_last_web_session_lines", None)
+    monkeypatch.setattr(web_server, "push_session_history", lambda *a, **kw: None)
+    monkeypatch.setattr(transport, "update_playlist_name", lambda: None)
+    monkeypatch.setattr(scoreboard_control, "AVAILABLE", True)
+    calls = []
+    monkeypatch.setattr(scoreboard_control, "send_command", calls.append)
+    monkeypatch.setattr(web_server, "refresh_player_names", lambda: calls.append("web"))
+
+    session_stats.create_new_session()
+    session_stats.reset_session_history(confirm=False)
+
+    assert calls == ["web", "[REFRESH_PLAYER_NAMES]"] * 2
 
 
 def test_sync_scoreboard_colors_setting_defaults_on():

@@ -185,8 +185,17 @@ def get_menu_registry():
             "label": lambda: "Stop Web Server" if web_server.is_running() else "Start Web Server",
             "command": bonus_answers.toggle_web_server,
             "toggle": lambda: web_server.is_running(),
-            "condition": lambda: web_server.NGROK_AVAILABLE or web_server.CLOUDFLARED_AVAILABLE,
+            "condition": lambda: web_server.FLASK_AVAILABLE and not web_server.is_local_running()
+                and (web_server.NGROK_AVAILABLE or web_server.CLOUDFLARED_AVAILABLE),
             "tooltip": "Start or stop the web answer server that lets players submit bonus answers from their browser."
+        },
+        {"icon": "🌐",
+            "label": lambda: "Stop Local Server" if web_server.is_local_running() else "Start Local Server",
+            "command": lambda: bonus_answers.toggle_web_server(local_only=True),
+            "toggle": web_server.is_local_running,
+            "condition": lambda: web_server.FLASK_AVAILABLE
+                and (not web_server.is_running() or web_server.is_local_running()),
+            "tooltip": "Open host controls at http://localhost:8080. Only this PC can connect."
         },
         {"id": "open_scoreboard",  "icon": "▶", "label": "Open Scoreboard",
         "command": scoreboard_control.open_scoreboard,
@@ -718,6 +727,9 @@ def get_menu_registry():
          "toggle":  lambda: bool(state.info_display.year_info_display),
          "tooltip": "Show or hide the info popup with year popularity rankings."},
         "---",
+        {"id": "anilist_row", "label": "AniList Row", "command": information_popup.toggle_anilist_row,
+         "toggle": lambda: state.config.show_anilist_row,
+         "tooltip": "Show or hide the AniList score, members, and ranks in the info popup."},
         {"id": "auto_info_start", "icon": "⏪", "label": "Auto-show at Start",
          "button_label": "AUTO START", "shortcut": True, "command": information_popup.toggle_auto_info_start,
          "toggle":  lambda: state.controls.auto_info_start,

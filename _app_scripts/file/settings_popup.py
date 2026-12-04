@@ -320,6 +320,8 @@ def show_settings_popup():
             continue
         if s.get("requires_tunnel") and not (web_server.NGROK_AVAILABLE or web_server.CLOUDFLARED_AVAILABLE):
             continue
+        if s.get("requires_web_server") and not web_server.FLASK_AVAILABLE:
+            continue
         if s.get("requires_scoreboard") and not scoreboard_control.AVAILABLE:
             continue
         if s.get("group") == "skip_group":

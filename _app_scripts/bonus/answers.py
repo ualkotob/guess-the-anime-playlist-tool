@@ -13,6 +13,7 @@ The scoreboard senders are thin pass-throughs to `scoreboard_control`;
 
 import os
 import json
+import webbrowser
 from datetime import datetime
 from tkinter import messagebox
 
@@ -37,6 +38,8 @@ _scoreboard_colors_mtime = 0.0
 _scoreboard_scores_mtime = 0.0
 _scoreboard_teams_mtime = 0.0
 _last_pushed_scores_snapshot: dict = {}
+_last_player_names_revision = None
+_web_poll_job = None
 
 
 def _load_web_team_assignments():
@@ -405,12 +408,17 @@ def _push_web_teams():
 
 def _push_web_scores():
     """Read current scores from shared file and push to web host clients."""
-    global _last_pushed_scores_snapshot
+    global _last_pushed_scores_snapshot, _last_player_names_revision
     try:
         path = os.path.join('scoreboard_data', 'scoreboard_scores.json')
         if os.path.exists(path):
             with open(path, 'r', encoding='utf-8') as f:
                 scores_data = json.load(f)
+            # The companion marks completed name refreshes on the existing score export.
+            revision = scores_data.pop('player_names_revision', None)
+            if revision is not None and revision != _last_player_names_revision:
+                web_server.refresh_player_names()
+                _last_player_names_revision = revision
             try:
                 prev = dict(_last_pushed_scores_snapshot or {})
                 cur_players = [(str(p.get('name', '') or ''), float(p.get('score', 0.0) or 0.0), str(p.get('team','') or '')) for p in scores_data.get('players', [])]
@@ -588,7 +596,8 @@ def toggle_vote_skip():
 
 def _poll_web_answers():
     """Accumulate web answers while a bonus question is active; print all submissions."""
-    global _scoreboard_colors_mtime, _scoreboard_scores_mtime, _scoreboard_teams_mtime
+    global _scoreboard_colors_mtime, _scoreboard_scores_mtime, _scoreboard_teams_mtime, _web_poll_job
+    _web_poll_job = None
     new_answers = False
     for entry in web_server.get_answers():
         print(f"[WEB ANSWER] {entry['name']}: {entry['answer']}")
@@ -633,29 +642,50 @@ def _poll_web_answers():
                 _push_web_teams()
     except Exception:
         pass
-    state.widgets.root.after(1000, _poll_web_answers)
+    _schedule_web_poll()
+
+
+def _schedule_web_poll():
+    global _web_poll_job
+    if _web_poll_job is None:
+        _web_poll_job = state.widgets.root.after(1000, _poll_web_answers)
+
+
+def _start_player_web_server():
+    return web_server.start(
+        ngrok_domain=state.config.NGROK_DOMAIN or None,
+        cloudflare_token=state.config.CLOUDFLARE_TUNNEL_TOKEN or None,
+        cloudflare_url=state.config.CLOUDFLARE_PUBLIC_URL or None,
+    )
 
 
 def _start_web_server():
     """Start the web answer server at startup if enabled and a tunnel is available."""
-    if not web_server.NGROK_AVAILABLE and not web_server.CLOUDFLARED_AVAILABLE:
-        print("[Web Server] No tunnel found (ngrok or cloudflared) — web answer server disabled. "
-              "Place ngrok.exe or cloudflared.exe next to this app or install one to PATH.")
+    if not state.config.WEB_SERVER_ENABLED:
         return
-    if state.config.WEB_SERVER_ENABLED:
-        web_server.start(port=8080, ngrok_domain=state.config.NGROK_DOMAIN or None,
-                         cloudflare_token=state.config.CLOUDFLARE_TUNNEL_TOKEN or None,
-                         cloudflare_url=state.config.CLOUDFLARE_PUBLIC_URL or None)
-        state.widgets.root.after(1000, _poll_web_answers)
+    if not web_server.NGROK_AVAILABLE and not web_server.CLOUDFLARED_AVAILABLE:
+        print("[Web Server] Player web server auto-start requires ngrok or cloudflared.")
+        return
+    if _start_player_web_server():
+        _schedule_web_poll()
 
 
-def toggle_web_server():
-    """Manually start or stop the web answer server from the menu."""
+def toggle_web_server(*, local_only=False):
+    """Start or stop the selected web server from the File menu."""
     if web_server.is_running():
-        web_server.stop()
-        print("[Web Server] Stopped.")
-    else:
-        web_server.start(port=8080, ngrok_domain=state.config.NGROK_DOMAIN or None,
-                         cloudflare_token=state.config.CLOUDFLARE_TUNNEL_TOKEN or None,
-                         cloudflare_url=state.config.CLOUDFLARE_PUBLIC_URL or None)
-        state.widgets.root.after(1000, _poll_web_answers)
+        if web_server.is_local_running() == local_only:
+            web_server.stop()
+            print("[Web Server] Stopped.")
+        return
+
+    started = web_server.start(local_only=True) if local_only else _start_player_web_server()
+    if not started:
+        messagebox.showerror("Web Server", "Could not start the web server on port 8080. Check the console for details.")
+        return
+    _schedule_web_poll()
+    if local_only:
+        url = web_server.get_url()
+        if not state.config.HOST_PASSWORD.strip():
+            messagebox.showinfo("Local Server", "Set Host Password in File → Configuration Settings to unlock browser controls.")
+        if not webbrowser.open(url):
+            messagebox.showinfo("Local Server", f"Open {url} in your browser.")

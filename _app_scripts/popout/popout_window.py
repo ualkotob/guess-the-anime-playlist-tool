@@ -435,26 +435,24 @@ def create_popout_controls(title="Popout Controls"):
                     insertbackground="white",
                 )
                 def _on_key(event=None, _sv=search_var, _rv=search_results_var,
-                            _rm=search_results_map):
+                            _rm=search_results_map, _entry=w):
                     q = _sv.get().strip()
-                    if not q or q == POPOUT_SEARCH_DEFAULT:
-                        search_ops.search_term = ""
+                    search_ops.search_term = "" if q == POPOUT_SEARCH_DEFAULT else q
+
+                    def show_results(results):
+                        if not _entry.winfo_exists():
+                            return
+                        titles = [lists.get_title(filename, filename) for filename in results]
                         _rm.clear()
-                        _rv.set("")
+                        _rm.update(zip(titles, results))
                         dd = _refs.get("search_dropdown")
                         if dd:
-                            dd["values"] = []
-                        return
-                    search_ops.search_term = q
-                    search_ops.search_results = search_ops.search_playlist(q)
-                    titles = [lists.get_title(f, f) for f in search_ops.search_results]
-                    _rm.clear()
-                    for i, f in enumerate(search_ops.search_results):
-                        _rm[titles[i]] = f
-                    dd = _refs.get("search_dropdown")
-                    if dd:
-                        dd["values"] = titles
-                    _rv.set(titles[0] if titles else "")
+                            dd["values"] = titles
+                        _rv.set(titles[0] if titles else "")
+
+                    # Old results belong to the previous query while the worker runs.
+                    show_results([])
+                    search_ops.search(ask=False, on_results=show_results)
                 def _on_focus_in(e, _sv=search_var):
                     global popout_searching
                     popout_searching = _w('popout_searching', True)

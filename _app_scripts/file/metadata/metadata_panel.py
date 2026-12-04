@@ -96,23 +96,8 @@ def _publish_web_metadata(metadata, filename):
     threading.Thread(target=enrich, daemon=True).start()
 
 
-def _has_anilist_fallback(data, selected_extra_metadata):
-    """Returns True if AniList data can fill in for a missing anidb field."""
-    if selected_extra_metadata not in ("characters", "tags"):
-        return False
-    anilist_id = data.get("anilist")
-    if not anilist_id or str(anilist_id) not in state.metadata.anilist_metadata:
-        return False
-    al = state.metadata.anilist_metadata[str(anilist_id)]
-    if selected_extra_metadata == "characters":
-        return bool(al.get("characters"))
-    if selected_extra_metadata == "tags":
-        return bool(al.get("tags"))
-    return False
-
 def update_extra_metadata(column=None):
     currently_playing = state.playback.currently_playing
-    anilist_metadata = state.metadata.anilist_metadata
     right_column = state.widgets.right_column
     list_loaded = state.lists.list_loaded
     selected_extra_metadata = state.metadata_panel.selected_extra_metadata
@@ -131,6 +116,8 @@ def update_extra_metadata(column=None):
     if column is right_column and state.lists.current_list_title:
         state.lists.current_list_title = ""
         lists._insert_list_title_row(column)
+    anilist_id = data.get("anilist") if data and selected_extra_metadata in ("characters", "tags") else None
+    anilist_data = (state.metadata.anilist_metadata.get(str(anilist_id)) or {}) if anilist_id else {}
     column.config(state=tk.NORMAL, wrap="word")
     column.delete(1.0, tk.END)
     extra_data = [
@@ -233,7 +220,7 @@ def update_extra_metadata(column=None):
                         column.insert(tk.END, " ")
                     else:
                         create_link_button(name, command)
-    elif not data.get(selected_extra_metadata) and not _has_anilist_fallback(data, selected_extra_metadata):
+    elif not data.get(selected_extra_metadata) and not anilist_data.get(selected_extra_metadata):
         column.insert(tk.END, f"No {selected_extra_metadata.capitalize().replace('_info', 's')} data found.", "white")
     elif selected_extra_metadata == "synopsis":
         metadata_display.add_single_data_line(column, data, "", 'synopsis')
@@ -336,9 +323,7 @@ def update_extra_metadata(column=None):
             column.insert(tk.END, "\n", "blank")
         
         # AniList Characters
-        anilist_id = data.get("anilist")
-        if anilist_id and str(anilist_id) in anilist_metadata:
-            anilist_data = anilist_metadata[str(anilist_id)]
+        if anilist_data:
             anilist_chars = anilist_data.get("characters", [])
             
             if anilist_chars:
@@ -455,7 +440,7 @@ def update_extra_metadata(column=None):
                     column.insert(tk.END, "\n", "blank")
         
         # If no characters from either source
-        if not has_anidb_chars and not (anilist_id and str(anilist_id) in anilist_metadata and anilist_metadata[str(anilist_id)].get("characters")):
+        if not has_anidb_chars and not anilist_data.get("characters"):
             column.insert(tk.END, "No character data available.", "white")
     elif selected_extra_metadata == "episode_info":
         episodes = sorted(data.get("episode_info", []), key=lambda x: x[0])  # Sort by episode number
@@ -478,9 +463,7 @@ def update_extra_metadata(column=None):
             column.insert(tk.END, "\n\n", "blank")
         
         # AniList Tags
-        anilist_id = data.get("anilist")
-        if anilist_id and str(anilist_id) in anilist_metadata:
-            anilist_data = anilist_metadata[str(anilist_id)]
+        if anilist_data:
             anilist_tags = anilist_data.get("tags", [])
             if anilist_tags:
                 column.insert(tk.END, "ANILIST TAGS:", "bold")
@@ -528,7 +511,7 @@ def update_extra_metadata(column=None):
                 column.insert(tk.END, ".", "white")
         
         # If no tags from either source
-        if not anidb_tags and not (anilist_id and str(anilist_id) in anilist_metadata and anilist_metadata[str(anilist_id)].get("tags")):
+        if not anidb_tags and not anilist_data.get("tags"):
             column.insert(tk.END, "No tags available.", "white")
     column.config(state=tk.DISABLED, wrap="word")
 
@@ -536,13 +519,14 @@ def update_extra_metadata(column=None):
 def update_metadata():
     currently_playing = state.playback.currently_playing
     playlist = state.metadata.playlist
-    anilist_metadata = state.metadata.anilist_metadata
     left_column = state.widgets.left_column
     popout_currently_playing = popout_window.popout_currently_playing
     try:
         filename = currently_playing.get("filename")
         if filename:
             data = currently_playing.get('data')
+            anilist_id = data.get("anilist") if data else None
+            anilist_data = (state.metadata.anilist_metadata.get(str(anilist_id)) or {}) if anilist_id else {}
             metadata_display.reset_metadata()
             play_stats = None
             # Count theme and series plays in playlist history.
@@ -585,9 +569,7 @@ def update_metadata():
                     left_column.insert(tk.END, "MEMBERS: ", "bold")
                     left_column.insert(tk.END, f"{_members_num:,} (#{_pop_display})", "white")
                 
-                anilist_id = data.get("anilist")
-                if anilist_id and str(anilist_id) in anilist_metadata:
-                    anilist_data = anilist_metadata[str(anilist_id)]
+                if anilist_data:
                     anilist_score = anilist_data.get("score")
                     anilist_popularity = anilist_data.get("popularity")
                     
@@ -673,9 +655,8 @@ def update_metadata():
                 _anilist_tags = []
                 _anilist_characters = []
                 if data:
-                    _anilist_id = data.get("anilist")
-                    if _anilist_id and str(_anilist_id) in anilist_metadata:
-                        _al = anilist_metadata[str(_anilist_id)]
+                    if anilist_data:
+                        _al = anilist_data
                         _al_score = _al.get("score")
                         if _al_score:
                             _rank_parts = []

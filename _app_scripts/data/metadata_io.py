@@ -119,7 +119,8 @@ def _do_save_metadata():
         save_metadata_compressed(ANIME_METADATA_FILE, state.metadata.anime_metadata)
         save_metadata_compressed(ANIDB_METADATA_FILE, state.metadata.anidb_metadata)
         save_metadata_compressed(AI_METADATA_FILE, state.metadata.ai_metadata, encoding="utf-8", ensure_ascii=False)
-        save_metadata_compressed(ANILIST_METADATA_FILE, state.metadata.anilist_metadata, encoding="utf-8", ensure_ascii=False)
+        if not state.metadata.store_is_deferred("anilist_metadata"):
+            save_metadata_compressed(ANILIST_METADATA_FILE, state.metadata.anilist_metadata, encoding="utf-8", ensure_ascii=False)
 
 
 def save_metadata_overrides():
@@ -166,7 +167,63 @@ def load_theme_artist_resolutions():
     print(f"Loaded {len(resolutions)} theme artist resolutions...")
 
 
-def load_metadata():
+def _read_anilist_metadata():
+    data, is_compressed = load_metadata_compressed(ANILIST_METADATA_FILE, encoding="utf-8", name="anilist metadata")
+    if data is not None:
+        suffix = " (compressed)" if is_compressed else ""
+        print(f"Loaded anilist metadata for {len(data)} entries...{suffix}")
+    return data
+
+
+def _read_anisongdb_catalog():
+    data, is_compressed = load_metadata_compressed(
+        ANISONGDB_METADATA_FILE,
+        encoding="utf-8",
+        name="AniSongDB metadata",
+    )
+    if data is not None:
+        suffix = " (compressed)" if is_compressed else ""
+        print(f"Loaded AniSongDB catalog with {len(data.get('songs', []))} songs...{suffix}")
+    return data
+
+
+def _metadata_exists(path):
+    return os.path.isfile(path + ".gz") or os.path.isfile(path)
+
+
+def _load_anisongdb_projection(defer_optional):
+    from _app_scripts.theme import anisongdb
+
+    count = anisongdb.registered_gap_count()
+    projection_current = count and anisongdb.registered_projection_version() >= anisongdb.PROJECTION_VERSION
+    if defer_optional and projection_current and _metadata_exists(ANISONGDB_METADATA_FILE):
+        # The saved projection is enough for browsing and playback. Read the
+        # complete catalog when a caller needs a raw song record or matching.
+        state.metadata.load_store("anisongdb_metadata", _read_anisongdb_catalog, deferred=True)
+    else:
+        data = _read_anisongdb_catalog()
+        if data is None:
+            return False
+        state.metadata.anisongdb_metadata.clear()
+        state.metadata.anisongdb_metadata.update(data)
+        anisongdb.build_indexes(force=True)
+
+    if projection_current:
+        alternates = anisongdb.registered_alternate_count()
+        print(f"Loaded {count} AniSongDB gap video sources and {alternates} covered-theme alternatives...")
+        return False
+
+    count = anisongdb.sync_catalog_to_metadata()
+    alternates = anisongdb.registered_alternate_count()
+    print(f"Registered {count} AniSongDB gap video sources and {alternates} covered-theme alternatives...")
+    # Keep the recipient's corrections at their established highest precedence.
+    deep_merge(state.metadata.anime_metadata, state.metadata.anime_metadata_overrides)
+    deep_merge(state.metadata.file_metadata, state.metadata.file_metadata_overrides)
+    anisongdb._refresh_runtime_lookup([], clear_all=True)
+    return True
+
+
+def load_metadata(*, defer_optional=False):
     # All metadata dicts are mutated in place (clear + update) so the
     # module-level aliases and `state.metadata.*` keep the same identity.
     # For file_metadata specifically, FileMetadataDict.update() also
@@ -178,8 +235,7 @@ def load_metadata():
         state.metadata.file_metadata.clear()
         state.metadata.file_metadata.update(data)
         suffix = " (compressed)" if is_compressed else ""
-        file_count = metadata_fetch.build_filename_to_mal_map()
-        print("Loaded file metadata for " + str(len(state.metadata.file_metadata)) + " entries and " + str(file_count) + " files..." + suffix)
+        print("Loaded file metadata for " + str(len(state.metadata.file_metadata)) + " entries..." + suffix)
 
     # Load file_metadata_overrides
     data, is_compressed = load_metadata_compressed(FILE_METADATA_OVERRIDES_FILE, name="file metadata overrides")
@@ -189,8 +245,6 @@ def load_metadata():
         suffix = " (compressed)" if is_compressed else ""
         print("Loaded file metadata overrides for " + str(len(state.metadata.file_metadata_overrides)) + " entries..." + suffix)
         deep_merge(state.metadata.file_metadata, state.metadata.file_metadata_overrides)
-        # Rebuild the lookup map after applying overrides
-        file_count = metadata_fetch.build_filename_to_mal_map()
 
     # Load anime_metadata
     data, is_compressed = load_metadata_compressed(ANIME_METADATA_FILE, name="anime metadata")
@@ -223,13 +277,10 @@ def load_metadata():
 
     load_theme_artist_resolutions()
 
-    # Load anilist_metadata
-    data, is_compressed = load_metadata_compressed(ANILIST_METADATA_FILE, encoding="utf-8", name="anilist metadata")
-    if data is not None:
-        state.metadata.anilist_metadata.clear()
-        state.metadata.anilist_metadata.update(data)
-        suffix = " (compressed)" if is_compressed else ""
-        print(f"Loaded anilist metadata for {len(state.metadata.anilist_metadata)} entries...{suffix}")
+    state.metadata.load_store(
+        "anilist_metadata", _read_anilist_metadata,
+        deferred=defer_optional and _metadata_exists(ANILIST_METADATA_FILE),
+    )
 
     # Load anidb_metadata
     data, is_compressed = load_metadata_compressed(ANIDB_METADATA_FILE, name="anidb metadata")
@@ -249,6 +300,7 @@ def load_metadata():
 
     # AnimeThemes is the primary self-bootstrapping remote catalog.  Load or
     # rebuild its projection before AniSongDB calculates coverage and gaps.
+    save_projection = False
     data, is_compressed = load_metadata_compressed(
         ANIMETHEMES_METADATA_FILE,
         encoding="utf-8",
@@ -273,61 +325,23 @@ def load_metadata():
         else:
             count = animethemes.sync_catalog_to_metadata()
             print(f"Registered {count} AnimeThemes video sources...")
-            save_metadata()
+            save_projection = True
 
-    # Retain AniSongDB's complete catalog independently, then project gap
-    # sources and selectable alternatives for themes covered elsewhere.
-    data, is_compressed = load_metadata_compressed(
-        ANISONGDB_METADATA_FILE,
-        encoding="utf-8",
-        name="AniSongDB metadata",
-    )
-    if data is not None:
-        state.metadata.anisongdb_metadata.clear()
-        state.metadata.anisongdb_metadata.update(data)
-        suffix = " (compressed)" if is_compressed else ""
-        print(f"Loaded AniSongDB catalog with {len(data.get('songs', []))} songs...{suffix}")
-        from _app_scripts.theme import anisongdb
-
-        anisongdb.build_indexes(force=True)
-        count = anisongdb.registered_gap_count()
-        projection_current = (
-            anisongdb.registered_projection_version() >= anisongdb.PROJECTION_VERSION
-        )
-        if count and projection_current:
-            # Refresh/import writes provider projections together with the raw
-            # catalog. Rebuilding the same ~24k rows on every startup was both
-            # redundant and a major startup delay.
-            alternates = anisongdb.registered_alternate_count()
-            print(
-                f"Loaded {count} AniSongDB gap video sources and "
-                f"{alternates} covered-theme alternatives..."
-            )
-        else:
-            count = anisongdb.sync_catalog_to_metadata()
-            alternates = anisongdb.registered_alternate_count()
-            print(
-                f"Registered {count} AniSongDB gap video sources and "
-                f"{alternates} covered-theme alternatives..."
-            )
-            # Projection migration runs after overrides are loaded. Keep the
-            # recipient's corrections at their established highest precedence.
-            deep_merge(state.metadata.anime_metadata, state.metadata.anime_metadata_overrides)
-            deep_merge(state.metadata.file_metadata, state.metadata.file_metadata_overrides)
-            anisongdb._refresh_runtime_lookup([], clear_all=True)
-            save_metadata()
+    migrated_anisongdb = _load_anisongdb_projection(defer_optional)
 
     from _app_scripts.theme import animethemes
 
-    if animethemes.reconcile_shared_video_flags():
-        save_metadata()
-    # The initial file index is built before anime popularity is available.
-    metadata_fetch.build_filename_to_mal_map()
+    repaired_video_flags = animethemes.reconcile_shared_video_flags()
+    # Build after both catalogs and all overrides have contributed their files.
+    file_count = metadata_fetch.build_filename_to_mal_map()
+    print(f"Indexed {file_count} theme files...")
     metadata_fetch.invalidate_metadata_cache()
     # Loaded metadata is ~2 million long-lived objects without reference
     # cycles. Exclude them from cyclic garbage collection: each full pass over
     # them froze the UI for ~0.8s. Reference counting still frees them.
     gc.freeze()
+    if save_projection or migrated_anisongdb or repaired_video_flags:
+        save_metadata()
 
 
 REVIEW_MODIFIER = 500

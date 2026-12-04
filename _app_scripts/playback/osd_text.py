@@ -13,6 +13,7 @@ _ass_font_cache_narrow_bold = {}
 _courier_font_cache = {}
 
 floating_windows = {}  # name -> osd_id (int); tracks active floating text OSD slots
+_floating_render_state = {}  # name -> inputs of the last submitted label
 
 _MUTED_ICON = "🔇"
 _countdown_value = None
@@ -40,6 +41,21 @@ def osd_command(*args):
             p.command(*args)
     except Exception:
         pass
+
+
+def get_osd_size():
+    """Use observed dimensions so quiz redraws cannot block on mpv queries."""
+    player = state.widgets.player
+    try:
+        width, height = player.get_osd_size()
+    except (AttributeError, TypeError):
+        width, height = player._p.osd_width, player._p.osd_height
+    return int(width or 0), int(height or 0)
+
+
+def invalidate_text_overlays():
+    """Allow labels to be resubmitted after mpv resets its OSD surface."""
+    _floating_render_state.clear()
 
 
 def set_countdown(value=None, position="top right", inverse=False):
@@ -91,8 +107,9 @@ def bottom_info(value=None, size=80, width_max=0.7, inverse=False):
     set_floating_text("Bottom Info", value, position="bottom center", size=size, width_max=width_max, inverse=inverse)
 
 
-def top_info(value=None, size=80, width_max=0.7, inverse=False):
-    set_floating_text("Top Info", value, position="top center", size=size, width_max=width_max, inverse=inverse)
+def top_info(value=None, size=80, width_max=0.7, inverse=False, wrap=False):
+    set_floating_text("Top Info", value, position="top center", size=size,
+                      width_max=width_max, inverse=inverse, wrap=wrap)
 
 
 def is_top_info_visible():
@@ -203,8 +220,8 @@ def _ass_wrap_text(text, fs, max_w, bold=True):
     return lines
 
 
-def set_floating_text(name, value, position="top right", size=80, width_max=0.7, inverse=False, align="center"):
-    """Create, update, or remove a floating OSD text overlay via mpv osd-overlay."""
+def set_floating_text(name, value, position="top right", size=80, width_max=0.7, inverse=False, align="center", wrap=False):
+    """Show an OSD label, optionally wrapping within a quarter of the OSD height."""
     is_empty = (
         value is None
         or value == ""
@@ -213,6 +230,7 @@ def set_floating_text(name, value, position="top right", size=80, width_max=0.7,
     )
 
     if is_empty:
+        _floating_render_state.pop(name, None)
         if name in floating_windows:
             osd_id = floating_windows.pop(name)
             try:
@@ -221,10 +239,8 @@ def set_floating_text(name, value, position="top right", size=80, width_max=0.7,
                 pass
         return
 
-    player = state.widgets.player
     try:
-        osd_w = int(player._p.osd_width or 0)
-        osd_h = int(player._p.osd_height or 0)
+        osd_w, osd_h = get_osd_size()
     except Exception:
         return
     if not osd_w or not osd_h:
@@ -234,16 +250,28 @@ def set_floating_text(name, value, position="top right", size=80, width_max=0.7,
     floating_windows[name] = osd_id
 
     text = str(value)
-    lines = text.split("\n")
-    ass_text = "\\N".join(lines)
-    max_line_len = max(len(line) for line in lines)
-    num_lines = len(lines)
+    render_state = (
+        id(state.widgets.player), osd_id, text, osd_w, osd_h,
+        position, size, width_max, inverse, align, wrap,
+        state.colors.OVERLAY_TEXT_COLOR, state.colors.OVERLAY_BACKGROUND_COLOR,
+        state.colors.INVERSE_OVERLAY_TEXT_COLOR, state.colors.INVERSE_OVERLAY_BACKGROUND_COLOR,
+    )
+    if _floating_render_state.get(name) == render_state:
+        return
+    source_lines = text.split("\n")
 
     modifier = min(osd_w / 2560, osd_h / 1440)
     fs = max(10, round(size * modifier * 1.6))
     pad = max(6, round(osd_h * 0.01))
+    max_px = osd_w * width_max
 
     def _metrics(f):
+        # Wrap each paragraph separately so authored line breaks survive.
+        lines = (
+            [line for paragraph in source_lines
+             for line in _ass_wrap_text(paragraph, f, max(1, max_px - pad * 2))]
+            if wrap else source_lines
+        )
         font = _get_ass_font(f)
         if font is not None:
             try:
@@ -255,15 +283,21 @@ def set_floating_text(name, value, position="top right", size=80, width_max=0.7,
             except AttributeError:
                 tw = max((font.getsize(line or " ")[0] for line in lines), default=f)
         else:
+            max_line_len = max(len(line) for line in lines)
             tw = round(max_line_len * f * 0.52)
-        th = round(num_lines * f * 1.0)
-        return tw, th, pad
+        th = round(len(lines) * f * (1.2 if wrap else 1.0))
+        return tw, th, lines
 
-    max_px = osd_w * width_max
-    text_w, text_h, pad = _metrics(fs)
-    while fs > 10 and text_w + pad * 2 > max_px:
+    text_w, text_h, lines = _metrics(fs)
+    while fs > 10 and (
+        text_w + pad * 2 > max_px
+        or (wrap and text_h + pad * 2 > osd_h * 0.25)
+    ):
         fs -= 1
-        text_w, text_h, pad = _metrics(fs)
+        text_w, text_h, lines = _metrics(fs)
+    num_lines = len(lines)
+    ass_text = "\\N".join(lines)
+    wrap_tag = "\\q2" if wrap else ""
 
     if inverse:
         text_bgr = _color_str_to_ass_bgr(state.colors.INVERSE_OVERLAY_TEXT_COLOR)
@@ -295,14 +329,15 @@ def set_floating_text(name, value, position="top right", size=80, width_max=0.7,
         f"{{\\an{text_an}\\pos({tx},{ty})"
         f"\\1c&H{bg_bgr}&\\1a&H{bg_alpha}&"
         f"\\3c&H{bg_bgr}&\\3a&H{bg_alpha}&"
-        f"\\bord{bord_bg}\\shad0\\fs{fs}\\b1}}{ass_text}\n"
+        f"\\bord{bord_bg}\\shad0\\fs{fs}\\b1{wrap_tag}}}{ass_text}\n"
         f"{{\\an{text_an}\\pos({tx},{ty})"
         f"\\1c&H{text_bgr}&\\1a&H00&"
         f"\\bord0\\shad0"
-        f"\\fs{fs}\\b1}}{ass_text}"
+        f"\\fs{fs}\\b1{wrap_tag}}}{ass_text}"
     )
 
     try:
         osd_command("osd-overlay", osd_id, "ass-events", ass_payload, osd_w, osd_h, 3, "no")
+        _floating_render_state[name] = render_state
     except Exception as e:
         print(f"Floating text OSD error ({name}): {e}")

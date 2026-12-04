@@ -437,9 +437,10 @@ def set_rules(rules_dict, type=None, web_server=None, push_web_toggles=None):
         if web_server.is_running():
             if push_web_toggles:
                 push_web_toggles()
-            footer = "\n".join(rules_dict.get("server_footer", []))
-            url    = web_server.get_url().replace("http://", "").replace("https://", "")
-            rules_txt += "\n" + footer.replace("[URL]", url)
+            if not web_server.is_local_running():
+                footer = "\n".join(rules_dict.get("server_footer", []))
+                url    = web_server.get_url().replace("http://", "").replace("https://", "")
+                rules_txt += "\n" + footer.replace("[URL]", url)
 
     send_command(rules_txt)
 

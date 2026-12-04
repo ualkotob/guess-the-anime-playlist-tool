@@ -154,3 +154,24 @@ def test_failed_filter_submission_is_retried_at_the_same_progress(player):
 
     filter_overlay.toggle_filter_vf("pixelize", 0)
     assert "scale=iw/80" in player._p.vf
+
+
+def test_inactive_filter_cleanup_does_not_reset_the_video_pipeline(monkeypatch, player):
+    monkeypatch.setattr(filter_overlay, "filter_vf_active", False)
+    monkeypatch.setattr(filter_overlay, "_filter_vf_last", None)
+
+    def unexpected_reset(_filters):
+        pytest.fail("A trivia/quiz cleanup must not reset an unused video filter")
+
+    monkeypatch.setattr(player, "set_video_filter", unexpected_reset)
+    filter_overlay.toggle_filter_vf(destroy=True)
+
+
+def test_repeated_filter_cleanup_only_resets_an_active_filter_once(monkeypatch, player):
+    cleared = []
+    monkeypatch.setattr(player, "set_video_filter", cleared.append)
+
+    filter_overlay.toggle_filter_vf(destroy=True)
+    filter_overlay.toggle_filter_vf(destroy=True)
+
+    assert cleared == [""]

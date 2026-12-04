@@ -19,6 +19,7 @@ import math
 
 from core.game_state import state
 from _app_scripts.playback import osd_text
+from . import lightning_settings
 
 
 # ---------------------------------------------------------------------------
@@ -32,21 +33,6 @@ _filter_vf_variant      = None     # which filter variant is active ('blur', 'pi
 _filter_vf_last         = None     # last vf string sent — skip redundant mpv calls
 _filter_vf_last_progress = [0.0]   # mutable box so widen/narrow can read/write current progress
 _filter_zoom_offset     = [0.0, 0.0]  # [ox, oy] crop centre offset in [-0.5, 0.5] for zoom_filter
-
-
-# Discrete manual-control levels, expressed as the renderer's normalized
-# progress. Automatic/timed reveals remain continuous. These ladders are
-# variant-specific so each Reveal More/Less press makes a deliberate visual
-# step instead of reusing the automatic curve's generic 0.05 increment.
-_MANUAL_FILTER_PROGRESS_LEVELS = {
-    # Fixed five-percentage-point steps for the four percentage-based effects.
-    "blur": tuple(step / 20 for step in range(21)),
-    "pixelize": tuple(step / 20 for step in range(21)),
-    "outline": tuple(step / 20 for step in range(21)),
-    "wave": tuple(step / 20 for step in range(21)),
-    # Fixed 0.5x magnification steps from 15x down to the full 1x frame.
-    "zoom": tuple((15 - half_step / 2) / 14 for half_step in range(30, 1, -1)),
-}
 
 
 def _linearized_filter_progress(variant, progress):
@@ -80,19 +66,22 @@ def get_automatic_filter_progress(variant, progress):
     """Blend linearized pacing toward the exact legacy renderer progress.
 
     Per-variant strength is 0..100.  Zero is constant visual pacing; 100
-    returns ``progress`` verbatim so existing profiles retain bit-for-bit
-    timing.  Manual reveal controls do not call this function.
+    returns ``progress`` verbatim. The default keeps most of that curve but
+    reveals a little more detail earlier. Manual controls bypass this blend.
     """
     legacy_progress = min(1.0, max(0.0, float(progress)))
+    default_strength = lightning_settings.lightning_mode_settings_default[
+        "reveal"
+    ]["automatic_curve_strength"].get(variant, 100)
     raw_strength = (
         state.playback.lightning_mode_settings.get("reveal", {})
         .get("automatic_curve_strength", {})
-        .get(variant, 100)
+        .get(variant, default_strength)
     )
     try:
         strength = min(100.0, max(0.0, float(raw_strength)))
     except (TypeError, ValueError):
-        strength = 100.0
+        strength = float(default_strength)
     if strength >= 100.0:
         return legacy_progress
 
@@ -103,17 +92,32 @@ def get_automatic_filter_progress(variant, progress):
     return linear_progress + (legacy_progress - linear_progress) * legacy_weight
 
 
+def _filter_intensity_percentage(variant, progress, quantized=False):
+    """Express blur/pixelization on the perceptual scale used by the label."""
+    obscurity = 1.0 - min(1.0, max(0.0, float(progress)))
+    maximum = {"blur": 200, "pixelize": 80}.get(variant)
+    if maximum is None:
+        return obscurity * 100
+    magnitude = maximum * obscurity
+    if quantized:
+        magnitude = round(magnitude)
+    return math.log(max(1, magnitude)) / math.log(maximum) * 100
+
+
 def step_manual_filter_progress(variant, current_progress, reveal_more):
-    """Return the adjacent discrete manual level for a filter variant."""
-    levels = _MANUAL_FILTER_PROGRESS_LEVELS.get(variant)
+    """Move five displayed percentage points, or one magnification unit."""
     current = min(1.0, max(0.0, float(current_progress)))
-    if not levels:
-        delta = 0.05 if reveal_more else -0.05
-        return min(1.0, max(0.0, round(current + delta, 3)))
-    epsilon = 1e-6
-    if reveal_more:
-        return next((level for level in levels if level > current + epsilon), levels[-1])
-    return next((level for level in reversed(levels) if level < current - epsilon), levels[0])
+    if variant in ("blur", "pixelize"):
+        # Step the displayed percentage, then invert its curve to obtain the
+        # renderer setting. Round only the display value so reverse steps and
+        # repeated presses do not drift or get stuck at integer block sizes.
+        percentage = round(_filter_intensity_percentage(variant, current))
+        percentage += -5 if reveal_more else 5
+        percentage = min(100, max(0, percentage))
+        return _linearized_filter_progress(variant, 1 - percentage / 100)
+    step = 1 / 14 if variant == "zoom" else 0.05
+    delta = step if reveal_more else -step
+    return round(min(1.0, max(0.0, current + delta)), 12)
 
 
 def get_zoom_state():
@@ -134,12 +138,12 @@ def get_filter_state():
     return None
 
 
-def _filter_intensity_label(variant, progress):
+def _filter_intensity_label(variant, progress, manual=False):
     """Return a human-readable intensity label for the current filter peek variant.
 
-    The label reflects the effect's *actual* magnitude, not a linear countdown
-    of ``progress``. The effect curves in ``toggle_filter_vf`` are unchanged;
-    only the number shown here is remapped so it matches what's on screen:
+    Blur and pixelization use perceptual percentages for both manual controls
+    and automatic reveals. Manual labels follow the requested setting before
+    integer rounding in the renderer, keeping each button press at five points:
 
     * ZOOM shows its true magnification factor (15.0x -> 1.0x) instead of a %.
     * BLUR / PIXELIZE keep the %, but scale it by the log of the raw
@@ -155,27 +159,16 @@ def _filter_intensity_label(variant, progress):
     if variant == 'zoom':
         z = 1 + 14 * obscurity                      # matches zoom curve
         return f"ZOOM: {z:.1f}x"
-    if variant == 'blur':
-        radius = max(1, round(200 * obscurity))     # matches blur curve
-        pct = round(math.log(radius) / math.log(200) * 100) if radius > 1 else 0
-        return f"BLUR: {pct}%"
-    if variant == 'pixelize':
-        divisor = max(1, round(80 * obscurity))     # matches pixelize curve
-        pct = round(math.log(divisor) / math.log(80) * 100) if divisor > 1 else 0
-        return f"PIXELIZE: {pct}%"
-    # outline / wave keep the plain linear countdown
-    intensity = round(obscurity * 100)
-    if variant == 'outline':
-        return f"OUTLINE: {intensity}%"
-    if variant == 'wave':
-        return f"WAVE: {intensity}%"
+    if variant in ('blur', 'pixelize', 'outline', 'wave'):
+        intensity = round(_filter_intensity_percentage(variant, progress, quantized=not manual))
+        return f"{variant.upper()}: {intensity}%"
     return variant.upper()
 
 
-def _update_filter_intensity_bottom_label(variant, progress):
+def _update_filter_intensity_bottom_label(variant, progress, manual=False):
     lightning_mode_settings = state.playback.lightning_mode_settings
     _bottom_font_size = 80 if lightning_mode_settings.get("_misc_settings", {}).get("framed_video") else 40
-    osd_text.bottom_info(_filter_intensity_label(variant, progress),
+    osd_text.bottom_info(_filter_intensity_label(variant, progress, manual=manual),
                  size=_bottom_font_size,
                  inverse=state.lightning.character_round_answer)
 
@@ -189,6 +182,7 @@ def toggle_filter_vf(variant=None, progress=0, destroy=False):
     global filter_vf_active, _filter_vf_variant, _filter_vf_last
     player = state.widgets.player
     if destroy:
+        had_filter = filter_vf_active or bool(_filter_vf_last)
         filter_vf_active = False
         _filter_vf_variant = None
         _filter_vf_last = None
@@ -196,10 +190,11 @@ def toggle_filter_vf(variant=None, progress=0, destroy=False):
         _filter_zoom_offset[0] = 0.0
         _filter_zoom_offset[1] = 0.0
         osd_text.bottom_info()  # clear blur/pixelize/zoom intensity label
-        try:
-            player.set_video_filter('')
-        except Exception:
-            pass
+        if had_filter:
+            try:
+                player.set_video_filter('')
+            except Exception:
+                pass
         return
     progress = min(max(progress, 0.0), 1.0)
     _filter_vf_last_progress[0] = progress
@@ -210,7 +205,7 @@ def toggle_filter_vf(variant=None, progress=0, destroy=False):
         # format=yuv420p inside lavfi normalises VP8/WebM frame format before the filter.
         # Radius 200 at progress=0 gives strong blur visually comparable to gblur sigma=120.
         radius = max(1, round(200 * (1 - progress)))
-        if radius >= 1:
+        if progress < 1:
             vf_str = f'lavfi=[format=yuv420p,avgblur=sizeX={radius}:sizeY={radius}]'
     elif variant == 'pixelize':
         divisor = max(1, round(80 * (1 - progress)))

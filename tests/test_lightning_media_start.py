@@ -24,8 +24,9 @@ class _OrderedPlayer:
     def audio_set_mute(self, muted):
         self.events.append(("mute", muted))
 
-    def set_media(self, filepath, start_seconds=None, cover_video=False):
-        self.events.append(("load", filepath, start_seconds, cover_video))
+    def set_media(self, filepath, start_seconds=None, cover_video=False,
+                  defer_audio=False):
+        self.events.append(("load", filepath, start_seconds, cover_video, defer_audio))
 
 
 class _DeferredRoot:
@@ -53,7 +54,7 @@ def test_muted_lightning_media_is_muted_before_load(monkeypatch):
     assert transport.state.controls.light_muted is True
 
 
-def test_audible_lightning_media_keeps_existing_audio_state(monkeypatch):
+def test_audible_lightning_media_resets_previous_round_mute(monkeypatch):
     player = _Player()
     monkeypatch.setattr(transport.state.widgets, "player", player)
     monkeypatch.setattr(transport.state.lightning, "light_mode", "regular")
@@ -62,10 +63,11 @@ def test_audible_lightning_media_keeps_existing_audio_state(monkeypatch):
         "lightning_mode_settings",
         {"regular": {"muted": False}},
     )
-    monkeypatch.setattr(transport.state.controls, "light_muted", False)
+    monkeypatch.setattr(transport.state.controls, "light_muted", True)
+    monkeypatch.setattr(transport.state.controls, "disable_video_audio", False)
 
     assert transport._pre_mute_incoming_lightning_media() is False
-    assert player.mute_calls == []
+    assert player.mute_calls == [False]
     assert transport.state.controls.light_muted is False
 
 
@@ -93,6 +95,7 @@ def test_lightning_cover_and_mute_are_applied_before_media_load(
         {mode: {"muted": muted}},
     )
     monkeypatch.setattr(transport.state.controls, "light_muted", False)
+    monkeypatch.setattr(transport.state.controls, "disable_video_audio", False)
     monkeypatch.setattr(transport.blind_screen, "blind_round_toggle", False)
     monkeypatch.setattr(transport.peek_dispatch, "peek_round_toggle", False)
     monkeypatch.setattr(
@@ -107,9 +110,8 @@ def test_lightning_cover_and_mute_are_applied_before_media_load(
     transport._load_incoming_media("theme.webm", start_seconds=1.25)
 
     expected = [("blind", True, {"smooth": False})]
-    if muted:
-        expected.append(("mute", True))
-    expected.append(("load", "theme.webm", 1.25, True))
+    expected.append(("mute", muted))
+    expected.append(("load", "theme.webm", 1.25, True, True))
     assert events == expected
 
 
@@ -130,7 +132,7 @@ def test_non_lightning_media_does_not_gain_a_startup_cover(monkeypatch):
 
     transport._load_incoming_media("theme.webm")
 
-    assert events == [("load", "theme.webm", None, False)]
+    assert events == [("load", "theme.webm", None, False, False)]
 
 
 def test_native_cover_is_released_before_the_blind_osd(monkeypatch):

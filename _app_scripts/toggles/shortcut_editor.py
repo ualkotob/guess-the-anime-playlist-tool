@@ -10,6 +10,9 @@ import _app_scripts.ui.menu_registry as menu_registry_mod
 import _app_scripts.data.config_io as config_io
 
 
+WINDOW_CLASS = "ShortcutEditor"
+
+
 def open_shortcut_editor():
     """Interactive keyboard shortcut viewer and editor."""
 
@@ -60,7 +63,7 @@ def open_shortcut_editor():
     SAVE_BG    = "#1c5c1c"
     CLEAR_BG   = "#5c1c1c"
 
-    win = tk.Toplevel()
+    win = tk.Toplevel(class_=WINDOW_CLASS)
     win.title("Keyboard Shortcuts")
     win.configure(bg=BG)
     win.resizable(False, True)
@@ -198,11 +201,14 @@ def open_shortcut_editor():
             return
         if event.keysym == "Escape":
             _exit_capture(item_id)
-            return
+            return "break"
         if event.keysym in _MODIFIER_KEYSYMS:
             return
+        digit = event.keysym.removeprefix("KP_")
         if event.char and event.char.isprintable() and len(event.char) == 1:
             new_key = event.char
+        elif len(digit) == 1 and digit.isdecimal():
+            new_key = digit
         elif event.keysym in ("BackSpace", "Delete", "Return", "Tab"):
             new_key = event.keysym
         else:
@@ -212,9 +218,10 @@ def open_shortcut_editor():
             kl = key_labels[item_id]
             kl.configure(text=f"used by: {conflict}", fg="#ff6666", bg=CAPTURE_BG)
             win.after(1600, lambda: _exit_capture(item_id))
-            return
+            return "break"
         draft[item_id] = new_key
         _exit_capture(item_id)
+        return "break"
 
     def _reset_one(item_id):
         """Remove override — falls back to default (or blank if no default)."""
@@ -335,6 +342,10 @@ def open_shortcut_editor():
         _SECTION_NAMES["_fixed_extra"] = "Always-on Keys"
 
     # ── bottom bar ────────────────────────────────────────────────────────────
+    tk.Label(win, text="Unassigned 0–9 keys select list entries or seek to 0–90% of the track in 10% steps.",
+             font=fnt_dim, bg=BG, fg=DIM, anchor="w", justify="left",
+             wraplength=430).pack(fill="x", padx=8, pady=(6, 0))
+
     bar = tk.Frame(win, bg=BG)
     bar.pack(fill="x", padx=8, pady=8)
 
@@ -374,7 +385,6 @@ def open_shortcut_editor():
         state.shortcuts.config.clear()
         state.shortcuts.config.update(new_cfg)
         menu_builder.rebuild_shortcut_dispatch()
-        menu_builder.bind_shortcuts()
         config_io.save_config()
 
     def _cancel():

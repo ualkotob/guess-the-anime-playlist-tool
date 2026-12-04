@@ -2962,6 +2962,149 @@ def test_more_than_nine_inserted_endings_fit_between_existing_slots(mismatched_e
     assert len({song["slug"] for song in songs}) == 14
 
 
+@pytest.fixture
+def numbered_theme_catalog(catalog_state, monkeypatch):
+    monkeypatch.setattr(state.metadata, "animethemes_metadata", {})
+    monkeypatch.setattr(state.metadata, "anime_metadata_overrides", {})
+
+    def prepare(source_numbers, native_numbers, *, kind="ED"):
+        catalog = _catalog()
+        catalog["songs"] = [
+            {**catalog["songs"][0], "annSongId": 1000 + number, "amqSongId": 2000 + number,
+             "songType": 1 if kind == "OP" else 2, "songNumber": number,
+             "songName": f"Theme {number}", "HQ": f"theme{number}.webm", "MQ": None}
+            for number in reversed(source_numbers)
+        ]
+        state.metadata.anime_metadata["1"] = {
+            "title": "Cowboy Bebop", "type": "TV", "themes": [],
+            "songs": [{"type": kind, "slug": f"{kind}{native}", "title": f"Theme {source}",
+                       "artist": ["Seatbelts"]} for source, native in native_numbers.items()],
+        }
+        state.metadata.file_metadata["1"] = {
+            "mal": "1", "themes": {
+                f"{kind}{native}": {"1": {f"Native-{kind}{native}.webm": {"source": "BD"}}}
+                for native in native_numbers.values()
+            },
+        }
+        anisongdb.replace_catalog(catalog)
+        return catalog, {song["songNumber"]: song for song in catalog["songs"]}
+
+    return prepare
+
+
+@pytest.mark.parametrize("kind,last,native_numbers", [
+    ("ED", 75, [1, 9, *range(56, 76)]),
+    ("OP", 62, [*range(1, 40), 42, *range(46, 63)]),
+])
+def test_sparse_native_sequence_fills_missing_integers_without_overrides(
+    numbered_theme_catalog, kind, last, native_numbers,
+):
+    catalog, sources = numbered_theme_catalog(range(1, last + 1), {n: n for n in native_numbers}, kind=kind)
+    raw = deepcopy(catalog)
+    anisongdb.sync_catalog_to_metadata()
+    assert [song["slug"] for song in state.metadata.anime_metadata["1"]["songs"]] == [
+        f"{kind}{n}" for n in range(1, last + 1)
+    ]
+    assert len(anisongdb.gap_filenames()) == last - len(native_numbers)
+    assert all(anisongdb.theme_slug(source) == f"{kind}{n}" for n, source in sources.items())
+    assert metadata_display.get_overall_theme_number("theme2.webm") == 2
+    assert state.metadata.anisongdb_metadata == raw
+    assert state.metadata.anime_metadata_overrides == {}
+    saved = deepcopy((state.metadata.anime_metadata, state.metadata.file_metadata))
+    anisongdb.sync_catalog_to_metadata()
+    assert (state.metadata.anime_metadata, state.metadata.file_metadata) == saved
+    anisongdb.build_indexes(force=True)
+    assert all(anisongdb.theme_slug(source) == f"{kind}{n}" for n, source in sources.items())
+
+
+def test_missing_integers_follow_a_consistent_source_offset(numbered_theme_catalog):
+    _catalog, sources = numbered_theme_catalog(range(3, 8), {3: 1, 7: 5})
+    anisongdb.sync_catalog_to_metadata()
+    assert [anisongdb.theme_slug(sources[n]) for n in range(3, 8)] == [f"ED{n}" for n in range(1, 6)]
+
+
+@pytest.mark.parametrize("source_numbers", [[1, 2, 3, 4, 5], [1, 3, 5]])
+def test_unshifted_first_match_preserves_missing_prefix_and_source_gaps(numbered_theme_catalog, source_numbers):
+    _catalog, sources = numbered_theme_catalog(source_numbers, {5: 5})
+    anisongdb.sync_catalog_to_metadata()
+    assert all(anisongdb.theme_slug(source) == f"ED{n}" for n, source in sources.items())
+
+
+def test_disagreeing_neighbors_keep_additions_fractional_despite_integer_holes(numbered_theme_catalog):
+    _catalog, sources = numbered_theme_catalog(range(1, 6), {1: 1, 5: 4})
+    anisongdb.sync_catalog_to_metadata()
+    assert [anisongdb.theme_slug(sources[n]) for n in range(1, 6)] == ["ED1", "ED1.1", "ED1.2", "ED1.3", "ED4"]
+
+
+def test_large_unresolved_run_never_spills_into_missing_integer_slots(numbered_theme_catalog):
+    _catalog, sources = numbered_theme_catalog(range(1, 15), {1: 1, 14: 4})
+    anisongdb.sync_catalog_to_metadata()
+    slugs = [anisongdb.theme_slug(sources[n]) for n in range(2, 14)]
+    assert all(slug.startswith("ED1.") for slug in slugs)
+    assert len(set(slugs)) == 12
+
+
+@pytest.mark.parametrize("conflict", ["category", "unknown_category", "version", "source_slot", "native_slot", "qualified", "untitled"])
+def test_ambiguous_gap_does_not_promote_additions_to_missing_integers(numbered_theme_catalog, conflict):
+    catalog, sources = numbered_theme_catalog(range(1, 5), {1: 1, 4: 4})
+    if conflict == "category":
+        sources[2]["songCategory"] = "Instrumental"
+    elif conflict == "unknown_category":
+        sources[2].pop("songCategory")
+    elif conflict == "version":
+        sources[2]["songName"] = "Theme 1 (acoustic)"
+    elif conflict == "source_slot":
+        catalog["songs"].append({**sources[2], "annSongId": 9000, "amqSongId": 9001,
+                                 "songName": "Conflicting recording", "HQ": "conflict.webm"})
+    elif conflict == "native_slot":
+        state.metadata.anime_metadata["1"]["songs"].append(
+            {"type": "ED", "slug": "ED2", "title": "Different native song", "artist": ["Seatbelts"]}
+        )
+        state.metadata.file_metadata["1"]["themes"]["ED2"] = {"1": {"Native-ED2.webm": {"source": "BD"}}}
+    elif conflict == "qualified":
+        state.metadata.anime_metadata["1"]["songs"][-1]["slug"] = "ED4-BD"
+        themes = state.metadata.file_metadata["1"]["themes"]
+        themes["ED4-BD"] = themes.pop("ED4")
+    elif conflict == "untitled":
+        state.metadata.anime_metadata["1"]["songs"][-1].pop("title")
+    anisongdb.replace_catalog(catalog)
+    anisongdb.sync_catalog_to_metadata()
+    assert all(anisongdb.theme_slug(sources[n]).startswith("ED1.") for n in (2, 3))
+
+
+def test_duplicate_media_for_a_missing_theme_share_the_same_integer(numbered_theme_catalog):
+    catalog, sources = numbered_theme_catalog(range(1, 5), {1: 1, 4: 4})
+    duplicate = {**sources[2], "annSongId": 9000, "amqSongId": 9001, "HQ": "second.webm"}
+    catalog["songs"].append(duplicate)
+    anisongdb.replace_catalog(catalog)
+    anisongdb.sync_catalog_to_metadata()
+    assert anisongdb.theme_slug(sources[2]) == anisongdb.theme_slug(duplicate) == "ED2"
+    assert set(state.metadata.file_metadata["1"]["themes"]["ED2"]["1"]) == {"theme2.webm", "second.webm"}
+    assert len(state.metadata.anime_metadata["1"]["songs"]) == 4
+
+
+def test_projection_upgrade_repairs_saved_fractional_gaps(numbered_theme_catalog):
+    from _app_scripts.file.metadata import metadata_import
+
+    catalog, sources = numbered_theme_catalog(range(1, 5), {1: 1, 4: 4})
+    state.metadata.anime_metadata["1"]["songs"].append({
+        "type": "ED", "slug": "ED1.1", "title": "Theme 2", "artist": ["Seatbelts"],
+        "anisongdb_only": True, **anisongdb.file_identity(sources[2]),
+    })
+    state.metadata.file_metadata["1"]["themes"]["ED1.1"] = {
+        "1": {"theme2.webm": {"source": "ANISONGDB", "anisongdb_gap": True,
+                                **anisongdb.file_identity(sources[2])}},
+    }
+    for store in (state.metadata.anime_metadata, state.metadata.file_metadata):
+        store["1"]["anisongdb_projection_version"] = anisongdb.PROJECTION_VERSION - 1
+    package = {"anisongdb_metadata": deepcopy(catalog), "anime_metadata": deepcopy(state.metadata.anime_metadata),
+               "file_metadata": deepcopy(state.metadata.file_metadata)}
+    metadata_import._apply_package_stores(package)
+    assert [song["slug"] for song in state.metadata.anime_metadata["1"]["songs"]] == ["ED1", "ED2", "ED3", "ED4"]
+    assert metadata_fetch.get_metadata("theme2.webm")["slug"] == "ED2"
+    assert anisongdb.registered_projection_version() == anisongdb.PROJECTION_VERSION
+
+
 def test_mixed_projection_versions_trigger_repair(mismatched_endings):
     state.metadata.file_metadata["another"] = {"anisongdb_projection_version": anisongdb.PROJECTION_VERSION}
     state.metadata.anime_metadata["another"] = {"anisongdb_projection_version": anisongdb.PROJECTION_VERSION}
@@ -2983,7 +3126,7 @@ def test_startup_migrates_cached_metadata_and_reapplies_personal_overrides(misma
     saved_calls = []
     monkeypatch.setattr(metadata_io, "save_metadata", lambda **kwargs: saved_calls.append(True))
     state.metadata.anime_metadata_overrides["36649"] = {"songs": [{"slug": "ED2", "composer": ["Personal composer"]}]}
-    metadata_io.load_metadata()
+    metadata_io.load_metadata(defer_optional=True)
     assert saved_calls
     songs = state.metadata.anime_metadata["36649"]["songs"]
     assert [song["slug"] for song in songs] == ["ED1", "ED1.1", "ED2"]
@@ -3122,6 +3265,46 @@ def test_shared_artist_override_identity_has_personal_priority_and_cached_reads(
     for _ in range(100):
         assert anisongdb._source_artist_aliases(record) == ["Reviewed credit"]
     assert anisongdb._reviewed_artist_data.cache_info().misses == misses
+
+
+@pytest.mark.parametrize(("artist_id", "source_credit", "reviewed_name"), [
+    (2984, "lisa", "Lisa Komine"),
+    (2364, "LISA", "LISA"),
+    (10361, "LISA", "LISA"),
+])
+def test_reviewed_artist_spelling_survives_case_collision_with_another_singer(
+    catalog_state, artist_id, source_credit, reviewed_name,
+):
+    catalog = _catalog()
+    catalog["artists"].update({
+        "2984": {"names": ["Lisa Komine", "lisa"], "type": "person"},
+        "2364": {"names": ["LISA", "Debra Zeer"], "type": "person"},
+        "10361": {"names": ["Elisa Sciancalepore", "LISA"], "type": "person"},
+        "4885": {"names": ["LiSA"], "type": "person"},
+    })
+    source = catalog["songs"][0]
+    source.update({"songArtist": source_credit, "artists": [[artist_id, -1]]})
+    original = deepcopy(catalog)
+    state.metadata.anime_metadata["existing"] = {"songs": [
+        {"slug": "OP1", "artist": ["LiSA"]},
+        {"slug": "OP2", "artist": ["LiSA"]},
+        {"slug": "OP3", "artist": ["LISA"]},
+    ]}
+    state.metadata.anime_metadata_overrides["1"] = {"anisongdb_matching": {
+        "source_artist_aliases": [{
+            "artist_id": str(artist_id), "source_name": source_credit,
+            "names": [reviewed_name],
+        }],
+    }}
+    anisongdb.replace_catalog(catalog)
+    assert anisongdb.canonical_artist_name("LISA") == "LiSA"
+    for _ in range(2):
+        anisongdb.sync_catalog_to_metadata()
+        assert state.metadata.anime_metadata["1"]["songs"][0]["artist"] == [reviewed_name]
+        actual_lisa = {**source, "songArtist": "LiSA", "artists": [[4885, -1]]}
+        assert anisongdb.song_metadata(actual_lisa)["artist"] == ["LiSA"]
+        anisongdb.build_indexes(force=True)
+    assert state.metadata.anisongdb_metadata == original
 
 
 @pytest.mark.parametrize("credit_case, expected", [

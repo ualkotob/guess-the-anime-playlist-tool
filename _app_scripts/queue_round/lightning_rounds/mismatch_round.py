@@ -25,7 +25,7 @@ is_slug_op = utils.is_slug_op
 # Mismatch state — owned here, written by lightning_manager.update_light_round
 # during the round start, read back during clean_up_light_round.
 # ---------------------------------------------------------------------------
-cached_sfw_themes = {}
+cached_sfw_themes = None
 mismatch_visuals = None
 
 _mismatch_active = False
@@ -65,20 +65,26 @@ def _reveal_mismatch_if_ready():
     return True
 
 
+def invalidate_sfw_themes():
+    global cached_sfw_themes
+    cached_sfw_themes = None
+
+
 def get_cached_sfw_themes():
     global cached_sfw_themes
-    cached_sfw_themes = {
-        "ops":[],
-        "eds":[]
-    }
-    for filename in utils.yield_to_ui(state.metadata.directory_files):
+    if cached_sfw_themes is not None:
+        return cached_sfw_themes
+    filenames = tuple(state.metadata.directory_files)
+    themes = {"ops": [], "eds": []}
+    for filename in utils.yield_to_ui(filenames):
         if not check_nsfw(filename):
             data = metadata_fetch.get_metadata(filename)
             if data:
-                if is_slug_op(data.get("slug")):
-                    cached_sfw_themes["ops"].append(filename)
-                else:
-                    cached_sfw_themes["eds"].append(filename)
+                kind = "ops" if is_slug_op(data.get("slug")) else "eds"
+                themes[kind].append(filename)
+    if filenames == tuple(state.metadata.directory_files):
+        cached_sfw_themes = themes
+    return themes
 
 
 def get_mismatched_theme():
@@ -119,9 +125,12 @@ def get_mismatched_theme():
     match_anilist_tags = get_anilist_tags(match_data)
     match_basic_tags   = set(information_popup.get_tags(match_data))  # fallback when no AniList data
 
-    theme_pool = cached_sfw_themes["ops"] if is_op else cached_sfw_themes["eds"]
+    sfw_themes = get_cached_sfw_themes()
+    theme_pool = sfw_themes["ops"] if is_op else sfw_themes["eds"]
     if len(theme_pool) <= 1:
-        theme_pool = cached_sfw_themes["ops"] + cached_sfw_themes["eds"]
+        theme_pool = sfw_themes["ops"] + sfw_themes["eds"]
+    if not theme_pool:
+        return None
 
     candidates = []
 

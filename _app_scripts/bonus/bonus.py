@@ -349,13 +349,12 @@ def guess_extra(extra=None):
             else:
                 tags_label = str(num_correct) + " Tag"
             random_tags = get_random_tags()
-            tags_array = utils.split_array(random_tags)
             _bs_tags = bonus_settings.get("tags", BONUS_SETTINGS_DEFAULT["tags"])
             _bs_pt_tag = _bs_tags["lightning_points_per_tag" if _is_light_mode else "points_per_tag"]
             _toggle_bonus_popup(guessing_extra,
                                 ROUND_PREFIX + "Guess The " + tags_label,
-                                (f"Pick up to {num_correct} tags. +{_fmt_pt(_bs_pt_tag)} per correct, -{_fmt_pt(_bs_pt_tag)} per wrong.\n\n"
-                                "[" + "] [".join(tags_array[0]) + "]\n[" + "] [".join(tags_array[1])) + "]",
+                                (f"Pick up to {num_correct} tags. +{_fmt_pt(_bs_pt_tag)} per correct, -{_fmt_pt(_bs_pt_tag)} per wrong.\n\n" +
+                                 " ".join(f"[{tag}]" for tag in random_tags)),
                                 up_next=False)
             web_server.push_question(
                 f"Guess The {tags_label}",

@@ -68,8 +68,15 @@ class MediaPlayer:
         self._c_disp_height = None
         self._c_osd_width = 0
         self._c_osd_height = 0
+        self._c_window_id = 0
         self._last_seek_at = None
         self._requested_volume = None
+        self._startup_audio_pending = False
+        self._startup_audio_target = None
+        try:
+            self._requested_mute = bool(self._p.mute)
+        except Exception:
+            self._requested_mute = False
         try:
             self._p.observe_property('time-pos', self._on_time_pos)
             self._p.observe_property('duration', self._on_duration)
@@ -80,6 +87,7 @@ class MediaPlayer:
             self._p.observe_property('video-params', self._on_video_params)
             self._p.observe_property('osd-width', self._on_osd_width)
             self._p.observe_property('osd-height', self._on_osd_height)
+            self._p.observe_property('window-id', self._on_window_id)
         except Exception:
             log_exception("MediaPlayer: failed to register property-cache observers")
 
@@ -92,6 +100,7 @@ class MediaPlayer:
     def _on_height(self, _name, value):     self._c_height = value
     def _on_osd_width(self, _name, value):  self._c_osd_width = int(value or 0)
     def _on_osd_height(self, _name, value): self._c_osd_height = int(value or 0)
+    def _on_window_id(self, _name, value): self._c_window_id = int(value or 0)
 
     def invalidate_video_geometry(self):
         """Forget the cached size of the file that is being replaced.
@@ -231,10 +240,41 @@ class MediaPlayer:
     def audio_get_volume(self) -> int:     return self.get_volume()
 
     def audio_set_mute(self, muted: bool):
+        self._requested_mute = bool(muted)
         try:
-            self._p.command_async('set', 'mute', 'yes' if muted else 'no')
+            effective_mute = self._requested_mute or self._startup_audio_pending
+            self._p.command_async('set', 'mute', 'yes' if effective_mute else 'no')
         except Exception:
             pass
+
+    def seek_startup_audio(self, ms: int):
+        """Seek a held lightning load once, keeping its opening inaudible."""
+        if not self._startup_audio_pending:
+            return False
+        if self._startup_audio_target is None:
+            self._startup_audio_target = ms / 1000.0
+            self.set_time_ms(ms)
+        return True
+
+    def release_startup_audio(self):
+        """Release the audio hold after playback restarts at the chosen position."""
+        target = self._startup_audio_target
+        if not self._startup_audio_pending or target is None:
+            return
+        # This runs on mpv's event thread. playback-restart can arrive before
+        # the time-pos observer refreshes, so verify the live seek state here.
+        # Reading the UI cache could leave the startup hold stuck indefinitely.
+        try:
+            position = self._p.time_pos
+            if self._p.seeking:
+                return
+        except Exception:
+            return
+        if position is None or position < target - 0.1:
+            return
+        self._startup_audio_pending = False
+        self._startup_audio_target = None
+        self.audio_set_mute(self._requested_mute)
 
     def audio_get_mute(self) -> bool:
         try:
@@ -297,6 +337,10 @@ class MediaPlayer:
         """Return (osd_w, osd_h) from the observer cache — safe for per-tick use."""
         return (self._c_osd_width, self._c_osd_height)
 
+    def get_window_id(self) -> int:
+        """Return the observed window handle without waiting on the mpv core."""
+        return self._c_window_id
+
     # ---- Media loading ----
     def load(self, path: str, opts: list = None):
         """Load and play a file/URL. opts is ignored (mpv handles format detection)."""
@@ -338,8 +382,14 @@ class MediaPlayer:
             filters = f"{filters},{_STARTUP_COVER_FILTER}" if filters else _STARTUP_COVER_FILTER
         self._p.command("vf", "set", filters)
 
-    def set_media(self, path_or_none, start_seconds=None, cover_video=False):
+    def set_media(self, path_or_none, start_seconds=None, cover_video=False,
+                  defer_audio=False):
         """Load media, optionally starting covered or at a specific time."""
+        was_holding_audio = self._startup_audio_pending
+        self._startup_audio_pending = bool(path_or_none is not None and defer_audio)
+        self._startup_audio_target = None
+        if self._startup_audio_pending or was_holding_audio:
+            self.audio_set_mute(self._requested_mute)
         if path_or_none is None:
             self.release_startup_video_cover()
             self.unload()

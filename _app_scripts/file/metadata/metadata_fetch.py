@@ -29,6 +29,7 @@ from tkinter import messagebox, simpledialog
 
 import requests
 
+from core.app_logging import log_exception
 from core.game_state import state
 import _app_scripts.utils as utils
 import _app_scripts.data.metadata_io as metadata_io
@@ -36,6 +37,7 @@ import _app_scripts.playlists.entry_paths as entry_paths
 import _app_scripts.theme.marks as playlist_marks
 import _app_scripts.theme.anisongdb as anisongdb
 import _app_scripts.theme.animethemes as animethemes_catalog
+import _app_scripts.theme.animethemes_api as animethemes_api
 import _app_scripts.playback.ffmpeg_check as ffmpeg_check
 import _app_scripts.directory.scan as directory_scan
 import _app_scripts.queue_round.youtube.youtube_control as youtube_control
@@ -119,7 +121,7 @@ def _animethemes_cache_key(filename, *, split):
     return ("prefix" if split else "exact", query.casefold())
 
 
-def fetch_animethemes_metadata(filename=None, mal_id=None, split=True, refetch=False):
+def fetch_animethemes_metadata(filename=None, mal_id=None, split=True, refetch=False, *, anime_id=None):
     """Return AnimeThemes data, optionally bypassing all local caches.
 
     ``refetch`` is used by the explicit Fetch Theme Data action.  A normal
@@ -129,13 +131,14 @@ def fetch_animethemes_metadata(filename=None, mal_id=None, split=True, refetch=F
     """
     cache_key = (
         _animethemes_cache_key(filename, split=split)
-        if filename
+        if filename and anime_id is None
         else None
     )
     if not refetch:
         catalog_match = animethemes_catalog.find_anime(
             filename=filename,
             mal_id=mal_id,
+            anime_id=anime_id,
             split=split,
         )
         if catalog_match:
@@ -143,39 +146,31 @@ def fetch_animethemes_metadata(filename=None, mal_id=None, split=True, refetch=F
                 animethemes_cache[cache_key] = catalog_match
             return catalog_match
 
-    url = "https://api.animethemes.moe/anime"
-    if filename:
-        if split:
-            filename = filename.split("-")[0]
-            filename_query = filename + "-%"
+    try:
+        if filename:
+            if split:
+                filename = filename.split("-")[0]
+                filename_query = filename + "-%"
+            else:
+                filename_query = filename
+            if not refetch and cache_key in animethemes_cache:
+                return animethemes_cache[cache_key]
+            if anime_id is None:
+                anime = animethemes_api.find_anime_by_video(filename_query)
+            else:
+                anime = animethemes_api.find_anime_by_video(filename_query, anime_id=anime_id)
         else:
-            filename_query = filename
-        if not refetch and cache_key in animethemes_cache:
-            return animethemes_cache[cache_key]
-        params = {
-            "filter[has]": "animethemes.animethemeentries.videos",
-            "filter[video][basename-like]": filename_query,
-            "include": "series,resources,images,animethemes.animethemeentries.videos,animethemes.song.artists"
-        }
-    else:
-        params = {
-            "filter[has]": "resources",
-            "filter[resource][site]": "MyAnimeList",
-            "filter[resource][external_id]": str(mal_id),
-            "include": "series,resources,images,animethemes.animethemeentries.videos,animethemes.song.artists"
-        }
-    response = requests.get(url, params=params)
-    if response.status_code == 200:
-        data = response.json()
-        if data.get("anime"):
-            anime = data["anime"][0]
-            if refetch and animethemes_catalog.update_cached_anime(anime):
-                animethemes_cache.clear()
-                metadata_io.save_animethemes_metadata()
-            if cache_key is not None:
-                animethemes_cache[cache_key] = anime
-            return anime
-    return None
+            anime = animethemes_api.find_anime_by_mal_id(mal_id)
+    except animethemes_api.AnimeThemesApiError as exc:
+        print(f" [AnimeThemes lookup failed: {exc}]", end="")
+        return None
+    if anime:
+        if refetch and animethemes_catalog.update_cached_anime(anime):
+            animethemes_cache.clear()
+            metadata_io.save_animethemes_metadata()
+        if cache_key is not None:
+            animethemes_cache[cache_key] = anime
+    return anime
 
 
 # ---------------------------------------------------------------------------
@@ -961,14 +956,44 @@ def toggle_auto_auto_refresh():
 
 
 
+def _needs_anidb_for_round():
+    from _app_scripts.queue_round.lightning_rounds import variety_round
+
+    mode = state.lightning.light_mode or ""
+    return variety_round.variety_light_mode_enabled or mode in ("characters", "tags", "episodes", "names") or "c." in mode
+
+
+_metadata_prefetch_lock = threading.Lock()
+_manual_fetch_lock = threading.Lock()
+
+
 def pre_fetch_metadata():
-    for i in range(state.metadata.playlist["current_index"]-1, state.metadata.playlist["current_index"]+3):
-        playlist_entry = state.metadata.playlist["playlist"][i] if i >= 0 and i < len(state.metadata.playlist["playlist"]) else None
-        if playlist_entry and i != state.metadata.playlist["current_index"]:
-            filename = entry_paths.get_clean_filename(playlist_entry)
-            filepath = entry_paths.get_file_path(playlist_entry)
-            if fetching_metadata.get(filename) is None and filepath and os.path.exists(filepath):
+    if not _metadata_prefetch_lock.acquire(blocking=False):
+        return
+    try:
+        playlist = state.metadata.playlist
+        items = playlist["playlist"]
+        current_index = playlist["current_index"]
+        generation = state.lightning.round_generation
+        refresh_known = state.controls.auto_refresh_toggle or _needs_anidb_for_round()
+        nearby = items[max(0, current_index - 1):max(0, current_index + 3)]
+        seen = set()
+        for index, entry in enumerate(nearby, max(0, current_index - 1)):
+            if generation != state.lightning.round_generation:
+                return
+            if index == current_index:
+                continue
+            filename = entry.get("filename", entry.get("filepath", "")) if isinstance(entry, dict) else entry
+            if not filename or filename in seen or filename in fetching_metadata:
+                continue
+            seen.add(filename)
+            if not refresh_known and get_file_metadata_by_name(filename):
+                continue
+            filepath = entry_paths.get_file_path(entry)
+            if filepath and os.path.exists(filepath):
                 get_metadata(filename, refresh=True, fetch=True)
+    finally:
+        _metadata_prefetch_lock.release()
 
 _metadata_cache = {}
 metadata_cache_generation = 0
@@ -1193,10 +1218,8 @@ def build_filename_to_mal_map():
     return actual_file_count
 
 
-def get_metadata(filename, refresh=False, refresh_all=False, fetch=False):
+def get_metadata(filename, refresh=False, refresh_all=False, fetch=False, *, cache_result=True):
     global fetched_metadata
-    # Lazy import: variety_round imports metadata_fetch, so a module-level import would cycle.
-    import _app_scripts.queue_round.lightning_rounds.variety_round as variety_round
 
     if not filename:
         return {}
@@ -1212,9 +1235,15 @@ def get_metadata(filename, refresh=False, refresh_all=False, fetch=False):
     if not file_data:
         return fetch_metadata(metadata_entry, refetch=refresh) if fetch else {}
     properties = file_data.get("file_properties") or {}
-    if properties.get("source") == "ANISONGDB" and not anisongdb.has_catalog():
+    # A deferred catalog is already available on disk if a full lookup needs it.
+    if (
+        (fetch or refresh)
+        and properties.get("source") == "ANISONGDB"
+        and not state.metadata.store_is_deferred("anisongdb_metadata")
+    ):
         try:
-            anisongdb.ensure_catalog(download=fetch or refresh)
+            if not anisongdb.has_catalog():
+                anisongdb.ensure_catalog(download=True)
         except Exception as exc:
             print(f"AniSongDB catalog lookup failed: {exc}")
 
@@ -1230,12 +1259,20 @@ def get_metadata(filename, refresh=False, refresh_all=False, fetch=False):
     ai_data = state.metadata.ai_metadata.get(mal_id, {}) if mal_id else {}
     re_queue_lightning_mode = False
     if anime_data and "-[ID]" not in physical_filename and mal_id:
-        if refresh and mal_id not in fetched_metadata and (refresh_all or (state.controls.auto_refresh_toggle and fetch)):
+        if (
+            refresh and mal_id not in fetched_metadata
+            and not str(mal_id).startswith(animethemes_catalog.ANIME_KEY_PREFIX)
+            and (refresh_all or (state.controls.auto_refresh_toggle and fetch))
+        ):
             fetched_metadata.add(mal_id)
             refresh_tenrai_data(mal_id, anime_data)
             if state.lightning.light_mode:
                 re_queue_lightning_mode = True
-        if refresh and fetch and _valid_provider_id(anidb_id) and (str(anidb_id) not in state.metadata.anidb_metadata or state.controls.auto_refresh_toggle) and not anidb_cooldown and (variety_round.variety_light_mode_enabled or state.lightning.light_mode in ['characters', 'tags', 'episodes', 'names'] or (state.lightning.light_mode and "c." in state.lightning.light_mode)):
+        if (
+            refresh and fetch and _valid_provider_id(anidb_id) and not anidb_cooldown
+            and (str(anidb_id) not in state.metadata.anidb_metadata or state.controls.auto_refresh_toggle)
+            and _needs_anidb_for_round()
+        ):
             refresh_anidb_data(str(anidb_id), anime_data)
             re_queue_lightning_mode = True
         if refresh and fetch and anilist_id and state.controls.auto_refresh_toggle and str(anilist_id) in state.metadata.anilist_metadata:
@@ -1257,7 +1294,8 @@ def get_metadata(filename, refresh=False, refresh_all=False, fetch=False):
     # Normal list/playlist lookups stay lightweight. The raw catalog retains
     # the complete record, which explicit fetch/detail paths expand on demand.
     anisongdb.apply_full_metadata(physical_filename, result, include_full=False)
-    _metadata_cache[metadata_entry] = result
+    if cache_result:
+        _metadata_cache[metadata_entry] = result
     if re_queue_lightning_mode:
         lightning_manager.queue_next_lightning_mode()
     return result
@@ -1447,7 +1485,24 @@ def refetch_metadata():
             )
     else:
         filename = state.metadata.playlist["playlist"][state.metadata.playlist["current_index"]]
-    fetch_metadata(filename, True)
+    if not _manual_fetch_lock.acquire(blocking=False):
+        return
+
+    def refresh():
+        try:
+            fetch_metadata(filename, True)
+        except Exception:
+            log_exception("Manual theme metadata refresh failed for %s", filename)
+        finally:
+            _manual_fetch_lock.release()
+
+    worker = threading.Thread(target=refresh, name="fetch-theme-data", daemon=True)
+    try:
+        worker.start()
+    except Exception:
+        _manual_fetch_lock.release()
+        raise
+    return worker
 
 
 def reorder_file_metadata_entry(mal_id):
@@ -1816,6 +1871,7 @@ def _fetch_metadata_impl(filename, refetch=False, label="", batch_mode=False):
     slug = _filename_theme_slug(filename)
     version = None
     mal_id = None
+    anime_key = None
     anidb_id = None
     anilist_id = None
     anime_themes = None
@@ -1980,10 +2036,14 @@ def _fetch_metadata_impl(filename, refetch=False, label="", batch_mode=False):
         # AnimThemes file
         is_animethemes_file = True
         # A shared video basename cannot identify the selected anime.
-        if reference and _valid_provider_id(reference['mal_id']):
-            anime_themes = fetch_animethemes_metadata(
-                mal_id=reference['mal_id'], refetch=refetch
-            )
+        reference_key = reference["mal_id"] if reference else ""
+        anime_id = reference_key.removeprefix(animethemes_catalog.ANIME_KEY_PREFIX)
+        if anime_id != reference_key and anime_id.isascii() and anime_id.isdigit():
+            anime_themes = fetch_animethemes_metadata(filename, anime_id=int(anime_id), refetch=refetch)
+            slug = reference["slug"]
+            version = reference["version"]
+        elif _valid_provider_id(reference_key):
+            anime_themes = fetch_animethemes_metadata(mal_id=reference_key, refetch=refetch)
             slug = reference['slug']
             version = reference['version']
         else:
@@ -2025,6 +2085,12 @@ def _fetch_metadata_impl(filename, refetch=False, label="", batch_mode=False):
         mal_id = get_external_site_id(anime_themes, "MyAnimeList")
         anidb_id = get_external_site_id(anime_themes, "aniDB")
         anilist_id = get_external_site_id(anime_themes, "AniList")
+        if not mal_id and slug_found:
+            anime_key = animethemes_catalog.anime_key(anime_themes)
+            if _valid_provider_id(anime_key):
+                mal_id = anime_key
+            elif anime_key:
+                animethemes_catalog.register_anime(anime_themes)
     elif re.search(r"\[MAL\]", filename, re.IGNORECASE):
         # Manual [MAL] file
         filename_metadata = get_filename_metadata(filename)
@@ -2094,10 +2160,11 @@ def _fetch_metadata_impl(filename, refetch=False, label="", batch_mode=False):
         if not anime_themes:
             anime_themes = {}
         
-    if mal_id:
-        # Create or get MAL entry
-        if mal_id not in state.metadata.file_metadata:
-            state.metadata.file_metadata[mal_id] = {
+    anime_key = mal_id or anime_key
+    if anime_key:
+        # Create or get the file metadata entry.
+        if anime_key not in state.metadata.file_metadata:
+            state.metadata.file_metadata[anime_key] = {
                 "name": None,  # Will be populated later
                 "mal": mal_id,
                 "anidb": anidb_id,
@@ -2105,21 +2172,21 @@ def _fetch_metadata_impl(filename, refetch=False, label="", batch_mode=False):
                 "themes": {}
             }
         
-        mal_entry = state.metadata.file_metadata[mal_id]
+        mal_entry = state.metadata.file_metadata[anime_key]
         
         if anidb_id:
             mal_entry["anidb"] = anidb_id
         if anilist_id:
             mal_entry["anilist"] = anilist_id
         
-        if is_animethemes_file:
+        if is_animethemes_file and mal_id:
             if anime_themes and anime_themes.get("id"):
                 mal_entry["animethemes_id"] = anime_themes.get("id")
             if anime_themes and anime_themes.get("slug"):
                 mal_entry["animethemes_slug"] = anime_themes.get("slug")
         
         # Store all themes from AnimThemes API
-        if anime_themes and anime_themes.get("animethemes"):
+        if mal_id and anime_themes and anime_themes.get("animethemes"):
             for theme in anime_themes.get("animethemes", []):
                 theme_slug = theme.get("slug")
                 if not theme_slug:
@@ -2174,7 +2241,7 @@ def _fetch_metadata_impl(filename, refetch=False, label="", batch_mode=False):
                         mal_entry[key] = str(fallback_ids[key])
         
         # Fetch and store anime metadata
-        anime_data = state.metadata.anime_metadata.get(mal_id)
+        anime_data = state.metadata.anime_metadata.get(anime_key)
         old_songs = []
         if anime_data:
             old_songs = anime_data.get("songs", [])
@@ -2186,7 +2253,7 @@ def _fetch_metadata_impl(filename, refetch=False, label="", batch_mode=False):
             mal_entry["name"] = anime_data.get("title")
         
         # Cache invalidation now automatic via FileMetadataDict
-        if refetch or _mal_metadata_missing(anime_data):
+        if mal_id and (refetch or _mal_metadata_missing(anime_data)):
             tenrai_data = fetch_tenrai_metadata(mal_id)
             if tenrai_data:
                 anime_data = {
@@ -2243,7 +2310,7 @@ def _fetch_metadata_impl(filename, refetch=False, label="", batch_mode=False):
                         "themes": [],
                         "demographics": [],
                         "synopsis": (anime_themes or {}).get("synopsis") or "N/A",
-                        "cover": ((anime_themes or {}).get("images", [{}])[0] or {}).get("link"),
+                        "cover": (((anime_themes or {}).get("images") or [{}])[0] or {}).get("link"),
                         "trailer": None,
                     }
                     state.metadata.anime_metadata[mal_id] = anime_data
@@ -2296,10 +2363,8 @@ def _fetch_metadata_impl(filename, refetch=False, label="", batch_mode=False):
                         }
                         
                         if mal_id:
-                            state.metadata.anidb_metadata[anidb_id] = {"mal_id": mal_id}
-                            state.metadata.anidb_metadata[anidb_id].update(anidb_entry)
-                        else:
-                            state.metadata.anidb_metadata[anidb_id] = anidb_entry
+                            anidb_entry["mal_id"] = mal_id
+                        state.metadata.anidb_metadata[anidb_id] = anidb_entry
 
         if anilist_id and not anilist_fetched and (refetch or str(anilist_id) not in state.metadata.anilist_metadata):
             try:
@@ -2310,7 +2375,7 @@ def _fetch_metadata_impl(filename, refetch=False, label="", batch_mode=False):
             except Exception as e:
                 print(f" [AniList ✗: {e}]", end="")
         
-        if anime_data:
+        if anime_data and mal_id:
             if anisong_song:
                 # A Tenrai refresh may replace the dict. Restore AniSongDB's
                 # source-specific anime fields and exact song identity.
@@ -2328,14 +2393,16 @@ def _fetch_metadata_impl(filename, refetch=False, label="", batch_mode=False):
             if anisong_fallback_song:
                 anisongdb.merge_song_metadata(mal_id, anisong_fallback_song)
                 anime_data = state.metadata.anime_metadata[mal_id]
+        if anime_data:
             animethemes_catalog.reconcile_shared_video_flags()
         
         if not batch_mode:
             metadata_io.save_metadata()
         
-        reorder_file_metadata_entry(mal_id)
+        if mal_id:
+            reorder_file_metadata_entry(mal_id)
         
-        if not batch_mode:
+        if not batch_mode or not mal_id:
             # Rebuild filename_to_mal map to reflect the reordered entry
             build_filename_to_mal_map()
         else:
@@ -2353,8 +2420,8 @@ def _fetch_metadata_impl(filename, refetch=False, label="", batch_mode=False):
                                 "version": None if version_key == "null" else int(version_key) if version_key.isdigit() else version_key
                             }
         
-        if mal_id in state.metadata.file_metadata:
-            themes = state.metadata.file_metadata[mal_id].get("themes", {})
+        if anime_key in state.metadata.file_metadata:
+            themes = state.metadata.file_metadata[anime_key].get("themes", {})
             invalidate_metadata_cache([
                 cache_filename for slug_data in themes.values()
                 for version_data in slug_data.values()
@@ -2366,17 +2433,17 @@ def _fetch_metadata_impl(filename, refetch=False, label="", batch_mode=False):
             metadata_io.save_metadata()
         
         # Now get the anime_data with overrides applied
-        anime_data = state.metadata.anime_metadata.get(mal_id, {})
+        anime_data = state.metadata.anime_metadata.get(anime_key, {})
         
-        if mal_id in state.metadata.anime_metadata_overrides:
+        if anime_key in state.metadata.anime_metadata_overrides:
             # Create a fresh copy of anime_data to avoid reference issues
             anime_data = dict(anime_data)
             # Apply overrides directly using utils.deep_merge on our local copy  
-            utils.deep_merge(anime_data, state.metadata.anime_metadata_overrides[mal_id])
+            utils.deep_merge(anime_data, state.metadata.anime_metadata_overrides[anime_key])
         
         # This needs to use the override-applied anime_data
         data = {
-            "mal": mal_id,
+            "mal": anime_key,
             "anidb": anidb_id,
             "anilist": anilist_id,
             "slug": slug,
@@ -2384,8 +2451,11 @@ def _fetch_metadata_impl(filename, refetch=False, label="", batch_mode=False):
         }
         if anime_data:
             data.update(anime_data)
+        if is_animethemes_file:
+            data["animethemes_id"] = mal_entry.get("animethemes_id")
+            data["animethemes_slug"] = mal_entry.get("animethemes_slug")
         if data.get("songs"):
-            data["songs"] = animethemes_catalog.apply_shared_video_flags(mal_id, data["songs"])
+            data["songs"] = animethemes_catalog.apply_shared_video_flags(anime_key, data["songs"])
         # Merge aniDB data so characters/tags are immediately available
         anidb_data = state.metadata.anidb_metadata.get(anidb_id, {}) if anidb_id else {}
         if anidb_data:

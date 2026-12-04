@@ -109,6 +109,15 @@ def toggle_info_popup():
         toggle_title_popup(not is_title_window_up())
 
 
+def toggle_anilist_row():
+    from _app_scripts.data import config_io
+
+    state.config.show_anilist_row = not state.config.show_anilist_row
+    config_io.save_config()
+    if is_title_window_up() and not state.info_display.title_info_only:
+        _render_title_popup(_title_popup_info_type_cache)
+
+
 def toggle_title_info_popup():
     # Cycle through different info display modes
     if is_title_window_up() and not state.info_display.title_info_only and not state.info_display.artist_info_display and not state.info_display.studio_info_display and not state.info_display.season_info_display and not state.info_display.year_info_display:
@@ -451,6 +460,14 @@ def get_studio_entries_data(studio_name, current_filename=None, max_display=None
 # ===========================================================================
 # mpv window rect + tracker
 # ===========================================================================
+def _get_mpv_window_id():
+    player = state.widgets.player
+    try:
+        return int(player.get_window_id() or 0)
+    except AttributeError:
+        return int(player._p.window_id or 0)
+
+
 def _get_mpv_window_rect():
     """Return (x, y, w, h) of the mpv player **client area** on screen.
     Using the client rect (not the full window rect) excludes the title bar and
@@ -458,7 +475,7 @@ def _get_mpv_window_rect():
     Falls back to (0, 0, screen_w, screen_h) if the window handle is unavailable."""
     try:
         import ctypes, ctypes.wintypes
-        hwnd = int(state.widgets.player._p.window_id or 0)
+        hwnd = _get_mpv_window_id()
         if hwnd:
             # GetClientRect gives dimensions relative to the client origin (always 0,0)
             client_rect = ctypes.wintypes.RECT()
@@ -487,7 +504,7 @@ def _get_mpv_client_rect_logical():
     Falls back to (0, 0, screen_w, screen_h) when the HWND is unavailable."""
     try:
         import ctypes, ctypes.wintypes
-        hwnd = int(state.widgets.player._p.window_id or 0)
+        hwnd = _get_mpv_window_id()
         if hwnd:
             try:
                 dpi = ctypes.windll.shcore.GetDpiForWindow(hwnd)
@@ -1015,7 +1032,7 @@ def _schedule_revealed_session_history_publish():
 
 def toggle_title_popup(show, info_type=None, instant=False):
     """Creates or destroys the title popup at the bottom middle of the screen."""
-    global _title_popup_info_type_cache, _title_popup_last_mpv_size, _title_popup_anim_args
+    global _title_popup_info_type_cache, _title_popup_last_mpv_size
     if show:
         _already_up = state.info_display._title_popup_intent  # True when switching info type while popup is already visible
         _title_popup_info_type_cache = info_type
@@ -1061,6 +1078,15 @@ def toggle_title_popup(show, info_type=None, instant=False):
         blind_screen.blind()
     if peek_dispatch.is_peek_active():
         peek_dispatch.toggle_peek(False)
+
+    _render_title_popup(info_type, animate=not _already_up)
+    _mx, _my, _mw, _mh = _get_mpv_window_rect()
+    _title_popup_last_mpv_size = (_mw, _mh)
+    _register_mpv_tracked_window("title_popup", None, _title_popup_on_mpv_rect)
+
+
+def _render_title_popup(info_type, *, animate=False):
+    global _title_popup_anim_args, _title_popup_anim_state
 
     top_row = ""
     title_row = ""
@@ -1275,7 +1301,7 @@ def toggle_title_popup(show, info_type=None, instant=False):
 
                 anilist_row_string = ""
                 anilist_id = data.get("anilist")
-                if anilist_id and str(anilist_id) in state.metadata.anilist_metadata:
+                if state.config.show_anilist_row and anilist_id and str(anilist_id) in state.metadata.anilist_metadata:
                     anilist_data = state.metadata.anilist_metadata[str(anilist_id)]
                     anilist_score = anilist_data.get("score")
                     anilist_popularity = anilist_data.get("popularity")
@@ -1324,17 +1350,16 @@ def toggle_title_popup(show, info_type=None, instant=False):
     else:
         title_row = state.playback.currently_playing.get("filename", "No Media Playing").split(".")[0]
 
-    if not _already_up:
+    if animate:
         _title_popup_slide_in(top_row, title_row, bottom_row, bg_color, fg_color,
                               alternate_title, inline_bottom_row, side_info)
     else:
+        _title_popup_slide_cancel()
+        _title_popup_anim_state = None
         _title_popup_anim_args = (top_row, title_row, bottom_row, bg_color, fg_color,
                                   alternate_title, inline_bottom_row, side_info)
         _draw_title_popup_osd(top_row, title_row, bottom_row, bg_color, fg_color,
                               alternate_title, inline_bottom_row, side_info)
-    _mx, _my, _mw, _mh = _get_mpv_window_rect()
-    _title_popup_last_mpv_size = (_mw, _mh)
-    _register_mpv_tracked_window("title_popup", None, _title_popup_on_mpv_rect)
 
 
 # ===========================================================================

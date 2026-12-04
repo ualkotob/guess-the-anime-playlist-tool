@@ -71,6 +71,28 @@ def test_failed_answer_cleanup_is_retried(monkeypatch):
     assert lightning_manager.state.lightning._showed_lightning_answer is True
 
 
+@pytest.mark.parametrize("multiple_choice", [False, True])
+def test_fixed_trivia_answer_notes_enable_automatic_wrapping(monkeypatch, multiple_choice):
+    _configure_normal_answer_tick(monkeypatch)
+    note = "The leader scored 1,353 points, followed by the runners-up with 1,202 and 1,146."
+    fixed_round = {"type": "trivia", "answer_header": note, "overlay_during_answer": multiple_choice}
+    monkeypatch.setattr(lightning_manager.state.lightning, "fixed_current_round", fixed_round)
+    monkeypatch.setattr(lightning_manager.trivia_round, "light_trivia_answer", "diamondhoe")
+    monkeypatch.setattr(lightning_manager.synopsis_overlay, "_mc_last_choices", ["A", "B"])
+    monkeypatch.setattr(lightning_manager.synopsis_overlay, "synopsis_start_index", None)
+    monkeypatch.setattr(lightning_manager, "clean_up_light_round", lambda: None)
+    calls = []
+    monkeypatch.setattr(
+        lightning_manager.osd_text, "top_info",
+        lambda value, **kwargs: calls.append((value, kwargs)),
+    )
+
+    lightning_manager.update_light_round(15.1)
+
+    expected = note if multiple_choice else f"{note}:\ndiamondhoe"
+    assert calls == [(expected, {"width_max": 0.5, "wrap": True})]
+
+
 def test_paused_playback_still_ticks_active_answer_timer(monkeypatch):
     calls = []
 

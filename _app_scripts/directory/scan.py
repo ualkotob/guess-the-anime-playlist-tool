@@ -27,29 +27,32 @@ def select_directory():
         scan_directory()
 
 
-def scan_directory(queue=False):
+def scan_directory(queue=False, *, warm_search=True):
     def worker():
         directory = state.config.directory
         if not directory:
             return
         directory_files = state.metadata.directory_files
         print("Scanning Directory...", end="", flush=True)
-        # Mutate in place — keep identity for state.metadata.directory_files.
-        directory_files.clear()
+        scanned_files = {}
         for root, _, files in os.walk(directory):
             for file in files:
                 if file.endswith((".mp4", ".webm", ".mkv")):
-                    directory_files[file] = os.path.join(root, file)
+                    scanned_files[file] = os.path.join(root, file)
+        # Preserve the old snapshot until there is a complete replacement.
+        directory_files.clear()
+        directory_files.update(scanned_files)
         playlist.invalidate_deduplicated_cache()
         config_io.save_config()
-        mismatch_round.get_cached_sfw_themes()
+        mismatch_round.invalidate_sfw_themes()
         if state.metadata.playlist.get("infinite", False):
             import _app_scripts.playlists.infinite as infinite
             infinite.get_pop_time_groups(refetch=True)
             transport.update_current_index()
         print(f"\rScanning Directory....COMPLETE ({len(directory_files)} files)")
-        from _app_scripts.search import search
-        search.prepare_search_index()
+        if warm_search:
+            from _app_scripts.search import search
+            search.prepare_search_index()
     if queue:
         threading.Thread(target=worker, daemon=True).start()
     else:

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import copy
+import json
+import os
 
 import pytest
 
@@ -12,7 +14,13 @@ from _app_scripts.playback import cache_download
 from _app_scripts.playlists import playlist
 from _app_scripts.playlists import entry_paths
 from _app_scripts.theme import animethemes
+from _app_scripts.theme import animethemes_api
 from _app_scripts.ui import menu_registry
+
+
+_GRAPHQL_FIXTURE = os.path.join(
+    os.path.dirname(__file__), "fixtures", "animethemes_graphql_page.json"
+)
 
 
 def _anime(anime_id=1, *, mal_id="1", basename="Example-OP1.webm"):
@@ -133,42 +141,53 @@ class _Response:
     def json(self):
         return self._payload
 
-    def raise_for_status(self):
-        if self.status_code >= 400:
-            raise RuntimeError(f"HTTP {self.status_code}")
-
 
 class _Session:
     def __init__(self, responses):
         self.responses = list(responses)
-        self.calls = []
 
-    def get(self, *args, **kwargs):
-        self.calls.append((args, kwargs))
+    def post(self, *_args, **_kwargs):
         return self.responses.pop(0)
 
 
-def test_fetch_catalog_follows_pagination_and_requests_full_relationships():
+def _stub_catalog_pages(monkeypatch, *pages):
+    """Stub the API's catalog pages, recording which cursors are requested."""
+    requested = []
+
+    def fetch_page(cursor, **_kwargs):
+        requested.append(cursor)
+        return pages[len(requested) - 1]
+
+    monkeypatch.setattr(animethemes_api, "fetch_playable_anime_page", fetch_page)
+    return requested
+
+
+def _stub_lookups(monkeypatch, *, video=None, mal=None):
+    """Stub the API's live lookups, recording each as a ``(kind, value)`` call."""
+    calls = []
+
+    def find_by_video(pattern):
+        calls.append(("video", pattern))
+        return video
+
+    def find_by_mal_id(mal_id):
+        calls.append(("mal", mal_id))
+        return mal
+
+    monkeypatch.setattr(animethemes_api, "find_anime_by_video", find_by_video)
+    monkeypatch.setattr(animethemes_api, "find_anime_by_mal_id", find_by_mal_id)
+    return calls
+
+
+def test_fetch_catalog_follows_pagination_until_the_last_page(monkeypatch):
     first = _anime(basename="First-OP1.webm")
     second = _anime(anime_id=2, mal_id="2", basename="Second-ED1.webm")
-    session = _Session(
-        [
-            _Response({"anime": [first], "links": {"next": "next"}}),
-            _Response({"anime": [second], "links": {"next": None}}),
-        ]
-    )
+    requested = _stub_catalog_pages(monkeypatch, ([first], "second"), ([], "third"), ([second], None))
 
-    result = animethemes.fetch_catalog(
-        request_session=session,
-        sleep_func=lambda _seconds: None,
-    )
+    result = animethemes.fetch_catalog()
 
     assert result["anime"] == [first, second]
-    assert len(session.calls) == 2
-    assert session.calls[0][1]["params"]["page[size]"] == 100
-    assert session.calls[1][1]["params"]["page[number]"] == 2
-    assert "animethemes.animethemeentries.videos" in session.calls[0][1]["params"]["include"]
-    assert "animethemes.song.artists" in session.calls[0][1]["params"]["include"]
+    assert requested == [None, "second", "third"]
 
 
 def test_fetch_failure_does_not_replace_existing_catalog():
@@ -180,6 +199,69 @@ def test_fetch_failure_does_not_replace_existing_catalog():
         animethemes.fetch_catalog(request_session=session)
 
     assert state.metadata.animethemes_metadata == previous
+
+
+def test_failure_on_a_later_page_discards_the_pages_already_received():
+    state.metadata.animethemes_metadata.update(_catalog(_anime()))
+    previous = copy.deepcopy(state.metadata.animethemes_metadata)
+    with open(_GRAPHQL_FIXTURE, encoding="utf-8") as fixture:
+        first_page = json.load(fixture)
+    session = _Session(
+        [
+            _Response(first_page),
+            _Response({"errors": [{"message": "Internal server error"}]}),
+        ]
+    )
+
+    with pytest.raises(ValueError, match="Internal server error"):
+        animethemes.fetch_catalog(request_session=session)
+
+    assert state.metadata.animethemes_metadata == previous
+
+
+def test_fetch_catalog_rejects_a_catalog_that_lost_its_mal_links(monkeypatch):
+    rows = [_anime(index, mal_id=None) for index in range(1, 4)] + [_anime(4, mal_id="4")]
+    _stub_catalog_pages(monkeypatch, (rows, None))
+
+    with pytest.raises(ValueError, match="MyAnimeList"):
+        animethemes.fetch_catalog()
+
+
+def test_fetch_catalog_allows_a_few_anime_without_mal_links(monkeypatch):
+    rows = [_anime(1, mal_id=None), _anime(2, mal_id="2"), _anime(3, mal_id="3")]
+    _stub_catalog_pages(monkeypatch, (rows, None))
+
+    assert animethemes.fetch_catalog()["anime"] == rows
+
+
+def test_recorded_graphql_rows_project_into_app_metadata():
+    with open(_GRAPHQL_FIXTURE, encoding="utf-8") as fixture:
+        rows = json.load(fixture)["data"]["animeConnection"]["nodes"]
+    animethemes.replace_catalog(
+        _catalog(*[animethemes_api.translate_anime(row) for row in rows])
+    )
+
+    assert animethemes.sync_catalog_to_metadata() == 6
+
+    fleet_file = state.metadata.file_metadata["37704"]
+    assert fleet_file["anidb"] == "14017"
+    assert fleet_file["anilist"] == "101499"
+    assert fleet_file["animethemes_slug"] == "high_school_fleet_movie"
+    video = fleet_file["themes"]["ED1"]["1"]["HighSchoolFleetMovie-ED1.webm"]
+    assert video["overlap"] == "Transition"
+    assert video["source"] == "BD"
+    fleet = state.metadata.anime_metadata["37704"]
+    assert fleet["type"] == "Movie"
+    assert fleet["season"] == "Winter 2020"
+    assert fleet["title"] == "High School Fleet Movie"
+    assert fleet["cover"].endswith((".jpg", ".png", ".webp", ".avif"))
+    assert fleet["songs"][0]["artist"] == ["TrySail"]
+    assert fleet["songs"][0]["overlap"] == "Transition"
+    # A clean version keeps the theme itself from reading as an overlap.
+    waltz = state.metadata.anime_metadata["91"]["songs"][0]
+    assert [version["overlap"] for version in waltz["versions"]] == ["None", "Over", "Transition"]
+    assert "overlap" not in waltz
+    assert "ANIMETHEMES:1142" not in state.metadata.file_metadata
 
 
 def test_blank_state_projection_creates_browsable_streaming_catalog():
@@ -328,7 +410,7 @@ def test_retained_catalog_serves_existing_per_file_lookup_without_http(monkeypat
     animethemes.replace_catalog(_catalog(anime))
     monkeypatch.setattr(
         metadata_fetch.requests,
-        "get",
+        "post",
         lambda *_args, **_kwargs: pytest.fail("unexpected HTTP request"),
     )
 
@@ -336,26 +418,72 @@ def test_retained_catalog_serves_existing_per_file_lookup_without_http(monkeypat
     assert metadata_fetch.fetch_animethemes_metadata(mal_id="1") is anime
 
 
+def test_fetch_registers_an_animethemes_video_without_external_links(monkeypatch):
+    filename = "Example-OP1.webm"
+    anime = _anime(2, mal_id=None, basename=filename)
+    anime["resources"] = []
+    anime["images"] = []
+    calls = _stub_lookups(monkeypatch, video=anime)
+    monkeypatch.setattr(metadata_fetch, "fetch_tenrai_metadata", lambda *_: pytest.fail("unexpected MAL lookup"))
+    monkeypatch.setattr(metadata_fetch, "fetch_anilist_metadata", lambda **_: pytest.fail("unexpected AniList lookup"))
+    monkeypatch.setattr(metadata_fetch.metadata_io, "save_metadata", lambda: None)
+
+    result = metadata_fetch.fetch_metadata(filename, refetch=True)
+
+    assert calls == [("video", "Example-%")]
+    assert result["mal"] == "ANIMETHEMES:2"
+    assert result["animethemes_slug"] == "example_anime"
+    assert (result["slug"], result["version"]) == ("OP1", 1)
+    assert result["title"] == "Example Anime"
+    assert result["cover"] is None
+    assert result["songs"][0]["title"] == "Example Song"
+    assert result["songs"][0]["artist"] == ["Example Artist"]
+    assert "mal" not in state.metadata.file_metadata["ANIMETHEMES:2"]
+    indexed = metadata_fetch.get_metadata(filename, refresh=True, refresh_all=True, fetch=True)
+    assert indexed["title"] == result["title"]
+    assert indexed["file_properties"]["source"] == "BD"
+
+
+def test_refetch_uses_the_selected_animethemes_id_for_a_shared_video(monkeypatch):
+    filename = "Example-OP1.webm"
+    main = _anime(1, basename=filename)
+    special = _anime(2, mal_id=None, basename=filename)
+    special["name"] = "Example Special"
+    special["resources"] = []
+    animethemes.replace_catalog(_catalog(main, special))
+    animethemes.sync_catalog_to_metadata()
+    assert animethemes.find_anime(filename=filename) is main
+    updated = copy.deepcopy(special)
+    updated["animethemes"][0]["song"]["title"] = "Updated Song"
+    calls = []
+
+    def find_by_video(pattern, *, anime_id=None):
+        calls.append((pattern, anime_id))
+        return updated
+
+    monkeypatch.setattr(animethemes_api, "find_anime_by_video", find_by_video)
+    reference = entry_paths.make_theme_reference(filename, "ANIMETHEMES:2", "OP1", 1)
+
+    result = metadata_fetch.fetch_metadata(reference, refetch=True, batch_mode=True)
+
+    assert calls == [("Example-%", 2)]
+    assert result["title"] == "Example Special"
+    assert result["songs"][0]["title"] == "Updated Song"
+    assert metadata_fetch.get_metadata(reference)["songs"][0]["title"] == "Updated Song"
+    assert state.metadata.anime_metadata["1"]["songs"][0]["title"] == "Example Song"
+
+
 @pytest.mark.parametrize(
-    ("lookup", "expected_filter", "expected_value"),
+    ("lookup", "expected_call"),
     [
-        (
-            {"filename": "Example-OP1.webm"},
-            "filter[video][basename-like]",
-            "Example-%",
-        ),
-        (
-            {"mal_id": "1"},
-            "filter[resource][external_id]",
-            "1",
-        ),
+        ({"filename": "Example-OP1.webm"}, ("video", "Example-%")),
+        ({"mal_id": "1"}, ("mal", "1")),
     ],
 )
 def test_refetch_bypasses_retained_catalog_and_requests_live_data(
     monkeypatch,
     lookup,
-    expected_filter,
-    expected_value,
+    expected_call,
 ):
     stale_anime = _anime()
     fresh_anime = _anime()
@@ -364,33 +492,55 @@ def test_refetch_bypasses_retained_catalog_and_requests_live_data(
     metadata_fetch.animethemes_cache[
         metadata_fetch._animethemes_cache_key("Example-OP1.webm", split=True)
     ] = stale_anime
-    calls = []
-
-    def fake_get(_url, params):
-        calls.append(params)
-        return _Response({"anime": [fresh_anime]})
-
-    monkeypatch.setattr(metadata_fetch.requests, "get", fake_get)
+    calls = _stub_lookups(monkeypatch, video=fresh_anime, mal=fresh_anime)
 
     assert (
         metadata_fetch.fetch_animethemes_metadata(**lookup, refetch=True)
         is fresh_anime
     )
-    assert len(calls) == 1
-    assert calls[0][expected_filter] == expected_value
+    assert calls == [expected_call]
+
+
+@pytest.mark.parametrize(
+    "lookup",
+    [{"filename": "Example-OP1.webm"}, {"mal_id": "1"}],
+)
+def test_failed_live_lookup_returns_nothing_and_keeps_the_retained_catalog(monkeypatch, lookup):
+    anime = _anime()
+    animethemes.replace_catalog(_catalog(anime))
+    monkeypatch.setattr(
+        metadata_fetch.requests,
+        "post",
+        lambda *_args, **_kwargs: _Response(
+            {"errors": [{"message": "Internal server error"}]}
+        ),
+    )
+
+    assert metadata_fetch.fetch_animethemes_metadata(**lookup, refetch=True) is None
+    assert animethemes.find_anime(mal_id="1") is anime
+
+
+def test_live_lookup_without_mal_link_keeps_a_known_anime_key(monkeypatch):
+    linked = _anime(anime_id=42)
+    unlinked = _anime(anime_id=42, mal_id=None)
+    animethemes.register_anime(linked)
+    metadata_fetch.build_filename_to_mal_map()
+    _stub_lookups(monkeypatch, video=unlinked)
+    monkeypatch.setattr(metadata_fetch, "fetch_tenrai_metadata", lambda _mal_id: None)
+    monkeypatch.setattr(metadata_fetch, "fetch_anilist_metadata", lambda **_kwargs: (None, None))
+    monkeypatch.setattr(metadata_fetch, "fetch_arm_ids", lambda _mal_id: {})
+
+    result = metadata_fetch.fetch_metadata("Example-OP1.webm", refetch=True, batch_mode=True)
+
+    assert result["mal"] == "1"
+    assert list(state.metadata.file_metadata) == ["1"]
 
 
 def test_stale_prefix_catalog_does_not_block_exact_live_lookup(monkeypatch):
     stale_anime = _anime(basename="Example-OP1.webm")
     newer_anime = _anime(basename="Example-OP2.webm")
     animethemes.replace_catalog(_catalog(stale_anime))
-    calls = []
-
-    def fake_get(_url, params):
-        calls.append(params)
-        return _Response({"anime": [newer_anime]})
-
-    monkeypatch.setattr(metadata_fetch.requests, "get", fake_get)
+    calls = _stub_lookups(monkeypatch, video=newer_anime)
 
     # The fast prefix lookup may identify the anime from the retained catalog,
     # but an exact fallback must still be able to discover a newly added video.
@@ -412,11 +562,7 @@ def test_stale_prefix_catalog_does_not_block_exact_live_lookup(monkeypatch):
         )
         is newer_anime
     )
-    assert len(calls) == 1
-    assert (
-        calls[0]["filter[video][basename-like]"]
-        == "Example-OP2.webm"
-    )
+    assert calls == [("video", "Example-OP2.webm")]
 
 
 @pytest.mark.parametrize("action", ["playing_reference", "playing_data", "playlist", "default_fetch", "playing_dictionary", "playlist_dictionary", "default_dictionary"])
@@ -443,7 +589,9 @@ def test_refetch_actions_preserve_shared_theme_identity(monkeypatch, action):
     if action.startswith("default_"):
         metadata_fetch.fetch_metadata()
     else:
-        metadata_fetch.refetch_metadata()
+        worker = metadata_fetch.refetch_metadata()
+        worker.join(timeout=2)
+        assert not worker.is_alive()
 
     assert calls == [(reference, True, "", False)]
 
@@ -470,7 +618,7 @@ def test_shared_theme_refetch_updates_special_flags_and_keeps_current_anime(monk
     main = _shared_anime(704, "226")
     stale_special = _shared_anime(4957, "376")
     fresh_special = _shared_anime(4957, "376", nsfw=True)
-    # Live per-file responses do not include studios; keep the catalog copy.
+    # A live row without a retained field keeps the catalog copy.
     fresh_special.pop("studios")
     animethemes.replace_catalog(_catalog(main, stale_special))
     animethemes.sync_catalog_to_metadata()
@@ -481,15 +629,8 @@ def test_shared_theme_refetch_updates_special_flags_and_keeps_current_anime(monk
     playing = {"type": "theme", "filename": filename, "playlist_entry": current_reference, "data": {"mal": current_mal}}
     monkeypatch.setattr(state.playback, "currently_playing", playing)
     monkeypatch.setattr(state.metadata, "playlist", {"playlist": [reference], "current_index": 0})
-    calls = []
-
-    def fake_get(_url, params):
-        calls.append(params)
-        # A filename-only lookup would return the main series first.
-        rows = [fresh_special] if params.get("filter[resource][external_id]") == "376" else [main, fresh_special]
-        return _Response({"anime": rows})
-
-    monkeypatch.setattr(metadata_fetch.requests, "get", fake_get)
+    # A filename-only lookup would return the main series first.
+    calls = _stub_lookups(monkeypatch, video=main, mal=fresh_special)
     monkeypatch.setattr(metadata_fetch, "fetch_tenrai_metadata", lambda _mal_id: None)
     monkeypatch.setattr(metadata_fetch, "fetch_anilist_metadata", lambda **_kwargs: (None, None))
     monkeypatch.setattr(metadata_fetch.metadata_display, "update_metadata_queue", lambda _index: None)
@@ -504,8 +645,7 @@ def test_shared_theme_refetch_updates_special_flags_and_keeps_current_anime(monk
     assert all(song["nsfw"] and song["versions"][0]["nsfw"] for song in result["songs"])
     assert all(song["nsfw"] for song in state.metadata.anime_metadata["226"]["songs"])
     assert all(song["nsfw"] for song in metadata_fetch.get_metadata(reference)["songs"])
-    assert "filter[video][basename-like]" not in calls[0]
-    assert len(calls) == 1
+    assert calls == [("mal", "376")]
     assert reference not in metadata_fetch.fetching_metadata
     assert saves == [True]
     retained = metadata_fetch.fetch_animethemes_metadata(mal_id="376")
@@ -527,18 +667,11 @@ def test_failed_special_refetch_does_not_fall_back_to_shared_main_series(monkeyp
     animethemes.sync_catalog_to_metadata()
     reference = entry_paths.make_theme_reference("ElfenLied-OP1.webm", "376", "OP1", "1")
     monkeypatch.setattr(state.playback, "currently_playing", {})
-    calls = []
-
-    def fake_get(_url, params):
-        calls.append(params)
-        return _Response({"anime": []})
-
-    monkeypatch.setattr(metadata_fetch.requests, "get", fake_get)
+    calls = _stub_lookups(monkeypatch, video=main, mal=None)
     before = copy.deepcopy(state.metadata.anime_metadata)
 
     assert metadata_fetch.fetch_metadata(reference, refetch=True, batch_mode=True) == {}
-    assert len(calls) == 1
-    assert calls[0]["filter[resource][external_id]"] == "376"
+    assert calls == [("mal", "376")]
     assert state.metadata.anime_metadata == before
     assert reference not in metadata_fetch.fetching_metadata
 
@@ -549,7 +682,7 @@ def test_cached_fetch_keeps_explicit_special_identity(monkeypatch):
     reference = entry_paths.make_theme_reference("ElfenLied-OP1.webm", "376", "OP1", "1")
     monkeypatch.setattr(state.playback, "currently_playing", {})
     monkeypatch.setattr(metadata_fetch, "_linked_metadata_complete", lambda *_args: True)
-    monkeypatch.setattr(metadata_fetch.requests, "get", lambda *_args, **_kwargs: pytest.fail("unexpected HTTP request"))
+    monkeypatch.setattr(metadata_fetch.requests, "post", lambda *_args, **_kwargs: pytest.fail("unexpected HTTP request"))
 
     result = metadata_fetch.fetch_metadata(reference)
 
@@ -562,14 +695,7 @@ def test_manual_mal_refetch_retains_id_when_api_video_is_shared(monkeypatch):
     animethemes.sync_catalog_to_metadata()
     fresh_special = _shared_anime(4957, "376", nsfw=True)
     monkeypatch.setattr(state.playback, "currently_playing", {})
-    calls = []
-
-    def fake_get(_url, params):
-        calls.append(params)
-        assert params["filter[resource][external_id]"] == "376"
-        return _Response({"anime": [fresh_special]})
-
-    monkeypatch.setattr(metadata_fetch.requests, "get", fake_get)
+    calls = _stub_lookups(monkeypatch, mal=fresh_special)
     monkeypatch.setattr(metadata_fetch, "fetch_arm_ids", lambda _mal_id: {"anilist": "101", "anidb": "1544"})
     monkeypatch.setattr(metadata_fetch, "fetch_tenrai_metadata", lambda _mal_id: None)
     monkeypatch.setattr(metadata_fetch, "fetch_anilist_metadata", lambda **_kwargs: (None, None))
@@ -580,7 +706,7 @@ def test_manual_mal_refetch_retains_id_when_api_video_is_shared(monkeypatch):
 
     assert result["mal"] == "376"
     assert all(song["nsfw"] for song in result["songs"])
-    assert len(calls) == 1
+    assert calls == [("mal", "376")]
 
 
 @pytest.mark.parametrize("field", ["nsfw", "spoiler"])
@@ -660,7 +786,7 @@ def test_refetch_of_missing_api_nsfw_flag_keeps_shared_warning(monkeypatch):
     animethemes.replace_catalog(_catalog(main, special))
     animethemes.sync_catalog_to_metadata()
     monkeypatch.setattr(state.playback, "currently_playing", {})
-    monkeypatch.setattr(metadata_fetch.requests, "get", lambda _url, params: _Response({"anime": [special]}))
+    _stub_lookups(monkeypatch, mal=special)
     monkeypatch.setattr(metadata_fetch, "fetch_tenrai_metadata", lambda _mal_id: None)
     monkeypatch.setattr(metadata_fetch, "fetch_anilist_metadata", lambda **_kwargs: (None, None))
     reference = entry_paths.make_theme_reference("ElfenLied-OP1.webm", "376", "OP1", "1")

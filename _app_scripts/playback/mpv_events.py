@@ -13,7 +13,7 @@ Main calls register_observers(player) once and schedules _poll_mpv_clicks.
 import queue
 
 from core.game_state import state
-from _app_scripts.playback import coming_up_ui, blind_screen, transport
+from _app_scripts.playback import coming_up_ui, blind_screen, transport, osd_text
 from _app_scripts.queue_round.lightning_rounds import (
     filter_overlay, edge_overlay, peek_overlay, grow_overlay,
     mismatch_round, peek_dispatch, round_start_guard,
@@ -102,9 +102,13 @@ def _on_osd_width_change(name, new_w):
 
 
 def _on_playback_restart(_):
-    """Fired once per file load when the first frame is ready and OSD dims are valid.
+    """Fired after a load or seek when playback is ready to resume.
     Reapplies blind/reveal overlays that may have been lost during the mpv OSD reset."""
     try:
+        # Release on mpv's event thread, before Tk can delay this callback long
+        # enough for the player to move past the startup seek's landing point.
+        state.widgets.player.release_startup_audio()
+        osd_text.invalidate_text_overlays()
         _root = state.widgets.root
         if not _root:
             return
@@ -195,6 +199,12 @@ def _on_playback_restart(_):
             # paused. playback-restart is the first safe point at which that
             # track has a renderable frame, so only uncover it here.
             mismatch_round._reveal_mismatch_if_ready()
+            # A load/seek may clear mpv's OSD; bypass the unchanged-text cache.
+            from _app_scripts.queue_round.lightning_rounds import synopsis_overlay
+            if synopsis_overlay.synopsis_label is not None:
+                synopsis_overlay._synopsis_osd_redraw(
+                    synopsis_overlay.synopsis_label, force=True
+                )
         round_start_guard.after(0, _reapply, token=round_token)
     except Exception:
         pass

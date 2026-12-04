@@ -15,6 +15,7 @@ from collections import Counter, defaultdict
 from copy import deepcopy
 from decimal import Decimal
 from functools import lru_cache
+from threading import Lock
 
 import requests
 
@@ -29,7 +30,7 @@ DIST_BASE_URLS = {
     "europe": "https://eudist.animemusicquiz.com/",
 }
 DEFAULT_DIST_REGION = "na-east"
-PROJECTION_VERSION = 27
+PROJECTION_VERSION = 28
 
 _TAGGED_AMQ_RE = re.compile(r"\[(?:ASDB|AMQ)\](\d+)", re.IGNORECASE)
 _TAGGED_ANN_RE = re.compile(r"\[ANNSONG\](\d+)", re.IGNORECASE)
@@ -46,6 +47,7 @@ SOURCE_UNKNOWN = "unknown"
 
 _indexes = {}
 _index_signature = None
+_index_lock = Lock()
 _catalog_attempted = False
 _artist_display_aliases = None
 _artist_id_index = None
@@ -170,12 +172,17 @@ def media_url(basename: str, region: str = DEFAULT_DIST_REGION) -> str:
 
 def build_indexes(*, force=False) -> dict:
     """Build native-media and ID indexes over the retained catalog."""
+    with _index_lock:
+        catalog = _catalog()
+        songs = catalog.get("songs") if isinstance(catalog, dict) else None
+        signature = (id(catalog), id(songs), len(songs) if isinstance(songs, list) else -1)
+        if not force and signature == _index_signature:
+            return _indexes
+        return _build_indexes(songs, signature)
+
+
+def _build_indexes(songs, signature):
     global _indexes, _index_signature, _mapped_slugs
-    catalog = _catalog()
-    songs = catalog.get("songs") if isinstance(catalog, dict) else None
-    signature = (id(catalog), id(songs), len(songs) if isinstance(songs, list) else -1)
-    if not force and signature == _index_signature:
-        return _indexes
     _invalidate_artist_display_aliases()
 
     assignments = _build_anime_assignments()
@@ -197,11 +204,9 @@ def build_indexes(*, force=False) -> dict:
             if mal_id is not None:
                 indexes["mal"].setdefault(str(mal_id), []).append(song)
 
-    _indexes = indexes
-    _index_signature = signature
     # Restore the saved cross-provider numbering once when loading a catalog.
     # The original source slug distinguishes repeated uses of a shared song ID.
-    _mapped_slugs = {}
+    mapped_slugs = {}
     for anime in state.metadata.anime_metadata.values():
         if not isinstance(anime, dict):
             continue
@@ -214,7 +219,7 @@ def build_indexes(*, force=False) -> dict:
                 str(song.get("anisongdb_amq_song_id")),
                 song["anisongdb_source_slug"],
             )
-            _mapped_slugs[key] = song.get("slug")
+            mapped_slugs[key] = song.get("slug")
     # Several provider rows can share one established song. Its anime row
     # retains only one provider identity, while each selectable file retains
     # its own. A native file's backup can retain a source identity overwritten
@@ -238,7 +243,10 @@ def build_indexes(*, force=False) -> dict:
                         str(properties.get("anisongdb_amq_song_id")),
                         properties["anisongdb_source_slug"],
                     )
-                    _mapped_slugs.setdefault(key, slug)
+                    mapped_slugs.setdefault(key, slug)
+    _mapped_slugs = mapped_slugs
+    _indexes = indexes
+    _index_signature = signature
     return indexes
 
 
@@ -1382,7 +1390,9 @@ def _primary_names(
             # A character credit must not replace the actor's own name in
             # another song just because both aliases share a provider row.
             reviewed = _source_artist_aliases({**record, "names": [selected]})
-            selected = canonical_artist_name(reviewed[0] if reviewed else selected)
+            # Reviewed names are scoped to this artist ID. Case-insensitive
+            # display aliases can otherwise turn a reviewed LISA into LiSA.
+            selected = reviewed[0] if reviewed else canonical_artist_name(selected)
         if selected not in names:
             names.append(selected)
     if not names and fallback:
@@ -1824,6 +1834,62 @@ def _apply_native_theme_overrides(coverage: set[tuple[str, str]]) -> None:
                 utils.deep_merge(themes[slug], deepcopy(override))
 
 
+def _missing_theme_slot_pairs(rows: list[dict], anchors: dict, mappings: dict) -> list[tuple[dict, str]]:
+    """Fill native integer holes only when matched neighbors agree on numbering.
+
+    Equal source/native offsets on both sides distinguish missing themes from
+    insertions that shift the source's later numbers. Before the first match,
+    zero is the boundary, so only an unshifted sequence can establish a prefix.
+    Ambiguous source slots and identifiable extra recordings remain additions.
+    """
+    occupied = {Decimal(slug[2:].split("-", 1)[0]) for slug in anchors}
+    titles = [theme.get("title") for theme in anchors.values() if theme.get("title")]
+    titles.extend(song.get("songName") for song in rows
+                  if not _song_title_without_version(song.get("songName")))
+
+    def boundary(song):
+        slug = str(mappings.get(_song_key(song)) or "").upper()
+        if not re.fullmatch(r"(?:OP|ED)\d+", slug) or not anchors.get(slug, {}).get("title"):
+            return None
+        return _song_type(song)[1], int(slug[2:])
+
+    pairs = []
+    start = 0
+    for end, song in enumerate(rows):
+        if _song_key(song) not in mappings:
+            continue
+        left = boundary(rows[start - 1]) if start else (0, 0)
+        right = boundary(song)
+        pending = rows[start:end]
+        start = end + 1
+        if not pending or left is None or right is None:
+            continue
+        source_left, native_left = left
+        source_right, native_right = right
+        offset = native_left - source_left
+        if native_right <= native_left or native_right - source_right != offset:
+            continue
+
+        identities = {}
+        candidates = []
+        for extra in pending:
+            number = _song_type(extra)[1] + offset
+            title, artist = extra.get("songName"), extra.get("songArtist")
+            base = _song_title_without_version(title)
+            identity = (_song_title_key(title), _match_key(canonical_artist_name(str(artist or ""))))
+            if (not native_left < number < native_right or number in occupied
+                    or str(extra.get("songCategory") or "").casefold() != "standard"
+                    or not all(identity)
+                    or (number in identities and identities[number] != identity)
+                    or (base and any(_song_titles_match(base, other) for other in titles))):
+                break
+            identities[number] = identity
+            candidates.append((extra, f"{_song_type(extra)[0]}{number}"))
+        else:
+            pairs.extend(candidates)
+    return pairs
+
+
 def _assign_theme_slugs(coverage: set[tuple[str, str]]) -> None:
     """Align songs to established slots and number additional songs in order."""
     global _mapped_slugs
@@ -1933,6 +1999,12 @@ def _assign_theme_slugs(coverage: set[tuple[str, str]]) -> None:
                 if _reviewed_unaccounted_theme_match(song, anchors[slug], slug):
                     _mapped_slugs[_song_key(song)] = anchors[slug].get("slug") or slug
 
+            # Missing native sequence numbers are ordinary themes, whereas an
+            # additional source theme shifts the next matched source number.
+            # Resolve corroborated holes before placing the remaining extras.
+            for song, slug in _missing_theme_slot_pairs(rows, anchors, _mapped_slugs):
+                _mapped_slugs[_song_key(song)] = slug
+
             occupied = {Decimal(slug[2:].split("-", 1)[0]) for slug in anchors}
             occupied.update(Decimal(_mapped_slugs[_song_key(song)][2:].split("-", 1)[0])
                             for song in rows if _song_key(song) in _mapped_slugs)
@@ -1958,10 +2030,13 @@ def _assign_theme_slugs(coverage: set[tuple[str, str]]) -> None:
                 between = next_slot is not None and next_slot > lower
                 step = Decimal("0.1")
                 if between:
+                    # Unresolved additions must not spill into an unused
+                    # integer slot and masquerade as an ordinary theme.
+                    insertion_limit = min(next_slot, Decimal(int(lower) + 1))
                     while True:
                         available = 0
                         candidate = lower + step
-                        while candidate < next_slot and available < end - index:
+                        while candidate < insertion_limit and available < end - index:
                             available += candidate not in occupied
                             candidate += step
                         if available >= end - index:

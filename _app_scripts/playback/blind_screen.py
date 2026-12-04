@@ -224,13 +224,13 @@ def set_black_screen(toggle, smooth=True, color=None):
         # If no explicit color was requested and the sampled color is near-black
         # (first frame not yet decoded or video fades in from black), use a
         # random color so the blind doesn't appear solid black.
-        if not color and _color:
+        if not color:
             try:
-                _h = _color.lstrip('#')
-                if len(_h) == 6 and (int(_h[0:2], 16) + int(_h[2:4], 16) + int(_h[4:6], 16)) < 60:
+                r16, g16, b16 = state.widgets.root.winfo_rgb(_color)
+                if (r16 + g16 + b16) / 257 < 60:
                     _color = censors.get_random_blind_color()
             except Exception:
-                pass
+                _color = censors.get_random_blind_color()
         _blind_osd_color_cache = _color
         black_overlay = True
         _set_blind_osd_alpha(_color, 255)

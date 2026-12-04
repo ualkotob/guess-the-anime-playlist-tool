@@ -27,8 +27,7 @@ def create_root_window():
 
     Returns (root, first_row_frame); the caller publishes both onto state.widgets.
     Uses tkinterdnd2's Tk subclass for native file-drop support, falling back to a
-    plain tk.Tk() if it is unavailable. Drag-and-drop is wired on a 500ms delay so
-    the window is realized first.
+    plain tk.Tk() if it is unavailable.
     """
     BACKGROUND_COLOR = state.colors.BACKGROUND_COLOR
 
@@ -47,14 +46,6 @@ def create_root_window():
 
     app_icon.set_app_icon(root)
 
-    def setup_main_window_drag_drop():
-        try:
-            drag_and_drop.enable_drag_and_drop(root, drag_and_drop.handle_dropped_files)
-        except Exception as e:
-            print(f"Could not enable drag-and-drop on main window: {e}")
-
-    root.after(500, setup_main_window_drag_drop)
-
     # First row (toolbar host) + its thin bottom border
     first_row_frame = tk.Frame(root, bg=BACKGROUND_COLOR)
     first_row_frame.pack(pady=(0, 0), fill="x", anchor="w")
@@ -62,6 +53,13 @@ def create_root_window():
     first_row_border.pack(fill="x")
 
     return root, first_row_frame
+
+
+def setup_main_window_drag_drop(root):
+    try:
+        drag_and_drop.enable_drag_and_drop(root, drag_and_drop.handle_dropped_files)
+    except Exception as e:
+        print(f"Could not enable drag-and-drop on main window: {e}")
 
 
 def build_columns(root):

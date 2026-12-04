@@ -35,8 +35,10 @@ from ...ui.scaling import scl
 import os
 import re
 import threading
+from bisect import bisect_left
 from contextlib import contextmanager
 from contextvars import ContextVar
+from functools import lru_cache
 from core.app_logging import watch_for_stall
 import webbrowser
 
@@ -384,12 +386,17 @@ def _series_play_key(data, theme_key):
 def _prepare_play_history(pl, cur_idx):
     """Prepare reusable normal/lightning history through ``cur_idx``."""
     files = {}
-    entries = []
+    series_entries = {}
+    identities = {}
     for index, item in enumerate(pl[:cur_idx + 1]):
         lightning = item.startswith("[L]")
         filename = item[3:] if lightning else item
-        metadata = metadata_fetch.get_metadata(filename)
-        key = _file_play_key(filename, metadata)
+        identity = identities.get(filename)
+        if identity is None:
+            metadata = metadata_fetch.get_metadata(filename)
+            key = _file_play_key(filename, metadata)
+            identity = identities[filename] = (key, _series_play_key(metadata, key))
+        key, groups = identity
         stats = files.setdefault(key, {
             "count": 0,
             "lightning": 0,
@@ -400,12 +407,13 @@ def _prepare_play_history(pl, cur_idx):
         else:
             stats["count"] += 1
             stats["normal_indices"].append(index)
-        entries.append((_series_play_key(metadata, key), lightning, index))
+        for group in groups:
+            series_entries.setdefault(group, {})[index] = lightning
 
     return {
         "cur_idx": cur_idx,
         "files": files,
-        "entries": entries,
+        "series_entries": series_entries,
         "series_cache": {},
     }
 
@@ -433,8 +441,9 @@ def _calc_plays_info(filename, data, pl, cur_idx, prepared_history=None, *, incl
     })
     f_normal = file_stats["count"]
     f_light = file_stats["lightning"]
-    f_prev = [i for i in file_stats["normal_indices"] if i < cur_idx]
-    f_ago = (cur_idx - max(f_prev)) if f_prev else None
+    normal_indices = file_stats["normal_indices"]
+    prior_count = bisect_left(normal_indices, cur_idx)
+    f_ago = cur_idx - normal_indices[prior_count - 1] if prior_count else None
 
     theme_plays = {"count": f_normal, "ago": f_ago, "lightning": f_light}
 
@@ -445,21 +454,25 @@ def _calc_plays_info(filename, data, pl, cur_idx, prepared_history=None, *, incl
     if series_key:
         series_stats = history["series_cache"].get(series_key)
         if series_stats is None:
-            series_stats = {"count": 0, "lightning": 0, "normal_indices": []}
-            for entry_series, lightning, index in history["entries"]:
-                if not series_key.intersection(entry_series):
-                    continue
-                if lightning:
-                    series_stats["lightning"] += 1
-                else:
-                    series_stats["count"] += 1
-                    series_stats["normal_indices"].append(index)
+            # One play can match both the anime and several named series.
+            # Merge by playlist index to count each occurrence once.
+            matches = {}
+            for group in series_key:
+                matches.update(history["series_entries"].get(group, {}))
+            normal_count = 0
+            last_normal = -1
+            for index, lightning in matches.items():
+                if not lightning:
+                    normal_count += 1
+                    if last_normal < index < cur_idx:
+                        last_normal = index
+            series_stats = {
+                "count": normal_count,
+                "lightning": len(matches) - normal_count,
+                "ago": None if last_normal == -1 else cur_idx - last_normal,
+            }
             history["series_cache"][series_key] = series_stats
-        s_normal = series_stats["count"]
-        s_light = series_stats["lightning"]
-        s_prev = [i for i in series_stats["normal_indices"] if i < cur_idx]
-        s_ago = (cur_idx - max(s_prev)) if s_prev else None
-        series_plays = {"count": s_normal, "ago": s_ago, "lightning": s_light}
+        series_plays = series_stats.copy()
 
     if include_dates:
         from datetime import datetime
@@ -856,18 +869,51 @@ def series_cache_key(data):
 
 # ─────────────────────────────────────────────────────────────────────────────
 
+@lru_cache(maxsize=1)
+def _local_theme_groups(_metadata_key, filenames):
+    """Keep just the fields shown in the season and series counts per anime."""
+    groups = {}
+    if not metadata_fetch.filename_to_mal:
+        metadata_fetch.build_filename_to_mal_map()
+    for filename in filenames:
+        owner = metadata_fetch._get_filename_lookup(entry_paths.get_clean_filename(filename))
+        if not owner:
+            continue
+        mal_id = owner["mal_id"]
+        if mal_id not in groups:
+            data = metadata_fetch.get_metadata(filename, cache_result=False)
+            groups[mal_id] = ([], data.get("season"), data.get("series"), series_set(data))
+        groups[mal_id][0].append(filename)
+    return tuple(groups.values())
+
+
 def get_all_matching_field(field, match):
     filenames = []
     match_set = set(match) if isinstance(match, list) else None
-    for filename in state.metadata.directory_files:
+    directory = tuple(state.metadata.directory_files)
+    if field in ("season", "series"):
+        if not match:
+            return []
+        key = (
+            metadata_fetch.metadata_cache_generation,
+            id(metadata_fetch.filename_to_mal),
+            id(state.metadata.anime_metadata),
+        )
+        for files, season, series, names in _local_theme_groups(key, directory):
+            if field == "season":
+                matches = season == match
+            else:
+                matches = bool(names & match_set) if match_set else series == match
+            if matches:
+                filenames.extend(files)
+        return sorted(filenames)
+
+    for filename in directory:
         file_data = metadata_fetch.get_metadata(filename)
         if file_data:
             if field == "type":
                 file_field = information_popup.get_format(file_data)
                 if file_field and file_field == match:
-                    filenames.append(filename)
-            elif field == "series" and match_set:
-                if series_set(file_data) & match_set:
                     filenames.append(filename)
             else:
                 file_field = file_data.get(field, "")

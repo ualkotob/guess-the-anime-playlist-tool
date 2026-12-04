@@ -16,7 +16,48 @@ and are freely reassigned — state is their single source of truth.
 
 from __future__ import annotations
 
+from threading import Lock
 from types import SimpleNamespace
+
+
+class MetadataState(SimpleNamespace):
+    """Expose optional stores as ordinary dicts, loading them on first access."""
+
+    def __init__(self, **stores):
+        super().__init__(**stores)
+        self._deferred_stores = {}
+        self._deferred_lock = Lock()
+
+    def load_store(self, name, load, *, deferred=False):
+        """Register a disk load, keeping the dict identity when it completes."""
+        with self._deferred_lock:
+            if name in self._deferred_stores:
+                store, _ = self._deferred_stores[name]
+            else:
+                store = vars(self).pop(name)
+            self._deferred_stores[name] = (store, load)
+        if not deferred:
+            getattr(self, name)
+
+    def store_is_deferred(self, name):
+        """Check availability without waiting for a disk load to finish."""
+        return name in self._deferred_stores
+
+    def __getattr__(self, name):
+        with self._deferred_lock:
+            # Another caller may have loaded the store while we waited.
+            if name in vars(self):
+                return vars(self)[name]
+            if name not in self._deferred_stores:
+                raise AttributeError(name)
+            store, load = self._deferred_stores[name]
+            data = load()
+            if data is not None:
+                store.clear()
+                store.update(data)
+            setattr(self, name, store)
+            del self._deferred_stores[name]
+            return store
 
 
 class GameState:
@@ -28,7 +69,7 @@ class GameState:
         # guess_the_anime.py (before any consumer holds a reference);
         # youtube_metadata is loaded in-place by youtube_control. Every
         # other member keeps the empty default below.
-        self.metadata = SimpleNamespace(
+        self.metadata = MetadataState(
             playlist={},                    # replaced once with a BLANK_PLAYLIST deepcopy at startup
             directory_files={},
             file_metadata={},               # replaced once with FileMetadataDict at startup
@@ -231,6 +272,7 @@ class GameState:
             HOST_PASSWORD="",
             keep_set_toggles=True,          # remember toggle states across restarts
             # Non-schema config globals (config_io round-trips them by hand).
+            show_anilist_row=True,
             host="",                        # persisted host identity (config round-trip)
             inverted_colors=False,          # legacy color-invert flag (loaded from config only)
         )

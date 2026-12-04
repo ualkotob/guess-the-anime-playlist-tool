@@ -12,16 +12,15 @@ import os
 import re
 import threading
 
-import requests
 from tkinter import filedialog, messagebox, simpledialog
 
 from core.game_state import state
-from core.app_meta import APP_VERSION
 from core.paths import PLAYLISTS_FOLDER
 from _app_scripts import utils
 import _app_scripts.file.metadata.metadata_fetch as metadata_fetch
 import _app_scripts.playlists.playlist as playlist
 import _app_scripts.playback.cache_download as cache_download
+import _app_scripts.theme.animethemes_api as animethemes_api
 
 
 def get_anilist_matching_files(user_id, only_watched, include_non_local):
@@ -41,41 +40,37 @@ def get_anilist_matching_files(user_id, only_watched, include_non_local):
 
 def get_animethemes_matching_files(hashid, include_non_local):
     """Fetch and return matching files, playlist name, and total count for an AnimeThemes playlist."""
-    headers = {
-        'User-Agent': f'GuessTheAnime/{APP_VERSION} '
-                      f'(https://github.com/ualkotob/guess-the-anime-playlist-tool)'
-    }
-    response = requests.get(
-        f'https://api.animethemes.moe/playlist/{hashid}'
-        f'?include=tracks.video&fields[playlist]=name&fields[video]=path',
-        headers=headers,
-    )
-    if response.status_code != 200:
+    try:
+        fetched = animethemes_api.fetch_playlist(hashid)
+    except animethemes_api.AnimeThemesApiError as exc:
+        print(f"AnimeThemes playlist fetch failed: {exc}")
+        return None, None, None
+    if fetched is None:
         return None, None, None
 
-    data = response.json()
-    playlist_name = data.get('playlist', {}).get('name', hashid)
-    tracks = data.get('playlist', {}).get('tracks', [])
+    playlist_name = fetched['name']
+    paths = fetched['paths']
 
-    if not tracks:
+    if not paths:
         return [], playlist_name, 0
 
     available_files = set(playlist.get_directory_files(include_non_local=include_non_local)) if not include_non_local else set()
 
     matching_files = []
-    total_count = 0
-    for track in tracks:
-        video = track.get('video', {})
-        if video and video.get('path'):
-            total_count += 1
-            filename = os.path.basename(video['path'])
-            if include_non_local or filename in available_files:
-                matching_files.append(filename)
+    for path in paths:
+        filename = os.path.basename(path)
+        if include_non_local or filename in available_files:
+            matching_files.append(filename)
 
-    if total_count == 0:
-        return [], playlist_name, 0
+    return matching_files, playlist_name, len(paths)
 
-    return matching_files, playlist_name, total_count
+
+def _run_on_main_thread(callback):
+    root = getattr(state.widgets, 'root', None)
+    if root is None:
+        callback()
+    else:
+        root.after(0, callback)
 
 
 def create_living_playlist_with_confirmation(matching_files, playlist_name, source_data, total_available=None):
@@ -148,27 +143,42 @@ def generate_animethemes_playlist(include_non_local=None):
             "Would you like to include non-local files from metadata(they will stream)?",
         )
 
-    try:
-        matching_files, playlist_name, total_count = get_animethemes_matching_files(hashid, include_non_local)
+    def show_failure(error):
+        messagebox.showerror("Error", f"Failed to fetch AnimeThemes playlist: {error}")
 
-        if matching_files is None:
-            messagebox.showerror("Error", "Could not fetch playlist.")
+    def show_result(matching_files, playlist_name, total_count):
+        try:
+            if matching_files is None:
+                messagebox.showerror("Error", "Could not fetch playlist.")
+                return
+
+            if not matching_files:
+                messagebox.showwarning("Playlist Error",
+                                       "No matching video files found for this AnimeThemes playlist.")
+                return
+
+            source_data = {
+                "type": "animethemes",
+                "hashid": hashid,
+                "include_non_local": include_non_local,
+            }
+            create_living_playlist_with_confirmation(matching_files, playlist_name, source_data, total_count)
+
+        except Exception as e:
+            show_failure(e)
+
+    def worker():
+        try:
+            result = get_animethemes_matching_files(hashid, include_non_local)
+        except Exception as e:
+            error = str(e)
+            _run_on_main_thread(lambda: show_failure(error))
             return
+        _run_on_main_thread(lambda: show_result(*result))
 
-        if not matching_files:
-            messagebox.showwarning("Playlist Error",
-                                   "No matching video files found for this AnimeThemes playlist.")
-            return
-
-        source_data = {
-            "type": "animethemes",
-            "hashid": hashid,
-            "include_non_local": include_non_local,
-        }
-        create_living_playlist_with_confirmation(matching_files, playlist_name, source_data, total_count)
-
-    except Exception as e:
-        messagebox.showerror("Error", f"Failed to fetch AnimeThemes playlist: {str(e)}")
+    # Tracks arrive in pages, and a large playlist takes dozens of requests.
+    print("Fetching AnimeThemes playlist...", flush=True)
+    threading.Thread(target=worker, daemon=True).start()
 
 
 def generate_session_log_playlist(include_non_local=None):
@@ -374,11 +384,7 @@ def _schedule_loaded_playlist_refresh(saved_playlist, filename, matching_files):
     def apply_refresh():
         _apply_loaded_playlist_refresh(playlist_name, source, files)
 
-    root = getattr(state.widgets, 'root', None)
-    if root is None:
-        apply_refresh()
-    else:
-        root.after(0, apply_refresh)
+    _run_on_main_thread(apply_refresh)
 
 
 def _update_living_playlists_in_background():

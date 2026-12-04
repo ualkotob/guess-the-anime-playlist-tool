@@ -259,7 +259,9 @@ def narrow_peek():
         )
         filter_overlay._filter_vf_last_progress[0] = progress
         filter_overlay.toggle_filter_vf(filter_overlay._filter_vf_variant, progress)
-        filter_overlay._update_filter_intensity_bottom_label(filter_overlay._filter_vf_variant, progress)
+        filter_overlay._update_filter_intensity_bottom_label(
+            filter_overlay._filter_vf_variant, progress, manual=True
+        )
 
 
 def widen_peek():
@@ -277,7 +279,9 @@ def widen_peek():
         )
         filter_overlay._filter_vf_last_progress[0] = progress
         filter_overlay.toggle_filter_vf(filter_overlay._filter_vf_variant, progress)
-        filter_overlay._update_filter_intensity_bottom_label(filter_overlay._filter_vf_variant, progress)
+        filter_overlay._update_filter_intensity_bottom_label(
+            filter_overlay._filter_vf_variant, progress, manual=True
+        )
 
 
 def get_lightning_peek_gap(data):

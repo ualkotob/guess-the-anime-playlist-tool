@@ -10,6 +10,7 @@ the `transport` sibling directly. The runtime dispatch table
 `state.shortcuts.dispatch`.
 """
 
+import sys
 import tkinter as tk
 from core.game_state import state
 from pynput import keyboard, mouse
@@ -25,8 +26,9 @@ from _app_scripts.queue_round.lightning_rounds import (
 )
 from _app_scripts.search import search as search_ops
 from _app_scripts.playlists import infinite as infinite
-from _app_scripts.playback import blind_screen, transport
+from _app_scripts.playback import transport
 from _app_scripts.information import information_popup
+from _app_scripts.toggles import shortcut_editor
 from _app_scripts.ui import lists, menu_builder
 
 # Mouse-drag animation state (owned here; grow_overlay resets via direct attr
@@ -38,6 +40,15 @@ target_mouse_position = None
 animation_after_id = None
 zoom_filter_animation_after_id = None
 
+_NAMED_SHORTCUT_KEYS = {
+    keyboard.Key.backspace: "BackSpace",
+    keyboard.Key.delete: "Delete",
+    keyboard.Key.enter: "Return",
+    keyboard.Key.space: " ",
+    keyboard.Key.tab: "Tab",
+}
+
+
 def toggle_disable_shortcuts():
     state.controls.disable_shortcuts = not state.controls.disable_shortcuts
     print("Keyboard Shortcuts Disabled: " + str(state.controls.disable_shortcuts))
@@ -46,52 +57,60 @@ def toggle_disable_shortcuts():
         lists._close_list(state.widgets.right_column)
 
 
-def _is_blocked_text_entry():
-    """Return True if any Entry widget currently has keyboard focus.
-    Pynput should be blocked whenever an Entry is focused — the toolbar search
-    bar handles its own keys via Tkinter <KeyRelease>, and pynput-based search
-    mode (list_loaded == 'search') is only active when no Entry is focused.
-    Must be called from the main Tkinter thread."""
+def _keyboard_shortcuts_blocked():
+    """Defer to dialogs, text inputs, and the editor's Tk key capture."""
+    if modal_guard.is_modal_dialog_open() or popout_window.popout_searching:
+        return True
     try:
         focused = state.widgets.root.focus_get()
-        return focused is not None and isinstance(focused, tk.Entry)
-    except Exception:
+    except (KeyError, tk.TclError):
         return False
+    return focused is not None and (
+        isinstance(focused, tk.Entry)
+        or focused.winfo_toplevel().winfo_class() == shortcut_editor.WINDOW_CLASS
+    )
+
+
+def _shortcut_key(key):
+    if isinstance(key, keyboard.KeyCode):
+        # pynput can report Windows VK_NUMPAD0 through VK_NUMPAD9 without a char.
+        if sys.platform == "win32" and key.vk is not None and 0x60 <= key.vk <= 0x69:
+            return str(key.vk - 0x60)
+        return key.char
+    return _NAMED_SHORTCUT_KEYS.get(key)
 
 
 def on_press(key):
-    def _handle(key=key):
+    def _handle():
         try:
-            if modal_guard.is_modal_dialog_open():
+            if _keyboard_shortcuts_blocked() or state.controls.disable_shortcuts:
                 return
-            if _is_blocked_text_entry():
-                return
-            if state.controls.disable_shortcuts:
-                pass
-            elif grow_overlay.grow_overlay_boxes:
+            if grow_overlay.grow_overlay_boxes:
                 move_amount = 10  # pixels per key press
-                if key == key.up:
+                if key == keyboard.Key.up:
                     grow_overlay.move_grow_position(0, -move_amount)
-                elif key == key.down:
+                elif key == keyboard.Key.down:
                     grow_overlay.move_grow_position(0, move_amount)
-                elif key == key.left:
+                elif key == keyboard.Key.left:
                     grow_overlay.move_grow_position(-move_amount, 0)
-                elif key == key.right:
+                elif key == keyboard.Key.right:
                     grow_overlay.move_grow_position(move_amount, 0)
-            elif key == key.up:
+            elif key == keyboard.Key.up:
                 lists.list_move(-1)
-            elif key == key.down:
+            elif key == keyboard.Key.down:
                 lists.list_move(1)
-        except AttributeError:
-            try:
-                if state.lists.list_loaded == "search":
-                    pass
-                elif not state.metadata.playlist.get("infinite", False) and (key.char == '-'):
-                    state.widgets.player.set_time(state.widgets.player.get_time() - 1000)
-                elif not state.metadata.playlist.get("infinite", False) and (key.char == '+'):
-                    state.widgets.player.set_time(state.widgets.player.get_time() + 1000)
-            except AttributeError as e:
-                print(f"Error: {e}")
+
+            shortcut = _shortcut_key(key)
+            if (
+                shortcut in ('-', '+')
+                and shortcut not in state.shortcuts.dispatch
+                and state.lists.list_loaded not in ("search", "search_add")
+                and not state.metadata.playlist.get("infinite", False)
+            ):
+                offset = -1000 if shortcut == '-' else 1000
+                state.widgets.player.set_time(state.widgets.player.get_time() + offset)
+        except AttributeError as e:
+            print(f"Error: {e}")
     try:
         state.widgets.root.after(0, _handle)
     except RuntimeError:
@@ -99,26 +118,18 @@ def on_press(key):
 
 
 def on_release(key):
-    def _handle(key=key):
+    def _handle():
         try:
-            if modal_guard.is_modal_dialog_open():
+            if _keyboard_shortcuts_blocked():
                 return
-            if _is_blocked_text_entry():
+
+            shortcut = _shortcut_key(key)
+            if state.controls.disable_shortcuts:
+                if shortcut and shortcut == menu_builder.get_shortcut("enable_shortcuts"):
+                    toggle_disable_shortcuts()
                 return
-            if popout_window.popout_searching:
-                pass
-            elif state.controls.disable_shortcuts:
-                try:
-                    enable_key = menu_builder.get_shortcut("enable_shortcuts")
-                    if enable_key and key.char == enable_key:
-                        cmd = state.shortcuts.dispatch.get(enable_key)
-                        if cmd:
-                            cmd()
-                        else:
-                            toggle_disable_shortcuts()  # fallback before dispatch is built
-                except Exception:
-                    pass
-            elif state.lists.list_loaded in ["search", "search_add"]:
+
+            if state.lists.list_loaded in ("search", "search_add"):
                 if key == keyboard.Key.esc:
                     search_ops.search(add=state.metadata.playlist.get("infinite", False))
                 elif key == keyboard.Key.backspace:
@@ -132,64 +143,54 @@ def on_release(key):
                     lists.list_select()
                     search_ops.search_term = ""
                     lists.list_unload(state.widgets.right_column)
-                elif isinstance(key, keyboard.KeyCode) and key.char:
-                    search_ops.search_term = search_ops.search_term + key.char
+                elif isinstance(key, keyboard.KeyCode) and shortcut:
+                    search_ops.search_term = search_ops.search_term + shortcut
                     search_ops.search(True, add=state.metadata.playlist.get("infinite", False))
-            else:
-                if isinstance(key, keyboard.Key):
-                    if not grow_overlay.grow_overlay_boxes:
-                        if key == keyboard.Key.right:
-                            transport.play_next()
-                        elif key == keyboard.Key.left:
-                            transport.play_previous()
-                    if key == keyboard.Key.space:
-                        transport.play_pause()
-                    elif key == keyboard.Key.esc:
-                        transport.stop()
-                    elif key == keyboard.Key.tab:
-                        state.widgets.player.toggle_fullscreen()
-                    elif key == keyboard.Key.backspace:
-                        if (peek_overlay.peek_overlay1 or edge_overlay.edge_overlay_box or grow_overlay.grow_overlay_boxes or filter_overlay.filter_vf_active):
-                            peek_dispatch.toggle_peek()
-                        else:
-                            blind_screen.blind(True)
-                    elif key == keyboard.Key.enter:
-                        lists.list_select()
-                elif isinstance(key, keyboard.KeyCode) and key.char:
-                    # --- Registry-driven dispatch ---
-                    # Covers all shortcuts defined in DEFAULT_SHORTCUTS (or user overrides).
-                    # Context-sensitive and aliased keys are handled below.
-                    cmd = state.shortcuts.dispatch.get(key.char)
-                    if cmd:
-                        state.widgets.root.after(0, cmd)
-                    # --- 'i' has context-sensitive logic: shows info OR clears title popup ---
-                    elif key.char == 'i':
-                        if information_popup.is_title_window_up() and (state.info_display.artist_info_display or state.info_display.studio_info_display):
-                            information_popup.toggle_title_popup(True)
-                        else:
-                            information_popup.toggle_info_popup()
-                    # --- '+' is a secondary alias for '=' (peek toggle), not in DEFAULT_SHORTCUTS ---
-                    elif key.char == '+':
-                        peek_dispatch.toggle_peek()
-                    # --- Digits: context-sensitive (list select vs seek position) ---
-                    elif key.char.isdigit():
-                        if state.lists.list_loaded and state.lists.list_loaded != "playlist":
-                            state.lists.list_index = int(key.char) - 1
-                            lists.list_select()
-                        else:
-                            seek_value = state.widgets.player.get_length() - ((state.widgets.player.get_length() / 10) * (10 - int(key.char)))
-                            transport.seek_to(int(seek_value))
-                    # --- Infinite difficulty adjust (condition-gated, not suitable for registry) ---
-                    elif state.metadata.playlist.get("infinite") and (key.char in ['<', ',']):
-                        if state.metadata.playlist["difficulty"] > 0:
-                            state.metadata.playlist["difficulty"] -= 1
-                            state.playlist_ui.difficulty_dropdown.current(state.metadata.playlist["difficulty"])
-                            infinite.select_difficulty()
-                    elif state.metadata.playlist.get("infinite") and (key.char in ['>', '.']):
-                        if state.metadata.playlist["difficulty"] < len(state.playlist_ui.difficulty_options) - 1:
-                            state.metadata.playlist["difficulty"] += 1
-                            state.playlist_ui.difficulty_dropdown.current(state.metadata.playlist["difficulty"])
-                            infinite.select_difficulty()
+                return
+
+            cmd = state.shortcuts.dispatch.get(shortcut)
+            if cmd:
+                if (
+                    key == keyboard.Key.backspace
+                    and shortcut == menu_builder.get_shortcut("blind")
+                    and (peek_overlay.peek_overlay1 or edge_overlay.edge_overlay_box
+                         or grow_overlay.grow_overlay_boxes or filter_overlay.filter_vf_active)
+                ):
+                    peek_dispatch.toggle_peek()
+                else:
+                    cmd()
+            elif key == keyboard.Key.right and not grow_overlay.grow_overlay_boxes:
+                transport.play_next()
+            elif key == keyboard.Key.left and not grow_overlay.grow_overlay_boxes:
+                transport.play_previous()
+            elif key == keyboard.Key.space:
+                transport.play_pause()
+            elif key == keyboard.Key.esc:
+                transport.stop()
+            elif key == keyboard.Key.tab:
+                state.widgets.player.toggle_fullscreen()
+            elif key == keyboard.Key.enter:
+                lists.list_select()
+            elif shortcut == '+':
+                peek_dispatch.toggle_peek()
+            elif shortcut and len(shortcut) == 1 and shortcut.isdecimal():
+                # Unassigned digits select list entries or seek in 10% increments.
+                digit = int(shortcut)
+                if state.lists.list_loaded and state.lists.list_loaded != "playlist":
+                    state.lists.list_index = digit - 1
+                    lists.list_select()
+                else:
+                    transport.seek_to(state.widgets.player.get_length() * digit // 10)
+            elif state.metadata.playlist.get("infinite") and shortcut in ('<', ','):
+                if state.metadata.playlist["difficulty"] > 0:
+                    state.metadata.playlist["difficulty"] -= 1
+                    state.playlist_ui.difficulty_dropdown.current(state.metadata.playlist["difficulty"])
+                    infinite.select_difficulty()
+            elif state.metadata.playlist.get("infinite") and shortcut in ('>', '.'):
+                if state.metadata.playlist["difficulty"] < len(state.playlist_ui.difficulty_options) - 1:
+                    state.metadata.playlist["difficulty"] += 1
+                    state.playlist_ui.difficulty_dropdown.current(state.metadata.playlist["difficulty"])
+                    infinite.select_difficulty()
         except AttributeError as e:
             print(f"Error: {e}")
     try:

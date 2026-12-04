@@ -1,10 +1,12 @@
 """End-of-session OSD: 'Thanks for playing!' message with session breakdown and slide-in animation."""
 
+import re
 import time
 from collections import Counter
 from datetime import datetime
+from functools import lru_cache
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 from _app_scripts.file import session_stats
 from core.app_logging import log_exception
@@ -30,6 +32,41 @@ DEFAULT_END_SESSION_MESSAGE = "THANKS FOR\nPLAYING!♥"
 get_op_ed_counts = session_stats.get_op_ed_counts
 
 _FIRST_TIME_PLAYS_MIN_HISTORY = 1000
+
+_EMOJI_RUNS = re.compile(
+    r"([\U0001f000-\U0001faff\u2600-\u27bf\ufe0e\ufe0f\u200d]+)"
+)
+
+
+@lru_cache(maxsize=32)
+def _get_end_message_emoji_font(size):
+    for path in ("C:/Windows/Fonts/seguiemj.ttf", "C:/Windows/Fonts/seguisym.ttf"):
+        try:
+            return ImageFont.truetype(path, size)
+        except OSError:
+            pass
+    return None
+
+
+def _end_message_text_runs(text, font, size, with_emoji=False):
+    """Measure runs with the same fonts used to draw the centered message."""
+    parts = _EMOJI_RUNS.split(text) if with_emoji else [text]
+    runs = []
+    for index, part in enumerate(parts):
+        if not part:
+            continue
+        # Preserve the existing plain heart used by the default end message.
+        emoji_font = (
+            _get_end_message_emoji_font(size)
+            if index % 2 and part != "♥" else None
+        )
+        run_font = emoji_font or font
+        try:
+            width = run_font.getlength(part)
+        except AttributeError:
+            width = len(part) * size / 2
+        runs.append((part, run_font, width, emoji_font is not None))
+    return runs
 
 # ---------------------------------------------------------------------------
 # End-session entry point
@@ -196,7 +233,8 @@ def _end_msg_build_canvas(y_top):
     # Measure widths to determine box width
     min_box_w  = round(osd_w * 0.28)
     max_text_w = min_box_w
-    for kind, text, pt, bold in rows:
+    text_rows = {}
+    for index, (kind, text, pt, bold) in enumerate(rows):
         if kind in ("msg", "text") and text:
             size = _fs(pt)
             # Use the same regular Arial family on every machine. Arial Narrow
@@ -206,10 +244,9 @@ def _end_msg_build_canvas(y_top):
             # provides the intended, consistent horizontal adjustment.
             fnt  = osd_text._get_ass_font(size, bold=bold, narrow=False)
             if fnt:
-                try:
-                    w = round(fnt.getlength(text))
-                except AttributeError:
-                    w = len(text) * size // 2
+                runs = _end_message_text_runs(text, fnt, size, with_emoji=kind == "msg")
+                w = round(sum(run[2] for run in runs))
+                text_rows[index] = (fnt, runs, w)
                 max_text_w = max(max_text_w, w)
     box_w = min(round(osd_w * 0.52), max_text_w + 2 * pad)
 
@@ -251,14 +288,17 @@ def _end_msg_build_canvas(y_top):
                             fill=(fg_r, fg_g, fg_b, 200))
             cy += _row_advance(index, kind, size)
         else:
-            fnt    = osd_text._get_ass_font(size, bold=bold, narrow=False)
-            if text and fnt:
-                try:
-                    tw = round(fnt.getlength(text))
-                except AttributeError:
-                    tw = len(text) * size // 2
+            if index in text_rows:
+                fnt, runs, tw = text_rows[index]
                 tx = (box_w - tw) // 2
-                sdraw.text((tx, cy), text, font=fnt, fill=(fg_r, fg_g, fg_b, 255))
+                for part, run_font, width, colored in runs:
+                    ty = cy
+                    if colored:
+                        # Arial and Segoe UI Emoji have different ascenders.
+                        ty += fnt.getmetrics()[0] - run_font.getmetrics()[0]
+                    sdraw.text((tx, ty), part, font=run_font,
+                               fill=(fg_r, fg_g, fg_b, 255), embedded_color=colored)
+                    tx += width
             cy += _row_advance(index, kind, size)
 
     # Store sprite on function so _end_msg_composite_canvas can reuse it

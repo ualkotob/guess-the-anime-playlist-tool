@@ -542,6 +542,12 @@ def get_current_session_lightning_tracks():
 # ---------------------------------------------------------------------------
 # Session lifecycle
 # ---------------------------------------------------------------------------
+def _refresh_session_player_names():
+    web_server.refresh_player_names()
+    if scoreboard_control.AVAILABLE:
+        scoreboard_control.send_command("[REFRESH_PLAYER_NAMES]")
+
+
 def create_new_session():
     """Initialize a new session log (called once at startup)."""
     global session_start_time
@@ -553,6 +559,7 @@ def create_new_session():
                 open(_sc_path, "w").close()
         except Exception:
             log_exception("create_new_session: failed to clear score_changes.json")
+    _refresh_session_player_names()
 
 
 def load_recent_session():
@@ -696,6 +703,7 @@ def reset_session_history(confirm=True):
         [],
         filename=f"guess_the_anime_{session_start_time}.txt",
     )
+    _refresh_session_player_names()
 
     json_path = os.path.join("sessions", "current_session.json")
     try:

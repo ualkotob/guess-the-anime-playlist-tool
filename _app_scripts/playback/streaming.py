@@ -153,7 +153,6 @@ def stop_stream(restore=True):
         state.controls.video_stopped = True
         restore_path = _stream_theme_path
         _stream_theme_path = None
-        state.widgets.player.set_media(restore_path)
 
         _expected_start = state.lightning.light_round_start_time
         _seek_types = ["regular", "reveal", "blind", "song"]
@@ -175,29 +174,30 @@ def stop_stream(restore=True):
         else:
             _target_ms = None
 
-        def _seek_to_answer(attempt=0):
+        # Start at the answer cue as part of the load. Loading from zero and
+        # seeking after playback begins produces an audible false start.
+        state.widgets.player.set_media(
+            restore_path,
+            start_seconds=_target_ms / 1000 if _target_ms is not None else None,
+        )
+
+        def _finish_answer_load(attempt=0):
             if (state.lightning.light_round_start_time != _expected_start
                     or currently_streaming
                     or _target_ms is None):
                 ost_overlay._hide_ost_cover()
                 return
-            current_ms = state.widgets.player.get_time()
-            if abs(current_ms - _target_ms) <= 1000:
-                ost_overlay._hide_ost_cover()
-                return
             if state.widgets.player.is_playing():
-                if state.seek.projected_player_time < _target_ms - 500 or state.seek.projected_player_time > _target_ms + 500:
-                    state.widgets.player.set_time(_target_ms)
                 ost_overlay._hide_ost_cover()
             elif attempt < 12:
                 try:
                     round_start_guard.after(
-                        50, _seek_to_answer, attempt + 1
+                        50, _finish_answer_load, attempt + 1
                     )
                 except Exception:
                     ost_overlay._hide_ost_cover()
         try:
-            round_start_guard.after(50, _seek_to_answer)
+            round_start_guard.after(50, _finish_answer_load)
         except Exception:
             ost_overlay._hide_ost_cover()
     else:

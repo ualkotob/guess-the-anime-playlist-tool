@@ -445,10 +445,13 @@ def _play_counts(files):
     Lightning copies are the playlist entries prefixed with ``[L]``.
     """
     counts = {}
+    keys = {}
     for entry in files:
-        key = metadata_display._file_play_key(entry)
+        key = keys.get(entry)
+        if key is None:
+            key = keys[entry] = metadata_display._file_play_key(entry)
         c = counts.setdefault(key, {'regular': 0, 'lightning': 0})
-        if str(entry).startswith('[L]'):
+        if entry.startswith('[L]'):
             c['lightning'] += 1
         else:
             c['regular'] += 1
@@ -496,16 +499,15 @@ def _build_playlist_theme_list(files, mode):
         entries.sort(key=_alpha_key)
     elif mode == 'alpha_desc':
         entries.sort(key=_alpha_key, reverse=True)
-    elif mode == 'pop_most':
-        # Most popular first (lowest rank), unknowns last.
-        entries.sort(key=lambda e: (0, _pop_rank(e)) if _pop_rank(e) is not None else (1, 0))
-    elif mode == 'pop_least':
-        # Least popular first (highest rank), unknowns last.
-        entries.sort(key=lambda e: (0, -_pop_rank(e)) if _pop_rank(e) is not None else (1, 0))
-    elif mode == 'newest':
-        entries.sort(key=lambda e: (0, -_season_year(e)) if _season_year(e) is not None else (1, 0))
-    elif mode == 'oldest':
-        entries.sort(key=lambda e: (0, _season_year(e)) if _season_year(e) is not None else (1, 0))
+    elif mode in ('pop_most', 'pop_least', 'newest', 'oldest'):
+        get_value = _pop_rank if mode.startswith('pop_') else _season_year
+        direction = -1 if mode in ('pop_least', 'newest') else 1
+
+        def sort_key(entry):
+            value = get_value(entry)
+            return (1, 0) if value is None else (0, direction * value)
+
+        entries.sort(key=sort_key)
     elif mode == 'played':
         counts = _play_counts(files)
         # Sort by regular plays only; lightning copies are shown but don't rank.

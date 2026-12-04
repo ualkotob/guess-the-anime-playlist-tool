@@ -1,11 +1,14 @@
 """Regression tests for shared desktop/web play-history calculations."""
 
+from collections import OrderedDict
+from types import SimpleNamespace
+
 import pytest
 
 from core.game_state import state
 from _app_scripts.directory import stats as directory_stats
 from _app_scripts.file.metadata import metadata_display, metadata_fetch
-from _app_scripts.file.web_server import web_search
+from _app_scripts.file.web_server import web_host_actions, web_search, web_server
 from _app_scripts.playlists import entry_paths
 
 
@@ -148,6 +151,64 @@ def test_named_series_still_counts_related_anime_and_same_mal_themes(monkeypatch
 
     assert named_series == {"count": 3, "ago": 2, "lightning": 0}
     assert unnamed_series == {"count": 2, "ago": 2, "lightning": 0}
+
+
+def test_series_history_counts_each_occurrence_once_across_multiple_groups(monkeypatch):
+    metadata = {
+        "opening.webm": {"mal": "1", "slug": "OP1", "series": ["A", "B"]},
+        "ending.webm": {"mal": "1", "slug": "ED1", "series": ["B"]},
+        "related.webm": {"mal": "2", "slug": "OP1", "series": ["A", "B"]},
+    }
+    monkeypatch.setattr(metadata_fetch, "get_metadata", lambda filename: metadata.get(filename, {}))
+    playlist = ["related.webm", "[L]opening.webm", "ending.webm", "opening.webm", "related.webm"]
+    history = metadata_display._prepare_play_history(playlist, 3)
+    _, series = metadata_display._calc_plays_info(
+        "opening.webm", metadata["opening.webm"], (), 3, prepared_history=history
+    )
+
+    assert series == {"count": 3, "ago": 1, "lightning": 1}
+
+
+def test_directory_pages_keep_the_original_order_across_playlist_edits(monkeypatch):
+    files = [f"theme-{i}.webm" for i in range(101)] + ["[L]theme-0.webm"]
+    reads = []
+    emissions = []
+    monkeypatch.setattr(web_host_actions, "_directory_theme_views", OrderedDict())
+    monkeypatch.setattr(web_host_actions, "threading", SimpleNamespace(
+        Thread=lambda target, daemon: SimpleNamespace(start=target)
+    ))
+    monkeypatch.setattr(state.widgets, "root", SimpleNamespace(after=lambda delay, fn: fn()))
+
+    def read_playlist(name):
+        reads.append(name)
+        return {"playlist": files}
+
+    monkeypatch.setattr(web_host_actions.playlist_marks, "get_playlist", read_playlist)
+    monkeypatch.setattr(web_search, "_build_play_history", lambda: {})
+    monkeypatch.setattr(web_search, "_build_theme_web_result", lambda filename, history: filename)
+    monkeypatch.setattr(web_server, "FLASK_AVAILABLE", True)
+    monkeypatch.setattr(web_server, "_socketio", SimpleNamespace(
+        emit=lambda event, payload, to: emissions.append((event, payload, to))
+    ))
+
+    def get_page(offset, sid="host", request_id=1):
+        web_host_actions._handle_host_action("get_directory_themes", {
+            "_sid": sid, "stat_type": "playlist_user_order_desc", "group_label": "Saved List",
+            "request_id": request_id, "offset": offset,
+        })
+        event, payload, recipient = emissions.pop()
+        assert (event, recipient) == ("directory_themes", sid)
+        return payload
+
+    first_page = get_page(0)
+    assert first_page["page"] == {"request_id": 1, "offset": 0, "total": 102, "error": None}
+    assert first_page["results"] == ["theme-0.webm", *reversed(files[2:101])]
+
+    files[:] = ["replacement.webm"]
+    assert get_page(100, sid="other-host")["page"]["error"] == "reload"
+    assert get_page(100)["results"] == ["theme-1.webm", "theme-0.webm"]
+    assert reads == ["Saved List"]
+    assert get_page(0, request_id=2)["results"] == ["replacement.webm"]
 
 
 @pytest.fixture

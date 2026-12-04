@@ -9,6 +9,7 @@ import os
 import json
 import threading
 import time
+from collections import OrderedDict
 from datetime import datetime
 
 from _app_scripts import utils
@@ -46,6 +47,44 @@ import _app_scripts.queue_round.fixed_lightning_actions as fixed_lightning_actio
 import _app_scripts.queue_round.lightning_rounds.lightning_settings as lightning_settings
 
 
+_DIRECTORY_THEME_PAGE_SIZE = 100
+_DIRECTORY_THEME_VIEW_LIMIT = 16
+_directory_theme_views = OrderedDict()
+_directory_theme_views_lock = threading.Lock()
+
+
+def _directory_theme_view(key, files=None):
+    """Keep the order stable across pages and bound memory across host sessions."""
+    with _directory_theme_views_lock:
+        if files is not None:
+            _directory_theme_views[key] = files
+        view = _directory_theme_views.get(key)
+        if view is not None:
+            _directory_theme_views.move_to_end(key)
+        if len(_directory_theme_views) > _DIRECTORY_THEME_VIEW_LIMIT:
+            _directory_theme_views.popitem(last=False)
+        return view
+
+
+def _send_directory_theme_results(files, stat_type, group_label, sid, request_id, offset, error=None):
+    results = []
+    page = None
+    if request_id is not None:
+        page = {'request_id': request_id, 'offset': offset, 'total': len(files), 'error': error}
+        files = files[offset:offset + _DIRECTORY_THEME_PAGE_SIZE]
+    try:
+        if files:
+            history = web_search._build_play_history()
+            if stat_type.startswith('playlist'):
+                files = [entry_paths.get_clean_filename(entry) for entry in files]
+            results = [web_search._build_theme_web_result(fn, history) for fn in files]
+    except Exception:
+        get_logger().exception("Could not build directory theme results")
+        if page is not None:
+            page['error'] = 'retry'
+    web_server.push_directory_themes(results, stat_type, group_label, to_sid=sid, page=page)
+
+
 def _parse_playlist_stat(st):
     """Split a 'Themes by Playlist' stat_type into (scope, sort_mode).
 
@@ -71,12 +110,21 @@ def _playlist_names_for_scope(scope):
 
 
 def _get_player_names():
-    """Provider for the web scoreboard: the saved leaderboard list (or [])."""
-    path = os.path.join('scoreboard_data', 'scoreboard_leaderboard.json')
-    if os.path.exists(path):
-        with open(path, encoding='utf-8') as f:
-            return json.load(f)
-    return []
+    """Return saved leaderboard names and players on the current scoreboard."""
+    def read_export(filename):
+        try:
+            with open(os.path.join('scoreboard_data', filename), encoding='utf-8') as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return None
+
+    saved = read_export('scoreboard_leaderboard.json')
+    roster = read_export('scoreboard_scores.json')
+    names = saved if isinstance(saved, list) else []
+    players = roster.get('players') if isinstance(roster, dict) else None
+    if isinstance(players, list):
+        names.extend(player.get('name') for player in players if isinstance(player, dict))
+    return list(dict.fromkeys(name.strip() for name in names if isinstance(name, str) and name.strip()))
 
 
 def _on_skip_grant_changed(name):
@@ -573,7 +621,7 @@ def _handle_host_action(action: str, data: dict):
                         _scope, _ = _parse_playlist_stat(st)
                         for name in _playlist_names_for_scope(_scope):
                             pdata = playlist_marks.get_playlist(name) or {}
-                            groups_raw.append((name, list(pdata.get('playlist', []))))
+                            groups_raw.append((name, pdata.get('playlist', [])))
                     elif _base == 'series':
                         d = {}
                         for fn in playlist_ops.get_cached_deduplicated_files():
@@ -706,9 +754,25 @@ def _handle_host_action(action: str, data: dict):
 
         elif action == 'get_directory_themes':
             stat_type = str(data.get('stat_type', '')).strip()
-            group_label = str(data.get('group_label', '')).strip()
+            group_label = str(data.get('group_label', ''))
             sid = data.get('_sid')
+            request_id = data.get('request_id')
+            offset = data.get('offset', 0)
+            if type(offset) is not int or offset < 0 or (offset and request_id is None):
+                return
+            if request_id is not None and type(request_id) is not int:
+                return
+
             def _run_dir_themes(st=stat_type, gl=group_label, _sid=sid):
+                view_key = (_sid, request_id, st, gl)
+                if offset:
+                    view = _directory_theme_view(view_key)
+                    _send_directory_theme_results(
+                        view or (), st, gl, _sid, request_id, offset,
+                        error='reload' if view is None else None,
+                    )
+                    return
+
                 # Rebuild the group's file list (same logic as above but for one group)
                 try:
                     files = []
@@ -719,9 +783,7 @@ def _handle_host_action(action: str, data: dict):
                         # gl is the playlist name; order/dedupe per the chosen mode.
                         _scope, _mode = _parse_playlist_stat(st)
                         pdata = playlist_marks.get_playlist(gl) or {}
-                        ordered, _nf = stats_ops._build_playlist_theme_list(
-                            list(pdata.get('playlist', [])), _mode)
-                        files = [entry_paths.get_clean_filename(f) for f in ordered]
+                        files, _nf = stats_ops._build_playlist_theme_list(pdata.get('playlist', []), _mode)
                     elif _base == 'artist':
                         for fn in playlist_ops.get_cached_deduplicated_files():
                             fd = metadata_fetch.get_file_metadata_by_name(fn)
@@ -785,12 +847,13 @@ def _handle_host_action(action: str, data: dict):
                             if meta.get('slug', 'Unknown') == gl: files.append(fn)
                     if not _preserve_order:
                         files.sort(key=lists.theme_sort_key)
-                    play_history = web_search._build_play_history()
-                    results = [web_search._build_theme_web_result(fn, play_history) for fn in files]
-                except Exception as e:
-                    print(f"[directory_themes error] {e}")
-                    results = []
-                web_server.push_directory_themes(results, st, gl, to_sid=_sid)
+                except Exception:
+                    get_logger().exception("Could not list directory themes")
+                    _send_directory_theme_results((), st, gl, _sid, request_id, offset, error='retry')
+                    return
+                if request_id is not None and len(files) > _DIRECTORY_THEME_PAGE_SIZE:
+                    _directory_theme_view(view_key, files)
+                _send_directory_theme_results(files, st, gl, _sid, request_id, offset)
             threading.Thread(target=_run_dir_themes, daemon=True).start()
 
         elif action == 'get_buzz_presets':

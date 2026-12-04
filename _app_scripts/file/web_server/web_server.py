@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import queue
+import socket
 import threading
 import time
 from collections import deque
@@ -23,36 +24,47 @@ from _app_scripts.utils import color_to_rgb
 logging.getLogger('werkzeug').setLevel(logging.ERROR)
 logging.getLogger('flask.app').setLevel(logging.ERROR)
 
-# Suppress Flask/werkzeug startup banner lines that use click.echo rather
-# than the logging module (e.g. "* Serving Flask app", "* Debug mode: off",
-# "* Running on http://...").  Other click output is left untouched.
-try:
-    import click as _click
-    _FLASK_BANNER_PREFIXES = (' * Serving Flask', ' * Debug mode', ' * Running on')
-    _orig_click_echo = _click.echo
-    def _filtered_click_echo(message=None, *args, **kwargs):
-        if message and any(str(message).startswith(p) for p in _FLASK_BANNER_PREFIXES):
-            return
-        _orig_click_echo(message, *args, **kwargs)
-    _click.echo = _filtered_click_echo
-except ImportError:
-    pass
-
 try:
     from flask import Flask, render_template_string
     from flask_socketio import SocketIO, emit, disconnect
+    from werkzeug.serving import ThreadedWSGIServer
     # Explicit imports so PyInstaller bundles the threading backend.
-    # engineio loads async drivers dynamically — without these, the frozen
-    # exe can't find any valid async_mode and raises ValueError at startup.
-    try:
-        import simple_websocket          # noqa: F401 — threading backend dep
-        import engineio.async_drivers.threading  # noqa: F401 — driver module
-    except ImportError:
-        pass
+    import simple_websocket  # noqa: F401
+    import engineio.async_drivers.threading  # noqa: F401
     FLASK_AVAILABLE = True
 except ImportError:
     FLASK_AVAILABLE = False
-    print("[Web Server] Flask not installed. Run: pip install flask flask-socketio")
+    print("[Web Server] Web server dependencies unavailable. Run: pip install flask flask-socketio")
+
+
+if FLASK_AVAILABLE:
+    class _WebListener(ThreadedWSGIServer):
+        """Track accepted sockets so stopping also closes open WebSockets."""
+
+        def __init__(self, host, port, app):
+            self._connections = set()
+            self._connections_lock = threading.Lock()
+            super().__init__(host, port, app)
+
+        def get_request(self):
+            connection, address = super().get_request()
+            with self._connections_lock:
+                self._connections.add(connection)
+            return connection, address
+
+        def close_request(self, connection):
+            with self._connections_lock:
+                self._connections.discard(connection)
+            super().close_request(connection)
+
+        def close_connections(self):
+            with self._connections_lock:
+                connections = tuple(self._connections)
+            for connection in connections:
+                try:
+                    connection.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
 
 # ---------------------------------------------------------------------------
 # Tunnel availability (resolved at import time in web_tunnels)
@@ -115,15 +127,19 @@ _buzzer_disabled_names: set[str] = set()
 _buzzer_multi_buzz: bool = False      # when True, players may buzz again once served
 _BUZZ_REBUZZ_COOLDOWN_MS = 2000       # multi-buzz: minimum gap between one player's buzzes
 _buzz_lock = threading.Lock()         # guards the buzz gate and the pending/cooldown maps
+_buzz_callback_lock = threading.Lock()  # serializes host notifications without holding _buzz_lock
+_buzz_callback_queue = deque()       # accepted (rank, name, buzz_id) in server order
 _buzz_ids = itertools.count(1)        # unique id per accepted buzz; never reused
 _buzz_pending: dict[str, int] = {}    # name → id of the buzz the host has not served yet
 _buzz_last_press_ms: dict[str, int] = {}  # name → wall-clock ms of the last accepted buzz
 _ngrok_process = None
 _cloudflared_process = None
-_server_thread = None      # Thread running _socketio.run(); kept alive across stop()/start() cycles
-_server_started = False    # True once start() completes successfully
+_server_listener = None
+_server_thread = None
+_server_lock = threading.Lock()
 _titles_provider = None         # callable() → list[str]; set by main app
 _player_names_provider = None   # callable() → list[str]; set by main app
+_session_player_names: list | None = None
 _player_colors: dict = {}       # name → {bg: str, text: str}; in-memory color state
 _color_cmd_lock = threading.Lock()  # guards scoreboard_color_commands.json writes
 _SCOREBOARD_DATA = 'scoreboard_data'
@@ -155,33 +171,25 @@ _vote_skip_votes: set[str] = set()
 _vote_skip_lock = threading.RLock()
 
 public_url = None          # Readable from main app after start()
-_server_port = 8080        # Port the server is listening on; set in start()
 
 
 def get_url():
-    """Return the best available URL for this server.
-
-    Priority:
-    1. public_url — set when ngrok or a Cloudflare tunnel is active.
-    2. Local LAN URL — http://<machine-ip>:<port> when only running locally.
-    3. Empty string — if the server has not been started.
-    """
+    """Return the current browser URL, or an empty string while stopped."""
+    listener = _server_listener
+    if listener is None:
+        return ""
+    if listener.host == '127.0.0.1':
+        return f"http://localhost:{listener.port}"
     if public_url:
         return public_url
-    if not _server_started:
-        return ""
     try:
-        import socket
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        s.settimeout(0)
-        try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.settimeout(0)
             s.connect(("8.8.8.8", 80))  # doesn't send data; just determines the outgoing interface
             ip = s.getsockname()[0]
-        finally:
-            s.close()
-    except Exception:
+    except OSError:
         ip = "localhost"
-    return f"http://{ip}:{_server_port}"
+    return f"http://{ip}:{listener.port}"
 
 
 def _real_client_ip(environ) -> str | None:
@@ -386,6 +394,7 @@ def _clear_buzz_pending():
   with _buzz_lock:
     _buzz_pending.clear()
     _buzz_last_press_ms.clear()
+    _buzz_callback_queue.clear()
 
 
 def _reset_buzzer(open_after_reset: bool = False):
@@ -495,7 +504,28 @@ def _accept_buzz(name: str, now_ms: int):
     elapsed_ms = max(0, now_ms - base_ms)
     answer = f"[#{rank}] {elapsed_ms} ms"
     _submitted_answers.append({'name': name, 'answer': answer})
+    if _on_buzz_callback is not None:
+      _buzz_callback_queue.append((rank, name, buzz_id))
   return rank, answer, buzz_id
+
+
+def _dispatch_buzz_callbacks():
+  """Notify the host in acceptance order, even when handlers finish out of order."""
+  with _buzz_callback_lock:
+    while True:
+      with _buzz_lock:
+        if not _buzz_callback_queue:
+          return
+        rank, name, buzz_id = _buzz_callback_queue.popleft()
+        if _buzz_pending.get(name) != buzz_id:
+          continue
+      # The callback may release a buzz or wait for Tk, so it must run outside
+      # the state lock. The separate dispatch lock preserves notification order.
+      if _on_buzz_callback is not None:
+        try:
+          _on_buzz_callback(rank, name, buzz_id)
+        except Exception:
+          pass
 
 
 def release_buzz(name: str, buzz_id: int):
@@ -651,8 +681,28 @@ def set_titles_provider(fn):
 
 def set_player_names_provider(fn):
     """Register a callable that returns the current scoreboard player name list."""
-    global _player_names_provider
+    global _player_names_provider, _session_player_names
     _player_names_provider = fn
+    _session_player_names = None
+
+
+def _get_session_player_names():
+    if _session_player_names is not None:
+        return _session_player_names
+    return _player_names_provider() if _player_names_provider else []
+
+
+def refresh_player_names():
+    """Publish a new autocomplete snapshot at a session or scoreboard boundary."""
+    global _session_player_names
+    if not _player_names_provider:
+        return
+    names = _player_names_provider()
+    if names == _session_player_names:
+        return
+    _session_player_names = names
+    if FLASK_AVAILABLE and _socketio:
+        _socketio.emit('player_names', names)
 
 
 def set_host_password(password: str):
@@ -1359,10 +1409,12 @@ def push_directory_groups(groups: list, stat_type: str, total: int, to_sid: str 
             _socketio.emit('directory_groups', payload, to=sid)
 
 
-def push_directory_themes(results: list, stat_type: str, group_label: str, to_sid: str = None):
-    """Push the theme list for a directory group to host clients."""
+def push_directory_themes(results: list, stat_type: str, group_label: str, to_sid: str = None, *, page=None):
+    """Push directory theme rows and optional pagination info to host clients."""
     if FLASK_AVAILABLE and _socketio:
         payload = {'results': results, 'stat_type': stat_type, 'group_label': group_label}
+        if page is not None:
+            payload['page'] = page
         sids = [to_sid] if to_sid else list(_host_sids)
         for sid in sids:
             _socketio.emit('directory_themes', payload, to=sid)
@@ -1468,6 +1520,7 @@ def set_host_action_callback(fn):
 def set_buzz_callback(fn):
     """Register a callable(rank: int, name: str, buzz_id: int) invoked each time a player buzzes in.
 
+    Callbacks are serialized in the server's accepted buzz order.
     The host must call release_buzz(name, buzz_id) once that buzz has been served.
     """
     global _on_buzz_callback
@@ -1520,127 +1573,97 @@ def has_skip_declined(name: str) -> bool:
     return str(name or '').strip() in _skip_declined_players
 
 
-def start(port=8080, ngrok_domain=None, cloudflare_token=None, cloudflare_url=None):
-    """Start the Flask/SocketIO server in a daemon thread, optionally launch ngrok.
-
-    Returns True if server started, False if Flask is unavailable.
-    Subsequent start() calls after stop() reuse the same thread and SocketIO
-    instance to avoid the "address already in use" crash that would cause all
-    server-to-client emits to silently fail.
-    """
-    global _server_started, _server_thread, _server_port
+def start(port=8080, ngrok_domain=None, cloudflare_token=None, cloudflare_url=None, *, local_only=False):
+    """Start the server, using a loopback listener for host-only access."""
+    global _server_listener, _server_thread
     global _ngrok_process, _cloudflared_process, public_url
-    _server_port = port
     if not FLASK_AVAILABLE:
         return False
-    # Only build and launch the server thread if it isn't already alive.
-    # Killing and recreating the thread would leave the old Werkzeug server
-    # holding port 8080 while the new _socketio has no active server, which
-    # means every push_question / push_player_colors / etc. emit is silently
-    # discarded.
-    if _server_thread is None or not _server_thread.is_alive():
-        _build_app()
-        # Capture the freshly-built instances in local vars so the lambda
-        # always runs against the correct pair even if globals change later.
-        _cur_app = _app
-        _cur_sio = _socketio
-        t = threading.Thread(
-            target=lambda: _cur_sio.run(
-                _cur_app, host='0.0.0.0', port=port,
-                allow_unsafe_werkzeug=True, log_output=False
-            ),
-            daemon=True
+    with _server_lock:
+        if _server_listener is not None:
+            return is_local_running() == local_only
+
+        _build_app(local_only=local_only)
+        host = '127.0.0.1' if local_only else '0.0.0.0'
+        try:
+            listener = _WebListener(host, port, _app)
+        except (OSError, SystemExit):
+            # Werkzeug can raise SystemExit when the port cannot be bound.
+            print(f"[Web Server] Could not listen on {host}:{port}.")
+            return False
+        thread = threading.Thread(
+            target=listener.serve_forever, kwargs={'poll_interval': 0.05}, daemon=True,
         )
-        t.start()
-        _server_thread = t
-    _server_started = True
-    if cloudflare_token and cloudflare_url:
-        _cloudflared_process, url = web_tunnels.start_cloudflared(cloudflare_token, cloudflare_url)
-        if url:
-            public_url = url
-    elif ngrok_domain:
-        _ngrok_process, url = web_tunnels.start_ngrok(ngrok_domain, port)
-        if url:
-            public_url = url
-    else:
-        print(f"[Web Server] Running locally on port {port} (no tunnel configured.)")
-    return True
+        thread.start()
+        _server_listener = listener
+        _server_thread = thread
+        if local_only:
+            print(f"[Web Server] Host controls at {get_url()}")
+        elif cloudflare_token and cloudflare_url:
+            _cloudflared_process, public_url = web_tunnels.start_cloudflared(cloudflare_token, cloudflare_url)
+        elif ngrok_domain:
+            _ngrok_process, public_url = web_tunnels.start_ngrok(ngrok_domain, listener.port)
+        else:
+            print(f"[Web Server] Running on port {listener.port} (no tunnel configured).")
+        return True
 
 
 def stop():
-    """Mark the server as stopped and clean up ngrok + ephemeral connection state.
+    """Close the listener, active connections and any tunnel process."""
+    global _ngrok_process, _cloudflared_process, public_url
+    global _server_listener, _server_thread
+    with _server_lock:
+        if _server_listener is None:
+            return
+        for process in (_ngrok_process, _cloudflared_process):
+            if process is not None:
+                try:
+                    process.terminate()
+                except OSError:
+                    pass
+        _ngrok_process = _cloudflared_process = public_url = None
 
-    The underlying Flask/SocketIO/Werkzeug thread is intentionally left running
-    so that the same _socketio instance stays alive. Killing it would leave the
-    old thread holding port 8080 while the new _socketio (created in the next
-    start() call) has no active server, causing all server-to-client emits to be
-    silently discarded after restart.
-    """
-    global _ngrok_process, _cloudflared_process, _server_started
-    _server_started = False
-    if _ngrok_process:
-        try:
-            _ngrok_process.terminate()
-        except Exception:
-            pass
-        _ngrok_process = None
-    if _cloudflared_process:
-        try:
-            _cloudflared_process.terminate()
-        except Exception:
-            pass
-        _cloudflared_process = None
-    # Clear ephemeral connection state so the next start() is fresh.
-    global _connected_players, _host_sids, _submitted_sids, _player_meta
-    try:
+        _server_listener.shutdown()
+        _server_thread.join()
+        _server_listener.close_connections()
+        shutdown = getattr(_socketio.server, 'shutdown', None)
+        if shutdown is not None:
+            shutdown()
+        _server_listener = _server_thread = None
+
         _connected_players.clear()
-    except Exception:
-        _connected_players = {}
-    try:
         _player_meta.clear()
-    except Exception:
-        _player_meta = {}
-    try:
         _host_sids.clear()
-    except Exception:
-        _host_sids = set()
-    try:
         _submitted_sids.clear()
-    except Exception:
-        _submitted_sids = set()
-    _pending_selections.clear()
-    _submitted_answers.clear()
-    _taken_years.clear()
-    _taken_scores.clear()
-    _taken_ranks.clear()
-    reset_vote_skip()
+        _pending_selections.clear()
+        _submitted_answers.clear()
+        _taken_years.clear()
+        _taken_scores.clear()
+        _taken_ranks.clear()
+        reset_vote_skip()
 
 
 def is_running():
-    """Return True if the server has been started and not stopped."""
-    return _server_started
+    return _server_listener is not None
+
+
+def is_local_running():
+    listener = _server_listener
+    return listener is not None and listener.host == '127.0.0.1'
 
 
 # ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------
 
-def _build_app():
+def _build_app(*, local_only=False):
     global _app, _socketio
     _app = Flask(__name__)
     _app.config['SECRET_KEY'] = 'gta-web-server'
-    # Try threading mode first (requires simple_websocket); fall back to the
-    # default auto-detect if the threading backend isn't available in the bundle.
-    try:
-        _socketio = SocketIO(
-            _app, cors_allowed_origins='*', async_mode='threading',
-            logger=False, engineio_logger=False
-        )
-    except ValueError:
-        _socketio = SocketIO(
-            _app, cors_allowed_origins='*',
-            logger=False, engineio_logger=False
-        )
+    _socketio = SocketIO(
+        _app, cors_allowed_origins=None if local_only else '*', async_mode='threading',
+        logger=False, engineio_logger=False
+    )
     # Silence engineio's "post request handler error" traceback that fires when
     # stale browser tabs (old Socket.IO clients) send malformed payloads on reconnect.
     logging.getLogger('engineio.server').setLevel(logging.CRITICAL)
@@ -1706,8 +1729,9 @@ def _build_app():
     @_app.route('/player_names')
     def get_player_names():
         from flask import jsonify
-        names = _player_names_provider() if _player_names_provider else []
-        return jsonify(names)
+        response = jsonify(_get_session_player_names())
+        response.cache_control.no_store = True
+        return response
 
     @_app.route('/proxy_image')
     def proxy_image():
@@ -1777,6 +1801,7 @@ def _build_app():
             emit('rules_update', _current_rules)
         if _session_lines:
             emit('session_history', {'text': '\n'.join(_session_lines), 'filename': _session_filename})
+        emit('player_names', _get_session_player_names())
         if _timer_state:
             emit('timer_update', _timer_state)
         if _info_public and _current_metadata:
@@ -2397,11 +2422,7 @@ def _build_app():
         for sid in list(_host_sids):
           _socketio.emit('answer_update', {'answers': list(_submitted_answers)}, to=sid)
       _emit_buzzer_state()
-      if _on_buzz_callback is not None:
-        try:
-          _on_buzz_callback(rank, name, buzz_id)
-        except Exception:
-          pass
+      _dispatch_buzz_callbacks()
 
     @_socketio.on('toggle_skip_grant')
     def handle_toggle_skip_grant(data):

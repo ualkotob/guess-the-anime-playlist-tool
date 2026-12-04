@@ -6,6 +6,7 @@ seek-bar ticker).
 """
 
 import math
+import re
 import time
 
 from PIL import Image
@@ -32,6 +33,54 @@ def _coming_up_get_osd_dims():
         return int(player._p.osd_width or 0), int(player._p.osd_height or 0)
     except Exception:
         return 0, 0
+
+
+def _wrap_tag_rows(tags, fs, max_w):
+    """Fit whole bracketed tags into the fewest rows, balancing measured widths."""
+    font = osd_text._get_ass_font(fs)
+
+    def measure(text):
+        if font is None:
+            return math.ceil(len(text) * fs * 0.52)
+        try:
+            return math.ceil(font.getlength(text))
+        except AttributeError:
+            return font.getsize(text)[0]
+
+    space_w = measure(" ")
+    widths = [measure(tag) for tag in tags]
+    prefix = [0]
+    row_count, current_w = 1, 0
+    for width in widths:
+        prefix.append(prefix[-1] + width + space_w)
+        if current_w and current_w + space_w + width > max_w:
+            row_count += 1
+            current_w = width
+        else:
+            current_w += (space_w if current_w else 0) + width
+
+    # At the minimum row count, minimize squared row widths so a nearly full
+    # row cannot leave an avoidably short row containing only one tag.
+    costs = {0: (0, [])}
+    for _ in range(row_count):
+        next_costs = {}
+        for end in range(1, len(tags) + 1):
+            for start, (cost, breaks) in costs.items():
+                if start >= end:
+                    continue
+                width = prefix[end] - prefix[start] - space_w
+                if width > max_w and end - start > 1:
+                    continue
+                candidate = cost + width * width
+                if end not in next_costs or candidate < next_costs[end][0]:
+                    next_costs[end] = (candidate, breaks + [end])
+        costs = next_costs
+
+    lines, start = [], 0
+    for end in costs[len(tags)][1]:
+        lines.append(" ".join(tags[start:end]))
+        start = end
+    return lines
 
 
 def _render_coming_up_frame(title_text, details, pil_image, y, osd_w, osd_h, alpha_frac=1.0):
@@ -103,15 +152,35 @@ def _render_coming_up_frame(title_text, details, pil_image, y, osd_w, osd_h, alp
                 wrapped_title_lines.append('')
         title_wrapped = '\n'.join(wrapped_title_lines)
 
-    # Wrap details preserving explicit newlines, word-wrapping each segment independently
-    # Details share the same capped box as the title. Wrapping them against a
-    # wider viewport let long tag rows visibly escape the popup background.
+    # Bracket-only paragraphs are tag choices. Lay out the complete list using
+    # the popup's width, keeping multiword tags intact and aiming for 1-3 rows.
     wrap_max = max_box_w - 2 * pad_x
     details_wrapped = details
     if details and details.strip():
+        paragraphs = details.split('\n')
+        tag_paragraphs = {
+            i: re.findall(r"\[[^\[\]]+\]", ln)
+            for i, ln in enumerate(paragraphs)
+            if re.fullmatch(r"\s*\[[^\[\]]+\](?:\s+\[[^\[\]]+\])*\s*", ln)
+        }
+        tag_lines = {}
+        if tag_paragraphs:
+            while True:
+                tag_lines = {
+                    i: _wrap_tag_rows(tags, fs_details, wrap_max)
+                    for i, tags in tag_paragraphs.items()
+                }
+                if fs_details <= 1 or all(
+                    len(lines) <= 3 and _measure_w('\n'.join(lines), fs_details) <= wrap_max
+                    for lines in tag_lines.values()
+                ):
+                    break
+                fs_details -= 1
         wrapped_lines = []
-        for ln in details.split('\n'):
-            if ln.strip():
+        for i, ln in enumerate(paragraphs):
+            if i in tag_lines:
+                wrapped_lines.extend(tag_lines[i])
+            elif ln.strip():
                 wrapped_lines.extend(osd_text._ass_wrap_text(ln, fs_details, wrap_max))
             else:
                 wrapped_lines.append('')

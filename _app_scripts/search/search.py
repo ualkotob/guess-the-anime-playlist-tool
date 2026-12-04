@@ -18,7 +18,7 @@ import _app_scripts.playback.transport as transport
 import _app_scripts.data.config_io as config_io
 import _app_scripts.information.information_popup as information_popup
 import _app_scripts.file.metadata.metadata_fetch as metadata_fetch
-from _app_scripts.theme import source_preferences
+from _app_scripts.theme import animethemes, source_preferences
 
 # Collaborators (read directly off state / sibling modules).
 # play_video reached via transport sibling; root/right_column/player read from
@@ -76,8 +76,8 @@ def _apply_search_results(token, results, term, update, add):
                         right_click_func=_search_right_click, title="SEARCH RESULTS")
 
 
-def search(update=False, ask=True, add=False):
-    global search_results, search_term, _search_token
+def search(update=False, ask=True, add=False, *, on_results=None):
+    global search_term, _search_token
     if ask and state.controls.disable_shortcuts:
         search_term_ask = simpledialog.askstring("Search Themes", "Search Term:", initialvalue=search_term, parent=state.widgets.root)
         if not search_term_ask:
@@ -87,9 +87,17 @@ def search(update=False, ask=True, add=False):
     _search_token += 1
     token = _search_token
     term = search_term
+
+    def apply_results(results):
+        global search_results
+        if on_results is None:
+            _apply_search_results(token, results, term, update, add)
+        elif token == _search_token and term == search_term:
+            search_results = results
+            on_results(results)
+
     if term == "":
-        search_results = []
-        _apply_search_results(token, [], term, update, add)
+        apply_results([])
         return
 
     def _run():
@@ -100,7 +108,7 @@ def search(update=False, ask=True, add=False):
                 return
             results = search_playlist(term)
         if token == _search_token and term == search_term:
-            state.widgets.root.after(0, lambda: _apply_search_results(token, results, term, update, add))
+            state.widgets.root.after(0, lambda: apply_results(results))
 
     threading.Thread(target=_run, daemon=True).start()
 
@@ -249,6 +257,10 @@ def _get_search_index():
         if _search_index is not None and key == _search_index_key:
             return _search_index
         rows = []
+        aliases = {
+            f"{animethemes.ANIME_KEY_PREFIX}{anime_id}": mal_id
+            for anime_id, mal_id in animethemes.saved_mal_links().items()
+        }
         with source_preferences.availability_snapshot():
             for filename in utils.yield_to_ui(playlist_ops.get_directory_files(include_non_local=True)):
                 filename_trim = filename.lower().replace(".webm", "").replace(".mp4", "")
@@ -257,11 +269,15 @@ def _get_search_index():
                     priority = metadata_display.theme_file_priority(theme_entry, file_data)
                     if priority is None:
                         continue
-                    metadata = metadata_fetch.get_metadata(theme_entry)
+                    # The index retains searchable fields. Keep full playback
+                    # metadata out of the per-file cache during this scan.
+                    metadata = metadata_fetch.get_metadata(theme_entry, cache_result=False)
                     song = next((song for song in metadata.get("songs") or []
                                  if song.get("slug") == metadata.get("slug")), {})
                     title = (metadata.get("title") or "").lower()
                     english_title = (metadata.get("eng_title") or "").lower()
+                    owner = file_data.get("mal")
+                    canonical_owner = aliases.get(owner, owner)
                     rows.append(_SearchRow(
                         theme_entry, filename_trim, title, english_title,
                         ", ".join(metadata.get("studios") or []).lower(),
@@ -269,9 +285,9 @@ def _get_search_index():
                         information_popup.get_song_string(metadata, artist_limit=None).lower(),
                         (utils.alphabetical_sort_key(english_title or title or theme_entry),
                          metadata_fetch.song_slug_sort_key(metadata.get("slug") or "")),
-                        (file_data["mal"], file_data["slug"])
-                        if file_data.get("mal") and file_data.get("slug") else theme_entry,
-                        priority,
+                        (canonical_owner, file_data["slug"])
+                        if canonical_owner and file_data.get("slug") else theme_entry,
+                        (*priority, owner != canonical_owner),
                         tuple(dict.fromkeys(song.get("artist") or [])),
                         tuple(dict.fromkeys(metadata.get("studios") or [])),
                     ))

@@ -94,24 +94,70 @@ def test_shared_renderer_uses_lightning_slice_gap_outside_lightning(monkeypatch)
     assert draws == [{"direction": "right", "progress": 50.0, "gap": 2.2}]
 
 
-def test_automatic_curve_defaults_preserve_current_behavior():
+def test_automatic_curve_defaults_gently_soften_nonlinear_filters():
     assert lightning_settings.lightning_mode_settings_default["reveal"][
         "automatic_curve_strength"
     ] == {
-        "blur": 100,
-        "pixelize": 100,
-        "outline": 100,
+        "blur": 80,
+        "pixelize": 80,
+        "outline": 80,
         "wave": 100,
-        "zoom": 100,
+        "zoom": 80,
     }
 
 
-def test_old_reveal_settings_gain_legacy_curve_defaults():
+def test_old_reveal_settings_gain_gentler_curve_defaults():
     settings = lightning_settings.update_lightning_mode_settings(
         {"reveal": {"length": 15}}
     )
 
+    assert settings["reveal"]["automatic_curve_strength"]["zoom"] == 80
+
+
+def test_existing_custom_curve_strength_is_preserved():
+    settings = lightning_settings.update_lightning_mode_settings(
+        {"reveal": {"automatic_curve_strength": {"blur": 35, "zoom": 100}}}
+    )
+
+    assert settings["reveal"]["automatic_curve_strength"]["blur"] == 35
     assert settings["reveal"]["automatic_curve_strength"]["zoom"] == 100
+
+
+@pytest.mark.parametrize("variant", ["blur", "pixelize", "outline", "zoom"])
+def test_default_curve_is_only_a_small_adjustment_toward_steady_pacing(monkeypatch, variant):
+    monkeypatch.setattr(state.playback, "lightning_mode_settings", {})
+    progress = 0.5
+    steady = peek_dispatch.filter_overlay._linearized_filter_progress(variant, progress)
+
+    actual = peek_dispatch.filter_overlay.get_automatic_filter_progress(variant, progress)
+
+    assert progress < actual < steady
+    assert actual == pytest.approx(progress + (steady - progress) * 0.2)
+
+
+@pytest.mark.parametrize("variant", ["blur", "pixelize", "outline", "wave", "zoom"])
+def test_default_curve_reveals_monotonically_and_only_finishes_at_the_end(monkeypatch, variant):
+    monkeypatch.setattr(state.playback, "lightning_mode_settings", {})
+    samples = [
+        peek_dispatch.filter_overlay.get_automatic_filter_progress(variant, step / 100)
+        for step in range(101)
+    ]
+
+    assert samples[0] == 0
+    assert samples[-1] == 1
+    assert all(a < b for a, b in zip(samples, samples[1:]))
+
+
+@pytest.mark.parametrize("invalid_strength", [None, "invalid"])
+def test_invalid_curve_strength_uses_the_new_default(monkeypatch, invalid_strength):
+    monkeypatch.setattr(
+        state.playback, "lightning_mode_settings",
+        {"reveal": {"automatic_curve_strength": {"blur": invalid_strength}}},
+    )
+    actual = peek_dispatch.filter_overlay.get_automatic_filter_progress("blur", 0.5)
+    steady = peek_dispatch.filter_overlay._linearized_filter_progress("blur", 0.5)
+
+    assert actual == pytest.approx(0.5 + (steady - 0.5) * 0.2)
 
 
 @pytest.mark.parametrize("variant", ["blur", "pixelize", "outline", "wave", "zoom"])
@@ -330,11 +376,11 @@ def test_timed_blind_uncovers_at_deadline(monkeypatch):
 @pytest.mark.parametrize(
     ("variant", "expected_progress"),
     [
-        ("blur", 0.05),
-        ("pixelize", 0.05),
+        ("blur", 1 - 200 ** 0.95 / 200),
+        ("pixelize", 1 - 80 ** 0.95 / 80),
         ("outline", 0.05),
         ("wave", 0.05),
-        ("zoom", 0.5 / 14),
+        ("zoom", 1 / 14),
     ],
 )
 def test_manual_filter_reveal_uses_variant_interval(
@@ -356,7 +402,7 @@ def test_manual_filter_reveal_uses_variant_interval(
     monkeypatch.setattr(
         peek_dispatch.filter_overlay,
         "_update_filter_intensity_bottom_label",
-        lambda *_args: None,
+        lambda *_args, **_kwargs: None,
     )
 
     peek_dispatch.widen_peek()
@@ -365,7 +411,7 @@ def test_manual_filter_reveal_uses_variant_interval(
 
 
 def test_manual_blur_reveal_less_reverses_same_interval(monkeypatch):
-    first_step = 0.05
+    first_step = 1 - 200 ** 0.95 / 200
     rendered = []
     monkeypatch.setattr(peek_dispatch.edge_overlay, "edge_overlay_box", None)
     monkeypatch.setattr(peek_dispatch.grow_overlay, "grow_overlay_boxes", {})
@@ -382,7 +428,7 @@ def test_manual_blur_reveal_less_reverses_same_interval(monkeypatch):
     monkeypatch.setattr(
         peek_dispatch.filter_overlay,
         "_update_filter_intensity_bottom_label",
-        lambda *_args: None,
+        lambda *_args, **_kwargs: None,
     )
 
     peek_dispatch.narrow_peek()
@@ -390,7 +436,80 @@ def test_manual_blur_reveal_less_reverses_same_interval(monkeypatch):
     assert rendered == [("blur", 0.0)]
 
 
-def test_existing_edge_and_grow_manual_intervals_are_unchanged(monkeypatch):
+@pytest.mark.parametrize("variant", ["blur", "pixelize", "outline", "wave", "zoom"])
+def test_manual_filter_steps_reverse_the_same_displayed_interval(variant):
+    overlay = peek_dispatch.filter_overlay
+    initial = (
+        overlay._linearized_filter_progress(variant, 0.4)
+        if variant in ("blur", "pixelize") else 0.4
+    )
+
+    revealed = overlay.step_manual_filter_progress(variant, initial, True)
+    restored = overlay.step_manual_filter_progress(variant, revealed, False)
+
+    if variant in ("blur", "pixelize"):
+        assert overlay._filter_intensity_label(variant, initial, manual=True).endswith("60%")
+        assert overlay._filter_intensity_label(variant, revealed, manual=True).endswith("55%")
+    else:
+        expected_step = 1 / 14 if variant == "zoom" else 0.05
+        assert revealed - initial == pytest.approx(expected_step)
+    assert restored == pytest.approx(initial)
+
+
+@pytest.mark.parametrize("variant, steps", [("blur", 20), ("pixelize", 20), ("zoom", 14)])
+def test_manual_filter_steps_reach_both_endpoints_without_drift(variant, steps):
+    overlay = peek_dispatch.filter_overlay
+    progress = 0
+    for _ in range(steps):
+        progress = overlay.step_manual_filter_progress(variant, progress, True)
+    assert progress == 1
+    assert overlay.step_manual_filter_progress(variant, progress, True) == 1
+
+    for _ in range(steps):
+        progress = overlay.step_manual_filter_progress(variant, progress, False)
+    assert progress == 0
+    assert overlay.step_manual_filter_progress(variant, progress, False) == 0
+
+
+@pytest.mark.parametrize("variant, expected_filter, expected_label", [
+    ("blur", "avgblur=sizeX=153:sizeY=153", "BLUR: 95%"),
+    ("pixelize", "scale=iw/64:ih/64", "PIXELIZE: 95%"),
+    ("outline", "high=0.941", "OUTLINE: 95%"),
+    ("wave", "142*sin", "WAVE: 95%"),
+    ("zoom", "crop=iw/14.0:ih/14.0", "ZOOM: 14.0x"),
+])
+def test_manual_controls_step_the_displayed_scale_without_automatic_timing(
+    monkeypatch, variant, expected_filter, expected_label
+):
+    from types import SimpleNamespace
+
+    overlay = peek_dispatch.filter_overlay
+    filters, labels = [], []
+    monkeypatch.setattr(
+        state.widgets, "player",
+        SimpleNamespace(_p=SimpleNamespace(hwdec_current="no"), set_video_filter=filters.append),
+    )
+    monkeypatch.setattr(peek_dispatch.edge_overlay, "edge_overlay_box", None)
+    monkeypatch.setattr(peek_dispatch.grow_overlay, "grow_overlay_boxes", {})
+    monkeypatch.setattr(overlay, "filter_vf_active", True)
+    monkeypatch.setattr(overlay, "_filter_vf_variant", variant)
+    monkeypatch.setattr(overlay, "_filter_vf_last_progress", [0.0])
+    monkeypatch.setattr(overlay, "_filter_vf_last", None)
+    monkeypatch.setattr(overlay, "_filter_zoom_offset", [0.0, 0.0])
+    monkeypatch.setattr(overlay.osd_text, "bottom_info", lambda value, **_kwargs: labels.append(value))
+
+    def unexpected_curve(*_args):
+        pytest.fail("Manual controls must bypass automatic reveal curves")
+
+    monkeypatch.setattr(overlay, "get_automatic_filter_progress", unexpected_curve)
+
+    peek_dispatch.widen_peek()
+
+    assert expected_filter in filters[-1]
+    assert labels == [expected_label]
+
+
+def test_edge_and_grow_manual_controls_move_one_percentage_point(monkeypatch):
     edge_draws = []
     grow_draws = []
     monkeypatch.setattr(peek_dispatch, "gap_modifier", 0)
@@ -403,6 +522,8 @@ def test_existing_edge_and_grow_manual_intervals_are_unchanged(monkeypatch):
     )
 
     peek_dispatch.widen_peek()
+    peek_dispatch.widen_peek()
+    peek_dispatch.narrow_peek()
 
     monkeypatch.setattr(peek_dispatch.edge_overlay, "edge_overlay_box", None)
     monkeypatch.setattr(peek_dispatch.grow_overlay, "grow_overlay_boxes", {"active": True})
@@ -415,6 +536,50 @@ def test_existing_edge_and_grow_manual_intervals_are_unchanged(monkeypatch):
     )
 
     peek_dispatch.widen_peek()
+    peek_dispatch.widen_peek()
+    peek_dispatch.narrow_peek()
 
-    assert edge_draws == [98]
-    assert grow_draws == [(95, "center")]
+    assert edge_draws == [98, 97, 98]
+    assert grow_draws == [(95, "center"), (94, "center"), (95, "center")]
+
+
+@pytest.mark.parametrize("variant", ["blur", "pixelize"])
+def test_manual_perceptual_labels_step_consistently_despite_renderer_rounding(variant):
+    overlay = peek_dispatch.filter_overlay
+    progress = 0
+    for expected in range(95, -1, -5):
+        progress = overlay.step_manual_filter_progress(variant, progress, True)
+        assert overlay._filter_intensity_label(variant, progress, manual=True) == f"{variant.upper()}: {expected}%"
+    for expected in range(5, 101, 5):
+        progress = overlay.step_manual_filter_progress(variant, progress, False)
+        assert overlay._filter_intensity_label(variant, progress, manual=True) == f"{variant.upper()}: {expected}%"
+
+
+@pytest.mark.parametrize("variant, maximum", [("blur", 200), ("pixelize", 80)])
+def test_manual_percentage_uses_the_original_perceptual_meaning(variant, maximum):
+    progress = 1 - maximum ** 0.8 / maximum
+
+    assert peek_dispatch.filter_overlay._filter_intensity_label(
+        variant, progress, manual=True
+    ) == f"{variant.upper()}: 80%"
+
+
+@pytest.mark.parametrize("variant", ["blur", "pixelize"])
+def test_twenty_manual_presses_fully_remove_blur_and_pixelization(monkeypatch, variant):
+    from types import SimpleNamespace
+
+    overlay = peek_dispatch.filter_overlay
+    filters = []
+    monkeypatch.setattr(
+        state.widgets, "player",
+        SimpleNamespace(_p=SimpleNamespace(hwdec_current="no"), set_video_filter=filters.append),
+    )
+    monkeypatch.setattr(overlay, "_filter_vf_last_progress", [0.0])
+    monkeypatch.setattr(overlay, "_filter_vf_last", None)
+    progress = 0
+    for _ in range(20):
+        progress = overlay.step_manual_filter_progress(variant, progress, True)
+        overlay.toggle_filter_vf(variant, progress)
+
+    assert progress == 1
+    assert filters[-1] == ""

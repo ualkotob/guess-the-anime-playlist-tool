@@ -40,6 +40,7 @@ synopsis_split = None
 synopsis_overlay = None
 synopsis_label = None
 _synopsis_height_cache: dict = {}   # {full_text_key: body_height_px}
+_synopsis_render_key = None
 
 mc_choices_overlay = None
 _mc_last_choices: list = []       # exposed (no leading underscore-only) — main reads it
@@ -157,11 +158,12 @@ def toggle_mc_choices_overlay(choices=None, destroy=False, highlight=False, corr
 
 def toggle_synopsis_overlay(text=None, destroy=False, quick_destroy=False):
     """ASS OSD overlay for the Synopsis / Trivia lightning round."""
-    global synopsis_overlay, synopsis_label
+    global synopsis_overlay, synopsis_label, _synopsis_render_key
 
     if destroy or quick_destroy:
         synopsis_overlay = None
         synopsis_label = None
+        _synopsis_render_key = None
         _synopsis_height_cache.clear()
         try:
             osd_text.osd_command('osd-overlay', _SYNOPSIS_ASS_OSD_ID, 'none', '', 0, 0, 0, 'no')
@@ -176,8 +178,9 @@ def toggle_synopsis_overlay(text=None, destroy=False, quick_destroy=False):
     _synopsis_osd_redraw(synopsis_text=text)
 
 
-def _synopsis_osd_redraw(synopsis_text=None):
+def _synopsis_osd_redraw(synopsis_text=None, force=False):
     """Redraws synopsis box + MC grid together in one OSD call."""
+    global _synopsis_render_key
     player = state.widgets.player
     root = state.widgets.root
 
@@ -193,8 +196,9 @@ def _synopsis_osd_redraw(synopsis_text=None):
     text = synopsis_text or ""
 
     try:
-        osd_w = int(player._p.osd_width or 0) or DISPLAY_SCREEN_WIDTH
-        osd_h = int(player._p.osd_height or 0) or DISPLAY_SCREEN_HEIGHT
+        osd_w, osd_h = osd_text.get_osd_size()
+        osd_w = osd_w or DISPLAY_SCREEN_WIDTH
+        osd_h = osd_h or DISPLAY_SCREEN_HEIGHT
     except Exception:
         osd_w, osd_h = DISPLAY_SCREEN_WIDTH, DISPLAY_SCREEN_HEIGHT
 
@@ -247,6 +251,21 @@ def _synopsis_osd_redraw(synopsis_text=None):
 
     line_h_render = round(fs_tk_body_render * 1.35 * log_to_osd)
 
+    full_text = text
+    if text:
+        try:
+            full_text = get_light_synopsis_string() or text
+        except Exception:
+            pass
+    render_key = (
+        id(player), id(root), state.lightning.round_generation,
+        text, full_text, header, osd_w, osd_h, mw_phys, mh_phys, screen_dpi,
+        bg_bgr, fg_bgr, tuple(_mc_last_choices or []),
+        _mc_last_correct_answer, _mc_answer_phase,
+    )
+    if not force and render_key == _synopsis_render_key:
+        return
+
     # Wrap the header to the box width (bold font) so a long custom
     # synopsis/trivia header breaks onto multiple lines instead of
     # overflowing the box. The header sits at hx (left of the body's tx),
@@ -267,12 +286,6 @@ def _synopsis_osd_redraw(synopsis_text=None):
     header_h      = header_line_h * len(_header_lines)
 
     # Count synopsis body lines (cached per full text)
-    full_text = text
-    if text:
-        try:
-            full_text = get_light_synopsis_string() or text
-        except Exception:
-            pass
     n_body_lines = 0
     if full_text:
         cache_key = (full_text, mw_phys, mh_phys, fs_tk_body_render)
@@ -411,5 +424,6 @@ def _synopsis_osd_redraw(synopsis_text=None):
     try:
         osd_text.osd_command('osd-overlay', _SYNOPSIS_ASS_OSD_ID, 'ass-events',
                      "\n".join(events), osd_w, osd_h, 2, 'no')
+        _synopsis_render_key = render_key
     except Exception as e:
         print(f"Synopsis OSD error: {e}")

@@ -1,0 +1,623 @@
+{
+  "data": {
+    "animeConnection": {
+      "pageInfo": {
+        "hasNextPage": true,
+        "endCursor": "recorded-next-cursor"
+      },
+      "nodes": [
+        {
+          "id": 1142,
+          "slug": "high_school_fleet_movie",
+          "year": 2020,
+          "synopsis": "Announced in April 2018.",
+          "title": {
+            "romaji": "High School Fleet Movie"
+          },
+          "formatLocalized": "Movie",
+          "seasonLocalized": "Winter",
+          "series": {
+            "nodes": [
+              {
+                "title": {
+                  "romaji": "High School Fleet"
+                }
+              }
+            ]
+          },
+          "studios": {
+            "nodes": [
+              {
+                "name": "A-1 Pictures"
+              }
+            ]
+          },
+          "imagesV2": [
+            {
+              "id": 2275,
+              "facetLocalized": "Large Cover",
+              "link": "https://pub-92474f7785774e91a790e086dfa6b2ef.r2.dev/anime/large-cover/c8qEwH7PCfxUhIrCWZ3FsgItvB8Fr7QEukPmIHL8.jpg"
+            },
+            {
+              "id": 2276,
+              "facetLocalized": "Small Cover",
+              "link": "https://pub-92474f7785774e91a790e086dfa6b2ef.r2.dev/anime/small-cover/2Gk9k9Z6hqDA3nlFdKoDNQKM5PoZTpc4eBqUL6EV.avif"
+            }
+          ],
+          "resourcesV2": [
+            {
+              "id": 3215,
+              "externalId": 37704,
+              "link": "https://myanimelist.net/anime/37704",
+              "siteLocalized": "MyAnimeList"
+            },
+            {
+              "id": 9530,
+              "externalId": 101499,
+              "link": "https://anilist.co/anime/101499",
+              "siteLocalized": "AniList"
+            },
+            {
+              "id": 10087,
+              "externalId": 41259,
+              "link": "https://kitsu.app/anime/41259",
+              "siteLocalized": "Kitsu"
+            },
+            {
+              "id": 13037,
+              "externalId": 14017,
+              "link": "https://anidb.net/anime/14017",
+              "siteLocalized": "aniDB"
+            },
+            {
+              "id": 20551,
+              "externalId": 22556,
+              "link": "https://www.animenewsnetwork.com/encyclopedia/anime.php?id=22556",
+              "siteLocalized": "Anime News Network"
+            },
+            {
+              "id": 24975,
+              "externalId": 9998,
+              "link": "https://www.anime-planet.com/anime/high-school-fleet-movie",
+              "siteLocalized": "Anime-Planet"
+            },
+            {
+              "id": 50899,
+              "externalId": null,
+              "link": "http://www.hai-furi.com/",
+              "siteLocalized": "Official Website"
+            },
+            {
+              "id": 50900,
+              "externalId": null,
+              "link": "https://x.com/hai_furi",
+              "siteLocalized": "X"
+            }
+          ],
+          "themes": [
+            {
+              "id": 9996,
+              "slug": "ED1",
+              "type": "ED",
+              "sequence": null,
+              "song": {
+                "title": {
+                  "romaji": "Free Turn"
+                },
+                "staff": [
+                  {
+                    "role": "Performance",
+                    "relevance": 1,
+                    "artist": {
+                      "id": 247,
+                      "name": {
+                        "main": "TrySail"
+                      }
+                    }
+                  },
+                  {
+                    "role": "Performance",
+                    "relevance": 2,
+                    "artist": {
+                      "id": 247,
+                      "name": {
+                        "main": "TrySail"
+                      }
+                    }
+                  },
+                  {
+                    "role": "Performance",
+                    "relevance": 3,
+                    "artist": {
+                      "id": 247,
+                      "name": {
+                        "main": "TrySail"
+                      }
+                    }
+                  }
+                ]
+              },
+              "entries": [
+                {
+                  "id": 11716,
+                  "version": 1,
+                  "episodes": null,
+                  "nsfw": false,
+                  "spoiler": false,
+                  "videos": {
+                    "nodes": [
+                      {
+                        "id": 11911,
+                        "basename": "HighSchoolFleetMovie-ED1.webm",
+                        "path": "2020/Winter/HighSchoolFleetMovie-ED1.webm",
+                        "lyrics": false,
+                        "nc": false,
+                        "overlapLocalized": "Transition",
+                        "resolution": 1080,
+                        "size": 81959997,
+                        "sourceLocalized": "BD",
+                        "subbed": false,
+                        "uncen": false,
+                        "tags": "BD1080"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": 1948,
+          "slug": "mobile_suit_gundam_wing_endless_waltz",
+          "year": 1997,
+          "synopsis": "After Colony 196 - One year has passed since the war between Earth and its colonies ended. Heero, Duo, Trowa and Quatre bid farewell to their Gundams and jettison them to the sun. ",
+          "title": {
+            "romaji": "Mobile Suit Gundam Wing: Endless Waltz"
+          },
+          "formatLocalized": "OVA",
+          "seasonLocalized": "Winter",
+          "studios": {
+            "nodes": [
+              {
+                "name": "Sunrise"
+              }
+            ]
+          },
+          "resourcesV2": [
+            {
+              "id": 321,
+              "externalId": 91,
+              "link": "https://myanimelist.net/anime/91",
+              "siteLocalized": "MyAnimeList"
+            },
+            {
+              "id": 3906,
+              "externalId": 91,
+              "link": "https://anilist.co/anime/91",
+              "siteLocalized": "AniList"
+            },
+            {
+              "id": 4665,
+              "externalId": 7964,
+              "link": "https://kitsu.app/anime/7964",
+              "siteLocalized": "Kitsu"
+            },
+            {
+              "id": 13773,
+              "externalId": 908,
+              "link": "https://anidb.net/anime/908",
+              "siteLocalized": "aniDB"
+            },
+            {
+              "id": 23492,
+              "externalId": 255,
+              "link": "https://www.animenewsnetwork.com/encyclopedia/anime.php?id=255",
+              "siteLocalized": "Anime News Network"
+            },
+            {
+              "id": 25872,
+              "externalId": 1575,
+              "link": "https://www.anime-planet.com/anime/mobile-suit-gundam-wing-endless-waltz",
+              "siteLocalized": "Anime-Planet"
+            }
+          ],
+          "imagesV2": [
+            {
+              "id": 3887,
+              "facetLocalized": "Large Cover",
+              "link": "https://pub-92474f7785774e91a790e086dfa6b2ef.r2.dev/anime/large-cover/3UgiYIcJKDv3pZnhnxRLThHWcbxLi7gULwutxbcv.png"
+            },
+            {
+              "id": 3888,
+              "facetLocalized": "Small Cover",
+              "link": "https://pub-92474f7785774e91a790e086dfa6b2ef.r2.dev/anime/small-cover/HNLeO9bxNILb8u7PO3s86m9U8GCNZlIivBLUFlL4.avif"
+            }
+          ],
+          "themes": [
+            {
+              "id": 900,
+              "slug": "ED1",
+              "type": "ED",
+              "sequence": null,
+              "song": {
+                "title": {
+                  "romaji": "White Reflection"
+                },
+                "staff": []
+              },
+              "entries": [
+                {
+                  "id": 990,
+                  "version": 1,
+                  "episodes": "1",
+                  "nsfw": false,
+                  "spoiler": false,
+                  "videos": {
+                    "nodes": [
+                      {
+                        "id": 13097,
+                        "basename": "GundamWingEndlessWaltz-ED1.webm",
+                        "path": "90s/GundamWingEndlessWaltz-ED1.webm",
+                        "lyrics": false,
+                        "nc": false,
+                        "overlapLocalized": "None",
+                        "resolution": 1080,
+                        "size": 28609818,
+                        "sourceLocalized": "BD",
+                        "subbed": false,
+                        "uncen": false,
+                        "tags": "BD1080"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "id": 991,
+                  "version": 2,
+                  "episodes": "2",
+                  "nsfw": false,
+                  "spoiler": true,
+                  "videos": {
+                    "nodes": [
+                      {
+                        "id": 13098,
+                        "basename": "GundamWingEndlessWaltz-ED1v2.webm",
+                        "path": "90s/GundamWingEndlessWaltz-ED1v2.webm",
+                        "lyrics": false,
+                        "nc": true,
+                        "overlapLocalized": "Over",
+                        "resolution": 1080,
+                        "size": 56032000,
+                        "sourceLocalized": "BD",
+                        "subbed": false,
+                        "uncen": false,
+                        "tags": "NCBD1080"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "id": 992,
+                  "version": 3,
+                  "episodes": "3",
+                  "nsfw": false,
+                  "spoiler": true,
+                  "videos": {
+                    "nodes": [
+                      {
+                        "id": 13099,
+                        "basename": "GundamWingEndlessWaltz-ED1v3.webm",
+                        "path": "90s/GundamWingEndlessWaltz-ED1v3.webm",
+                        "lyrics": false,
+                        "nc": true,
+                        "overlapLocalized": "Transition",
+                        "resolution": 1080,
+                        "size": 77382671,
+                        "sourceLocalized": "BD",
+                        "subbed": false,
+                        "uncen": false,
+                        "tags": "NCBD1080"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          ],
+          "series": {
+            "nodes": [
+              {
+                "title": {
+                  "romaji": "Mobile Suit Gundam"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "id": 285,
+          "slug": "bikini_warriors",
+          "year": 2015,
+          "synopsis": "Set in a an RPG-style world with swords and magic where adventurers form a party to challenge the demon king's right to rule, adventurers all have beautiful breasts, enormous breas",
+          "title": {
+            "romaji": "Bikini Warriors"
+          },
+          "formatLocalized": "TV Short",
+          "seasonLocalized": "Summer",
+          "series": {
+            "nodes": []
+          },
+          "resourcesV2": [
+            {
+              "id": 1946,
+              "externalId": 30782,
+              "link": "https://myanimelist.net/anime/30782",
+              "siteLocalized": "MyAnimeList"
+            },
+            {
+              "id": 7009,
+              "externalId": 21192,
+              "link": "https://anilist.co/anime/21192",
+              "siteLocalized": "AniList"
+            },
+            {
+              "id": 7930,
+              "externalId": 10920,
+              "link": "https://kitsu.app/anime/10920",
+              "siteLocalized": "Kitsu"
+            },
+            {
+              "id": 11939,
+              "externalId": 11251,
+              "link": "https://anidb.net/anime/11251",
+              "siteLocalized": "aniDB"
+            },
+            {
+              "id": 20606,
+              "externalId": 17084,
+              "link": "https://www.animenewsnetwork.com/encyclopedia/anime.php?id=17084",
+              "siteLocalized": "Anime News Network"
+            },
+            {
+              "id": 24028,
+              "externalId": 7232,
+              "link": "https://www.anime-planet.com/anime/bikini-warriors",
+              "siteLocalized": "Anime-Planet"
+            },
+            {
+              "id": 33965,
+              "externalId": null,
+              "link": "http://bikini-warriors.com/anime/",
+              "siteLocalized": "Official Website"
+            },
+            {
+              "id": 33966,
+              "externalId": null,
+              "link": "https://x.com/bikiniwarriors",
+              "siteLocalized": "X"
+            },
+            {
+              "id": 33967,
+              "externalId": null,
+              "link": "https://www.crunchyroll.com/bikini-warriors",
+              "siteLocalized": "Crunchyroll"
+            }
+          ],
+          "imagesV2": [
+            {
+              "id": 569,
+              "facetLocalized": "Large Cover",
+              "link": "https://pub-92474f7785774e91a790e086dfa6b2ef.r2.dev/anime/large-cover/CDGsBwU1FWElFDSC9UOcGmjH8P4oEbK5yw9I2HXb.jpg"
+            },
+            {
+              "id": 570,
+              "facetLocalized": "Small Cover",
+              "link": "https://pub-92474f7785774e91a790e086dfa6b2ef.r2.dev/anime/small-cover/tu4CyWdKqgyg3y38Wtg8SOcfK1CkoUcEDGwGj7Mk.avif"
+            }
+          ],
+          "themes": [
+            {
+              "id": 6169,
+              "slug": "ED1",
+              "type": "ED",
+              "sequence": null,
+              "song": null,
+              "entries": [
+                {
+                  "id": 7128,
+                  "version": 1,
+                  "episodes": null,
+                  "nsfw": true,
+                  "spoiler": false,
+                  "videos": {
+                    "nodes": [
+                      {
+                        "id": 6262,
+                        "basename": "BikiniWarriors-ED1.webm",
+                        "path": "2015/Summer/BikiniWarriors-ED1.webm",
+                        "lyrics": false,
+                        "nc": true,
+                        "overlapLocalized": "None",
+                        "resolution": 1080,
+                        "size": 21730859,
+                        "sourceLocalized": "BD",
+                        "subbed": false,
+                        "uncen": false,
+                        "tags": "NCBD1080"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          ],
+          "studios": {
+            "nodes": [
+              {
+                "name": "feel."
+              }
+            ]
+          }
+        },
+        {
+          "id": 1118,
+          "slug": "heya_camp",
+          "year": 2020,
+          "synopsis": "The Outdoor Activities Club, Aka, the Outclub has 3 members. In the countryside of Yamanashi Prefecture, there’s a high school named Motosu High School. Go even further to one of t",
+          "title": {
+            "romaji": "Heya Camp△"
+          },
+          "formatLocalized": "TV Short",
+          "seasonLocalized": "Winter",
+          "series": {
+            "nodes": [
+              {
+                "title": {
+                  "romaji": "Yuru Camp△"
+                }
+              }
+            ]
+          },
+          "imagesV2": [
+            {
+              "id": 2227,
+              "facetLocalized": "Large Cover",
+              "link": "https://pub-92474f7785774e91a790e086dfa6b2ef.r2.dev/anime/large-cover/rSb8a1X4FsavgxzB6muRPQE4bSYDMbgqamuj2nkw.jpg"
+            },
+            {
+              "id": 2228,
+              "facetLocalized": "Small Cover",
+              "link": "https://pub-92474f7785774e91a790e086dfa6b2ef.r2.dev/anime/small-cover/OmzUf8TqNsPT51JYwZxB564icsLBhXL7ox2EbtRD.avif"
+            }
+          ],
+          "studios": {
+            "nodes": [
+              {
+                "name": "C-Station"
+              }
+            ]
+          },
+          "resourcesV2": [
+            {
+              "id": 3214,
+              "externalId": 38476,
+              "link": "https://myanimelist.net/anime/38476",
+              "siteLocalized": "MyAnimeList"
+            },
+            {
+              "id": 9528,
+              "externalId": 104461,
+              "link": "https://anilist.co/anime/104461",
+              "siteLocalized": "AniList"
+            },
+            {
+              "id": 10086,
+              "externalId": 41978,
+              "link": "https://kitsu.app/anime/41978",
+              "siteLocalized": "Kitsu"
+            },
+            {
+              "id": 13036,
+              "externalId": 14439,
+              "link": "https://anidb.net/anime/14439",
+              "siteLocalized": "aniDB"
+            },
+            {
+              "id": 20550,
+              "externalId": 22482,
+              "link": "https://www.animenewsnetwork.com/encyclopedia/anime.php?id=22482",
+              "siteLocalized": "Anime News Network"
+            },
+            {
+              "id": 24951,
+              "externalId": 11782,
+              "link": "https://www.anime-planet.com/anime/room-camp",
+              "siteLocalized": "Anime-Planet"
+            },
+            {
+              "id": 35402,
+              "externalId": null,
+              "link": "https://x.com/yurucamp_anime",
+              "siteLocalized": "X"
+            },
+            {
+              "id": 35403,
+              "externalId": null,
+              "link": "http://yurucamp.jp/",
+              "siteLocalized": "Official Website"
+            },
+            {
+              "id": 35404,
+              "externalId": null,
+              "link": "https://www.crunchyroll.com/room-camp",
+              "siteLocalized": "Crunchyroll"
+            }
+          ],
+          "themes": [
+            {
+              "id": 9995,
+              "slug": "ED1",
+              "type": "ED",
+              "sequence": null,
+              "entries": [
+                {
+                  "id": 11715,
+                  "version": 1,
+                  "episodes": null,
+                  "nsfw": false,
+                  "spoiler": false,
+                  "videos": {
+                    "nodes": [
+                      {
+                        "id": 11910,
+                        "basename": "HeyaCamp-ED1.webm",
+                        "path": "2020/Winter/HeyaCamp-ED1.webm",
+                        "lyrics": false,
+                        "nc": false,
+                        "overlapLocalized": "None",
+                        "resolution": 720,
+                        "size": 10065248,
+                        "sourceLocalized": "WEB",
+                        "subbed": false,
+                        "uncen": false,
+                        "tags": ""
+                      }
+                    ]
+                  }
+                }
+              ],
+              "song": {
+                "title": {
+                  "romaji": "The Sunshower"
+                },
+                "staff": [
+                  {
+                    "role": "Performance",
+                    "relevance": 2,
+                    "artist": {
+                      "id": 24,
+                      "name": {
+                        "main": "Asaka"
+                      }
+                    }
+                  },
+                  {
+                    "role": "Performance",
+                    "relevance": 1,
+                    "artist": {
+                      "id": 300,
+                      "name": {
+                        "main": "Eri Sasaki"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  }
+}
