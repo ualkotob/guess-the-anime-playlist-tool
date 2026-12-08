@@ -34,6 +34,7 @@ import requests
 from PIL import Image, ImageTk
 
 from core.game_state import state
+from _app_scripts.toggles import cover_censors
 from . import title_overlay
 from ...file.metadata import metadata_display
 
@@ -42,6 +43,7 @@ from ...file.metadata import metadata_display
 # Module state — externally read; see module docstring.
 # ---------------------------------------------------------------------------
 light_cover_image = None
+light_cover_answer = None    # the same cover without its censors, for the answer (None: same as light_cover_image)
 last_image_source = ["", ""]  # [filename, image_url]
 
 # COVER reveal-mode rotation
@@ -84,27 +86,36 @@ def get_next_cover_reveal_mode():
     return last_cover_reveal_mode
 
 
+def _load_cover(cover_url):
+    """The anime's cover as (the round's image, the answer's image): the round's has its censors on (its title
+    hidden), the answer's is the cover as it is. Either may be None if it couldn't be loaded."""
+    global light_cover_answer
+    response = requests.get(cover_url)
+    response.raise_for_status()
+    original = Image.open(BytesIO(response.content)).convert("RGBA")
+    max_dimension = 2000
+    if original.width > max_dimension or original.height > max_dimension:
+        scale = min(max_dimension / original.width, max_dimension / original.height)
+        original = original.resize((int(original.width * scale), int(original.height * scale)), Image.LANCZOS)
+    censored = cover_censors.apply(original, state.playback.currently_playing.get("data", {}).get("mal"), cover_url)
+    round_image = ImageTk.PhotoImage(censored)
+    light_cover_answer = ImageTk.PhotoImage(original) if censored is not original else None
+    return round_image
+
+
 def get_light_cover_image():
-    """Load the AniDB cover into light_cover_image (falls back to placeholder)."""
-    global light_cover_image
+    """Load the AniDB cover into light_cover_image (falls back to placeholder), with its censors on; the
+    answer shows the cover as it is (light_cover_answer)."""
+    global light_cover_image, light_cover_answer
     # Import here to avoid a circular import (characters_overlay is a sibling module).
     from _app_scripts.queue_round.lightning_rounds import characters_overlay
 
     currently_playing = state.playback.currently_playing
-    light_cover_image = None
+    light_cover_image = light_cover_answer = None
     cover_url = currently_playing.get("data", {}).get("cover")
     if cover_url:
         try:
-            # Load image without transparent box padding
-            response = requests.get(cover_url)
-            response.raise_for_status()
-            image = Image.open(BytesIO(response.content)).convert("RGBA")
-            max_dimension = 2000
-            if image.width > max_dimension or image.height > max_dimension:
-                scale = min(max_dimension / image.width, max_dimension / image.height)
-                new_size = (int(image.width * scale), int(image.height * scale))
-                image = image.resize(new_size, Image.LANCZOS)
-            light_cover_image = ImageTk.PhotoImage(image)
+            light_cover_image = _load_cover(cover_url)
         except Exception:
             pass
     light_cover_image = light_cover_image or characters_overlay.characters_round_image_cache_default[0]
@@ -249,7 +260,8 @@ def get_next_image_reveal_mode():
 
 def get_light_image_from_google():
     """Load a Google image into light_cover_image (fallback to cover/default)."""
-    global light_cover_image, last_image_source
+    global light_cover_image, light_cover_answer, last_image_source
+    light_cover_answer = None
     # Lazy import to avoid circular sibling import.
     from _app_scripts.queue_round.lightning_rounds import characters_overlay
 
@@ -295,16 +307,7 @@ def get_light_image_from_google():
         cover_url = currently_playing.get("data", {}).get("cover")
         if cover_url:
             try:
-                # Load image without transparent box padding
-                response = requests.get(cover_url)
-                response.raise_for_status()
-                image = Image.open(BytesIO(response.content)).convert("RGBA")
-                max_dimension = 2000
-                if image.width > max_dimension or image.height > max_dimension:
-                    scale = min(max_dimension / image.width, max_dimension / image.height)
-                    new_size = (int(image.width * scale), int(image.height * scale))
-                    image = image.resize(new_size, Image.LANCZOS)
-                light_cover_image = ImageTk.PhotoImage(image)
+                light_cover_image = _load_cover(cover_url)
             except Exception:
                 light_cover_image = None
 

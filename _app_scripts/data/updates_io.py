@@ -46,6 +46,8 @@ from core.game_state import state
 # Import data package URL - modify this to point to your exported metadata package
 IMPORT_PACKAGE_URL    = "https://github.com/ualkotob/guess-the-anime-playlist-tool/releases/download/data-latest/metadata_package.zip"
 IMPORT_CENSORS_URL    = "https://github.com/ualkotob/guess-the-anime-playlist-tool/releases/download/data-latest/ramuns_censors.json"
+# Cover censors ride along with the video censors: same release, same update prompt (missing is fine).
+IMPORT_COVER_CENSORS_URL = "https://github.com/ualkotob/guess-the-anime-playlist-tool/releases/download/data-latest/ramuns_cover_censors.json"
 LOCAL_METADATA_PACKAGE = "metadata/metadata_package.zip"
 
 import_data_from_package = metadata_import.import_data_from_package
@@ -85,6 +87,38 @@ def check_for_metadata_updates():
         print(f"Could not check for metadata updates: {e}")
 
 
+def _remote_timestamp(url):
+    """When a release file was last changed (Unix time), or None if it isn't there."""
+    response = requests.head(url, timeout=5, allow_redirects=True)
+    last_modified = response.headers.get('Last-Modified') if response.status_code == 200 else None
+    if not last_modified:
+        return None
+    from email.utils import parsedate_to_datetime
+    return int(parsedate_to_datetime(last_modified).timestamp())
+
+
+def _import_cover_censors():
+    """Download Ramun's cover censors next to the video ones; returns its timestamp, or None if there are none."""
+    from _app_scripts.toggles import cover_censors
+
+    response = requests.get(IMPORT_COVER_CENSORS_URL, timeout=60)
+    if response.status_code == 404:
+        return None
+    response.raise_for_status()
+    data = response.json()
+    if not isinstance(data, dict):
+        raise ValueError("ramuns_cover_censors.json isn't a JSON object")
+    os.makedirs(cover_censors.COVER_FOLDER, exist_ok=True)
+    utils._atomic_json_write(cover_censors.SHIPPED_FILE, data, indent=1)
+    cover_censors.reload()
+    print(f"Imported cover censors for {len(data)} anime from {cover_censors.SHIPPED_NAME}.")
+    last_modified = response.headers.get('Last-Modified')
+    if last_modified:
+        from email.utils import parsedate_to_datetime
+        return int(parsedate_to_datetime(last_modified).timestamp())
+    return int(time.time())
+
+
 def check_for_censor_updates():
     """Check if newer censors are available on GitHub and prompt user to download."""
     # Check if ramuns_censors.json doesn't exist AND last_updated is not 0
@@ -94,32 +128,26 @@ def check_for_censor_updates():
         return
 
     try:
-        # Do a HEAD request to get Last-Modified header without downloading
-        response = requests.head(IMPORT_CENSORS_URL, timeout=5, allow_redirects=True)
-        if response.status_code == 200:
-            last_modified = response.headers.get('Last-Modified')
-            if last_modified:
-                # Parse Last-Modified to Unix timestamp
-                from email.utils import parsedate_to_datetime
-                remote_timestamp = int(parsedate_to_datetime(last_modified).timestamp())
-
-                # Only prompt if remote is newer than local
-                if remote_timestamp > state.update_timestamps.censors_last_updated:
-                    # Format date for display
-                    from datetime import datetime
-                    date_str = datetime.fromtimestamp(remote_timestamp).strftime('%Y-%m-%d')
-                    result = messagebox.askyesno(
-                        "Censor Update Available",
-                        f"New censors are available (updated {date_str}).\n\n"
-                        f"Would you like to download and import them now?\n\n"
-                        f"This will save as 'ramuns_censors.json' in your files folder."
-                    )
-                    if result:
-                        import_censors(prompt=False)
-                    else:
-                        # User declined - update timestamp so they don't get asked again until next update
-                        state.update_timestamps.censors_last_updated = remote_timestamp
-                        config_io.save_config()
+        # HEAD requests get Last-Modified without downloading: the video censors' and the cover censors'
+        stamps = [stamp for stamp in (_remote_timestamp(IMPORT_CENSORS_URL), _remote_timestamp(IMPORT_COVER_CENSORS_URL))
+                  if stamp]
+        remote_timestamp = max(stamps, default=0)
+        # Only prompt if remote is newer than local
+        if remote_timestamp > state.update_timestamps.censors_last_updated:
+            from datetime import datetime
+            date_str = datetime.fromtimestamp(remote_timestamp).strftime('%Y-%m-%d')
+            result = messagebox.askyesno(
+                "Censor Update Available",
+                f"New censors are available (updated {date_str}).\n\n"
+                f"Would you like to download and import them now?\n\n"
+                f"This will save as 'ramuns_censors.json' (and Ramun's cover censors) in your censors folder."
+            )
+            if result:
+                import_censors(prompt=False)
+            else:
+                # User declined - update timestamp so they don't get asked again until next update
+                state.update_timestamps.censors_last_updated = remote_timestamp
+                config_io.save_config()
     except Exception as e:
         # Silently fail - don't bother user if check fails
         print(f"Could not check for censor updates: {e}")
@@ -301,12 +329,19 @@ def import_censors(prompt=True):
             # Update the global censor_list
             censors.other_censor_lists.append(new_censors)
 
+            # ...and the cover censors, if the release has them
+            if not import_window.winfo_exists():
+                return
+            status_label.config(text="Downloading cover censors...", fg="yellow")
+            import_window.update()
+            cover_stamp = _import_cover_censors()
+
             if not import_window.winfo_exists():
                 return
             status_label.config(text="Complete!", fg="green")
             import_window.update()
 
-            # Update timestamp
+            # Update timestamp (the newer of the two files, so neither prompts again until it changes)
             try:
                 last_modified = response.headers.get('Last-Modified')
                 if last_modified:
@@ -316,6 +351,9 @@ def import_censors(prompt=True):
                     state.update_timestamps.censors_last_updated = int(time.time())
             except Exception:
                 state.update_timestamps.censors_last_updated = int(time.time())
+            if cover_stamp:
+                state.update_timestamps.censors_last_updated = max(state.update_timestamps.censors_last_updated,
+                                                                   cover_stamp)
             config_io.save_config()
 
             print(f"Imported {len(new_censors)} censors from ramuns_censors.json.")

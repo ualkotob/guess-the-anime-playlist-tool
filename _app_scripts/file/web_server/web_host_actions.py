@@ -328,6 +328,15 @@ def _handle_host_action(action: str, data: dict):
             seconds = max(0, int(data.get('seconds', 0) or 0))
             peek_dispatch.set_auto_reveal_seconds(seconds, toggle=False)
             bonus_answers._push_web_toggles()
+        elif action in ('toggle_storyteller', 'toggle_timeline', 'toggle_imposter', 'toggle_crossover',
+                        'toggle_higher_lower', 'toggle_majority', 'toggle_fake_title'):
+            from _app_scripts.queue_round import (crossover, fake_title, higher_lower, imposter, majority, storyteller,
+                                                  timeline)
+            game = {'toggle_storyteller': storyteller, 'toggle_timeline': timeline, 'toggle_imposter': imposter,
+                    'toggle_crossover': crossover, 'toggle_higher_lower': higher_lower,
+                    'toggle_majority': majority, 'toggle_fake_title': fake_title}[action]
+            game.toggle_queue(lambda message, error=False: web_server.push_party_queue_message(
+                data.get('_sid'), message, error=error))
         elif action in ('stop_queues', 'stop_lightning'):
             transport.stop_all_queues()
             bonus_answers._push_web_toggles()

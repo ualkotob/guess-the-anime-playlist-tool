@@ -106,6 +106,18 @@ def test_parser_excludes_lightning_fixed_and_youtube_but_keeps_unknown_boundarie
     assert sum(event.key is None for event in events) >= 3
 
 
+def test_parser_skips_storyteller_lines_without_breaking_the_run(resolver):
+    text = "\n".join([
+        "12:00:00: Anime 1 - Opening 1 (Song 1 by Artist)",
+        "12:01:00: [STORYTELLER START] 3 players: Aiko, Ben, Chiyo",
+        "12:03:00: [STORYTELLER #1] Aiko: “Snow” → Anime 9 | Found by: Ben | Decoys: Anime 8 (Ben) | Points: Aiko +3",
+        "12:04:00: [STORYTELLER END] Aiko 3, Ben 3, Chiyo 0",
+        "12:05:00: Anime 2 - Opening 1 (Song 2 by Artist)",
+    ])
+    events = last_played.parse_text(text, "guess_the_anime_2026-10-31_12-00.txt", resolver)
+    assert [event.key for event in events] == [_key(1), _key(2)]
+
+
 def test_live_session_uses_existing_identity_fields_and_exclusions(resolver):
     fields = last_played._SESSION_FIELDS
     entries = [

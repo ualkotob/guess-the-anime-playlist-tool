@@ -20,13 +20,14 @@ import _app_scripts.bonus.bonus as bonus
 from _app_scripts.bonus import answers as bonus_answers
 from _app_scripts.bonus import buzz
 import _app_scripts.toggles.censors as censors
-import _app_scripts.playback.coming_up_ui as coming_up_ui
+import _app_scripts.toggles.cover_censor_editor as cover_censor_editor
 import _app_scripts.directory.scan as directory_scan
 import _app_scripts.playback.dock_player as dock_player_mod
 import _app_scripts.queue_round.lightning_rounds.edge_overlay as edge_overlay
 import _app_scripts.queue_round.lightning_rounds.filter_overlay as filter_overlay
 import _app_scripts.queue_round.fixed_lightning as fixed_lightning
 import _app_scripts.queue_round.fixed_lightning_actions as fixed_lightning_actions
+from _app_scripts.queue_round import crossover, fake_title, higher_lower, imposter, majority, party, storyteller, timeline
 import _app_scripts.queue_round.lightning_rounds.grow_overlay as grow_overlay
 import _app_scripts.information.information_popup as information_popup
 import _app_scripts.queue_round.lightning_rounds.lightning_manager as lightning_manager
@@ -625,6 +626,59 @@ def get_menu_registry():
         {"id": "manage_fixed_rounds", "icon": "📋", "label": "Manage Fixed Lightning Rounds",
          "button_label": "MANAGE FIXED", "command": fixed_lightning.open_fixed_lightning_manager,
          "tooltip": "Create and manage curated fixed lightning round playlists."},
+        {"type": "separator", "condition": storyteller.online},     # the party games need the online server
+        {"id": "party_games", "icon": "🎉", "label": "Party Games", "condition": storyteller.online,
+         "toggle": lambda: party.queued() or party.active(),
+         "tooltip": "Queue a game for the players on the web page, or change a game's settings.",
+         "submenu": [
+            {"id": "crossover", "icon": "🔗", "label": crossover.TITLE,
+             "command": crossover.toggle_queue, "toggle": crossover.queued,
+             "tooltip": "Queue a game for the players on the web page: link two anime on a grid with a one-word clue."},
+            {"id": "fake_title", "icon": "🎭", "label": fake_title.TITLE,
+             "command": fake_title.toggle_queue, "toggle": fake_title.queued,
+             "tooltip": "Queue a game for the players on the web page: make up a title for an obscure anime's cover, then pick the real one."},
+            {"id": "higher_lower", "icon": "↕", "label": higher_lower.TITLE,
+             "command": higher_lower.toggle_queue, "toggle": higher_lower.queued,
+             "tooltip": "Queue a game for the players on the web page: is the next anime's MAL score or member count higher or lower?"},
+            {"id": "imposter", "icon": "🕵", "label": imposter.TITLE,
+             "command": imposter.toggle_queue, "toggle": imposter.queued,
+             "tooltip": "Queue a game for the players on the web page: one-word clues, and spot who doesn't know the anime."},
+            {"id": "majority", "icon": "👥", "label": majority.TITLE,
+             "command": majority.toggle_queue, "toggle": majority.queued,
+             "tooltip": "Queue a game for the players on the web page: everyone names an anime for a prompt, and the biggest group scores."},
+            {"id": "storyteller", "icon": "🃏", "label": storyteller.TITLE,
+             "command": storyteller.toggle_queue, "toggle": storyteller.queued,
+             "tooltip": "Queue an anime card game for the players on the web page."},
+            {"id": "timeline", "icon": "📅", "label": timeline.TITLE,
+             "command": timeline.toggle_queue, "toggle": timeline.queued,
+             "tooltip": "Queue a game for the players on the web page: place anime on a timeline by the year they aired."},
+            "---",
+            {"id": "party_settings", "icon": "🛠", "label": "Settings",
+             "tooltip": "Each party game's timers, points and how a game ends.",
+             "submenu": [
+                {"id": "crossover_settings", "icon": "🛠", "label": crossover.TITLE,
+                 "command": crossover.open_settings,
+                 "tooltip": "Set the timers, points and how a game of Crossover ends."},
+                {"id": "fake_title_settings", "icon": "🛠", "label": fake_title.TITLE,
+                 "command": fake_title.open_settings,
+                 "tooltip": "Set the timers, points, which anime it uses and how a game of Fake Title ends."},
+                {"id": "higher_lower_settings", "icon": "🛠", "label": higher_lower.TITLE,
+                 "command": higher_lower.open_settings,
+                 "tooltip": "Set the timers, points, measures and how a game of Higher or Lower ends."},
+                {"id": "imposter_settings", "icon": "🛠", "label": imposter.TITLE,
+                 "command": imposter.open_settings,
+                 "tooltip": "Set the timers, points and how a game of Imposter ends."},
+                {"id": "majority_settings", "icon": "🛠", "label": majority.TITLE,
+                 "command": majority.open_settings,
+                 "tooltip": "Set the timers, points, the banned answer, who picks the prompts and how a game of Majority ends."},
+                {"id": "storyteller_settings", "icon": "🛠", "label": storyteller.TITLE,
+                 "command": storyteller.open_settings,
+                 "tooltip": "Set the phase timers and target score for Storyteller."},
+                {"id": "timeline_settings", "icon": "🛠", "label": timeline.TITLE,
+                 "command": timeline.open_settings,
+                 "tooltip": "Set the timers and how many cards a game of Timeline deals."},
+             ]},
+         ]},
     ],
 
     # ── BONUS ─────────────────────────────────────────────────────────────────
@@ -850,6 +904,10 @@ def get_menu_registry():
          "button_label": "CENSOR ED.",
          "command": lambda: censors.open_censor_editor(True),
          "tooltip": "Opens the censor editor to add, edit, or delete censor boxes for the current theme."},
+        {"id": "cover_censor_editor", "icon": "🖼", "label": "Cover Censor Editor",
+         "button_label": "COVER CENSORS",
+         "command": lambda: cover_censor_editor.open_cover_censor_editor(),
+         "tooltip": "Opens the cover censor editor: hide the title on an anime's cover (the playing one, or any you search for) for the cover rounds."},
         "---",
         {"id": "always_on_top", "icon": "📌", "label": "Always On Top",
          "button_label": "ON TOP",
@@ -1060,20 +1118,20 @@ def get_menu_registry():
         {"id": "next", "icon": "⏭", "label": "Next","button_label": "NEXT",
          "shortcut": True, "command": transport.play_next, "tooltip": "Go to the next theme."},
         {"id": "skip_to_end", "icon": "⏭", "label": "Skip to End", "button_label": "SKIP TO END",
-         "shortcut": True, "command": lambda: (transport.seek_to(state.widgets.player.get_length() - 3000), state.widgets.root.after(0, coming_up_ui.show_skip_to_end_osd)) if state.widgets.player.get_length() > 3000 else None,
+         "shortcut": True, "command": transport.skip_to_end,
          "tooltip": "Seek the current track to the last few seconds.",
          "submenu": [
              {"id": "skip_to_end_seek",    "icon": "⏭", "label": "Skip to End (Seek)",
               "shortcut": True,
-              "command": lambda: (transport.seek_to(state.widgets.player.get_length() - 3000), state.widgets.root.after(0, coming_up_ui.show_skip_to_end_osd)) if state.widgets.player.get_length() > 3000 else None,
+              "command": transport.skip_to_end,
               "tooltip": "Instantly seek the current track to the last few seconds."},
              {"id": "skip_to_end_ff",      "icon": "⏩", "label": "Fast Forward to End",
               "shortcut": True,
-              "command": lambda: coming_up_ui.fast_forward_to_end(4, 500) if state.widgets.player.get_length() > 3000 else None,
+              "command": lambda: transport.skip_to_end(4, 500),
               "tooltip": "Play at 4× speed for 0.5 s then seek to the last few seconds."},
              {"id": "skip_to_end_ff_slow", "icon": "⏩", "label": "Fast Forward to End (slow)",
               "shortcut": True,
-              "command": lambda: coming_up_ui.fast_forward_to_end(4, 2000) if state.widgets.player.get_length() > 3000 else None,
+              "command": lambda: transport.skip_to_end(4, 2000),
               "tooltip": "Play at 4× speed for 2 s then seek to the last few seconds."},
          ]},
         {"id": "lightning_start", "label": "Start/Stop Lightning",

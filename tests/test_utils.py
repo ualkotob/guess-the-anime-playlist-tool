@@ -2,12 +2,35 @@
 
 import copy
 import gzip
+import io
 import json
 import os
 
 import pytest
 
 from _app_scripts import utils
+
+
+def test_json_records_cross_chunk_boundaries_and_match_standard_decoder():
+    class SmallReads(io.StringIO):
+        def read(self, size=-1):
+            assert size > 0
+            return super().read(min(size, 13))
+    records = {'line:"雪': {"names": ["a,b", "a}b", "日本語" * 80]}, "last": {}}
+    raw = json.dumps(records, ensure_ascii=False, indent=4)
+    assert utils.load_json_records(SmallReads(raw)) == records
+
+
+@pytest.mark.parametrize("raw", ["{}", '{"id":null}', '{"id":1.25e12}', '["entry"]',
+                                 '{"id":{"old":0},"id":{"new":1}}'])
+def test_json_records_preserve_other_json_shapes(raw):
+    assert utils.load_json_records(io.StringIO(raw)) == json.loads(raw)
+
+
+@pytest.mark.parametrize("raw", ['{"id"}', '{"id":}', '{"a":{},}', '{"a":{', '{"a":{}}extra'])
+def test_json_records_reject_incomplete_and_corrupt_data(raw):
+    with pytest.raises(ValueError):
+        utils.load_json_records(io.StringIO(raw))
 
 
 # ---------------------------------------------------------------------------

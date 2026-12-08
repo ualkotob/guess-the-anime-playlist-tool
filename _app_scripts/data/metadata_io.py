@@ -168,7 +168,9 @@ def load_theme_artist_resolutions():
 
 
 def _read_anilist_metadata():
-    data, is_compressed = load_metadata_compressed(ANILIST_METADATA_FILE, encoding="utf-8", name="anilist metadata")
+    data, is_compressed = load_metadata_compressed(
+        ANILIST_METADATA_FILE, encoding="utf-8", name="anilist metadata", loader=utils.load_json_records,
+    )
     if data is not None:
         suffix = " (compressed)" if is_compressed else ""
         print(f"Loaded anilist metadata for {len(data)} entries...{suffix}")

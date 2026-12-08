@@ -28,7 +28,7 @@ _THEME = re.compile(r"^(.+) - ((?:Opening|Ending)\s+\S+|[A-Z]+\d[\w.-]*)(?=\s*(?
 _LIGHTNING = re.compile(r"^\[?LIGHTNING ROUND #\d+\([^)]+\)\]?\s*-\s*", re.I)
 _FIXED = re.compile(r"^\[?FIXED LIGHTNING ROUNDS", re.I)
 _MEDIA = re.compile(r"(?:^|\s)([^\s]+\.(?:webm|mp4|mkv|avi|mov))$", re.I)
-_NON_PLAY = ("[SCOREBOARD]", "[BONUS?")
+_NON_PLAY = ("[SCOREBOARD]", "[BONUS?", "[STORYTELLER", "[TIMELINE", "[IMPOSTER", "[CROSSOVER", "[HIGHER OR LOWER", "[MAJORITY", "[FAKE TITLE")   # party games don't interrupt the playlist order
 _SESSION_FIELDS = ("type", "filename", "id", "slug", "timestamp", "lightning_mode", "fixed_playlist")
 _MIN_RUN = 6
 _RESCAN_SECONDS = 10

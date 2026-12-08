@@ -54,6 +54,7 @@ import _app_scripts.playback.progress_bar as progress_bar_ops
 import _app_scripts.playback.progress_overlay as progress_overlay_ops
 import _app_scripts.search.search as search_ops
 from _app_scripts.file import session_end
+from _app_scripts.queue_round import party
 import _app_scripts.playback.streaming as streaming
 import threading
 import time
@@ -69,6 +70,22 @@ playlist_loaded = False         # set by a fresh playlist load; consumed by play
 playlist_changed = False        # vestigial main-side flag (playlist_ops.playlist_changed is authoritative)
 playing_next_error = False      # shared with main.update_seek_bar (read/written as transport.playing_next_error)
 _theme_stall = None             # progress observed for the current theme load
+_playback_save_after = None
+
+
+def _save_playback_changes():
+    """Combine index and media changes from a burst of playlist clicks."""
+    global _playback_save_after
+    root = state.widgets.root
+    if _playback_save_after is not None:
+        root.after_cancel(_playback_save_after)
+
+    def save():
+        global _playback_save_after
+        _playback_save_after = None
+        config_io.save_config()
+
+    _playback_save_after = root.after(300, save)
 
 
 def _advance_background_music_round():
@@ -121,12 +138,15 @@ def update_playlist_name(name=None):
         bonus_answers._push_web_toggles()
 
 
-def seek(value):
-    """Function to seek the video (seek-bar Scale command callback)."""
-    if state.seek.can_seek:
-        state.seek.last_seek_time = value
-    else:
-        state.seek.can_seek = True
+def begin_seek_drag(event):
+    state.seek.drag_generation = state.lightning.round_generation
+
+
+def finish_seek_drag(event):
+    generation = state.seek.drag_generation
+    state.seek.drag_generation = None
+    if generation == state.lightning.round_generation:
+        seek_to(round(event.widget.get() * 1000))
 
 
 def seek_to(time_ms):
@@ -140,6 +160,9 @@ def seek_to(time_ms):
 
 def stop():
     """Function to stop the video"""
+    if party.active():
+        party.finish()
+        return
     global _theme_stall, skip_limit
     _theme_stall = None
     skip_limit = 0
@@ -177,7 +200,9 @@ def stop():
 
 
 def stop_all_queues():
-    """Clear all queued special rounds: lightning, YouTube, search, and fixed lightning."""
+    """Clear all queued special rounds."""
+    party.clear_queue()
+    party.finish()
     # Clear lightning mode + button text
     lightning_manager.unselect_light_modes()
     coming_up_ui.toggle_coming_up_popup(False, "Lightning Round")
@@ -378,6 +403,7 @@ def play_video(index=-1, *, explicit_file=False):  # def-time default was BLANK_
     """Function to play a specific video by index"""
     global playlist_loaded, playing_next_error
     global playlist_changed
+    party.dismiss()
     round_start_guard.begin_round()
     playlist_loaded = False
     playlist_changed = False
@@ -406,7 +432,7 @@ def play_video(index=-1, *, explicit_file=False):  # def-time default was BLANK_
     if session_end.end_message_window:
         session_end.toggle_end_message()
 
-    if state.metadata.playlist["current_index"] < len(state.metadata.playlist["playlist"]) and index + 1 >= len(state.metadata.playlist["playlist"]) and not state.playback.youtube_queue and not search_ops.search_queue and not state.lightning.fixed_lightning_queue:
+    if state.metadata.playlist["current_index"] < len(state.metadata.playlist["playlist"]) and index + 1 >= len(state.metadata.playlist["playlist"]) and not state.playback.youtube_queue and not search_ops.search_queue and not state.lightning.fixed_lightning_queue and not party.queued():
         infinite._promote_or_generate_next()
     
     if state.lightning.fixed_lightning_queue or state.lightning.fixed_lightning_round_playlist_data:
@@ -458,7 +484,7 @@ def play_video(index=-1, *, explicit_file=False):  # def-time default was BLANK_
             lightning_manager.toggle_light_mode(rnd_mode, queue=False, show_popup=False)
         if play_filename(filename):
             round_start_guard.after(3000, thread_prefetch_metadata)
-            state.widgets.root.after(1000, lightning_manager.queue_next_lightning_mode)
+            round_start_guard.after(1000, lightning_manager.queue_next_lightning_mode)
         metadata_display.up_next_text()
     elif state.playback.youtube_queue is not None:
         state.playback.currently_playing.clear()
@@ -543,9 +569,14 @@ def play_video(index=-1, *, explicit_file=False):  # def-time default was BLANK_
         metadata_display.up_next_text()
         if "SEARCH QUEUE" in state.playback.popout_buttons_by_name:
             lists.button_seleted(state.playback.popout_buttons_by_name["SEARCH QUEUE"], False)
+    elif party.queued():
+        state.playback.currently_playing.clear()
+        party.start(max(0, index))
+        return
     elif 0 <= index < len(state.metadata.playlist["playlist"]):
         same_index = index == state.metadata.playlist["current_index"]
-        update_current_index(index)
+        update_current_index(index, save=False)
+        _save_playback_changes()
         metadata_display.up_next_text()
         
         playlist_entry = state.metadata.playlist["playlist"][state.metadata.playlist["current_index"]]
@@ -588,11 +619,11 @@ def play_video(index=-1, *, explicit_file=False):  # def-time default was BLANK_
             else:
                 if play_filename(playlist_entry, fullscreen=not same_index or state.controls.autoplay_toggle != 1):
                     round_start_guard.after(3000, thread_prefetch_metadata)
-                    state.widgets.root.after(1000, lightning_manager.queue_next_lightning_mode)
+                    round_start_guard.after(1000, lightning_manager.queue_next_lightning_mode)
         else:
             if play_filename(playlist_entry, fullscreen=not same_index or state.controls.autoplay_toggle != 1):
                 round_start_guard.after(3000, thread_prefetch_metadata)
-                state.widgets.root.after(1000, lightning_manager.queue_next_lightning_mode)
+                round_start_guard.after(1000, lightning_manager.queue_next_lightning_mode)
     else:
         if index < 0:
             play_next()
@@ -602,7 +633,7 @@ def play_video(index=-1, *, explicit_file=False):  # def-time default was BLANK_
     
     if state.metadata.playlist["current_index"]+1 < len(state.metadata.playlist["playlist"]):
         next_filename = entry_paths.get_clean_filename(state.metadata.playlist["playlist"][state.metadata.playlist["current_index"]+1])
-        state.widgets.root.after(1000, check_next_queue_round, next_filename)
+        round_start_guard.after(1000, check_next_queue_round, next_filename)
     add_session_history()
 
 
@@ -837,7 +868,7 @@ def play_filename(playlist_entry, fullscreen=True):
         if animethemes_stream:
             retry_delay = 5000  # Longer delay for streaming to allow time for buffering
         if state.controls.autoplay_toggle != 3:
-            state.widgets.root.after(retry_delay, play_video_retry, 5, filename)  # Retry playback
+            round_start_guard.after(retry_delay, play_video_retry, 5, filename)  # Retry playback
     
     if state.metadata.playlist.get("infinite", False):
         lightning_changed = False
@@ -858,7 +889,7 @@ def play_filename(playlist_entry, fullscreen=True):
     # Update playlist name to reflect new count (will be updated when session log is added)
     state.widgets.root.after(100, update_playlist_name)
     skip_limit = 0
-    config_io.save_config()
+    _save_playback_changes()
     return True
 
 
@@ -871,7 +902,7 @@ def play_video_retry(retries, filename=None):
             if retries < 5:
                 print(f"Retrying playback for: {state.playback.currently_playing.get('filename')}")
                 player_play()
-            state.widgets.root.after(retry_delay, play_video_retry, retries - 1, filename)  # Retry playback
+            round_start_guard.after(retry_delay, play_video_retry, retries - 1, filename)  # Retry playback
             return
         else:
             playlist_entry = state.playback.currently_playing.get("playlist_entry", filename)
@@ -894,7 +925,7 @@ def play_video_retry(retries, filename=None):
 def _handle_video_end():
     """Called on the main thread when a video reaches its natural end.
     Contains the advance-or-loop logic previously polled by check_video_end."""
-    if state.controls.video_stopped or state.controls.autoplay_toggle == 2:
+    if party.active() or state.controls.video_stopped or state.controls.autoplay_toggle == 2:
         return
     # During the lightning question phase the player has paused at EOF (keep-open=yes).
     # Calling play_next() here risks falling through to the next-track path if any
@@ -945,6 +976,9 @@ def _tick_paused_lightning_answer(player):
 
 def play_pause(*, source="manual"):
     """Function to play/pause the video"""
+    if party.active():
+        party.pause()
+        return
     if source != "buzzer":
         # A manual transport action takes ownership away from any pending
         # buzzer auto-resume.
@@ -977,6 +1011,9 @@ def play_pause(*, source="manual"):
 
 
 def play_next():
+    if party.active():
+        party.advance()
+        return
     if skip_to_lightning_answer():
         return
     elif (state.lightning.light_round_started or ((state.lightning.light_mode or state.lightning.fixed_lightning_queue) and state.lightning.light_round_number == 0)) and not blind_screen.black_overlay:
@@ -989,6 +1026,8 @@ def play_next():
         play_video(state.metadata.playlist["current_index"])
     elif state.lightning.fixed_lightning_round_playlist_data or state.lightning.fixed_lightning_queue:
         play_video(state.metadata.playlist["current_index"])
+    elif party.queued():
+        play_video(state.metadata.playlist["current_index"] + 1)
     else:
         if state.metadata.playlist["current_index"] + 1 >= len(state.metadata.playlist["playlist"]):
             infinite._promote_or_generate_next()
@@ -997,10 +1036,26 @@ def play_next():
 
 
 def play_previous():
+    if party.active():
+        return
     """Function to play previous video"""
     if state.metadata.playlist["current_index"] - 1 >= 0:
         set_skip_direction(-1)
         play_video(state.metadata.playlist["current_index"] - 1)
+
+
+def skip_to_end(speed=None, duration=None):
+    if party.active():
+        party.advance()
+        return
+    length = state.widgets.player.get_length()
+    if length <= 3000:
+        return
+    if speed is not None:
+        coming_up_ui.fast_forward_to_end(speed, duration)
+    else:
+        seek_to(length - 3000)
+        state.widgets.root.after(0, coming_up_ui.show_skip_to_end_osd)
 
 
 def _theme_playback_stalled(player, currently_playing):
@@ -1036,6 +1091,7 @@ def update_seek_bar():
     global playing_next_error
     player = state.widgets.player
     seek_bar = state.widgets.seek_bar
+    dragging = state.seek.drag_generation == state.lightning.round_generation
     currently_playing = state.playback.currently_playing
 
     try:
@@ -1047,8 +1103,7 @@ def update_seek_bar():
             if player_time != state.seek.last_player_time or state.seek.last_player_time != state.seek.projected_player_time:
                 state.seek.last_player_time = player_time
                 state.seek.projected_player_time = player_time
-                if not state.seek.last_seek_time:
-                    state.seek.can_seek = False
+                if not dragging:
                     seek_bar.set(player_time/1000)
             # The answer countdown uses a wall clock so seeking the video does
             # not reset it. Keep ticking it while playback is paused so its
@@ -1081,7 +1136,7 @@ def update_seek_bar():
                     _time_left = _eff_rem / 1000.0 - (8 if state.controls.auto_info_end else 0)
                 web_server.push_timer(_time_left, paused=True)
             if currently_playing.get("type") != "youtube" and not state.lightning.light_round_started and skip_play_ms > 0 and skip_jump_ms > 0:
-                if state.seek.last_skip_anchor_ms is None or state.seek.last_seek_time or state.seek.projected_player_time < state.seek.last_skip_anchor_ms:
+                if state.seek.last_skip_anchor_ms is None or dragging or state.seek.projected_player_time < state.seek.last_skip_anchor_ms:
                     state.seek.last_skip_anchor_ms = state.seek.projected_player_time
                 time_since_anchor = state.seek.projected_player_time - state.seek.last_skip_anchor_ms
                 time_to_skip = skip_play_ms - time_since_anchor
@@ -1129,8 +1184,7 @@ def update_seek_bar():
                     if web_server.is_running() and web_server.get_skip_grant_player():
                         if time >= length - 3:
                             web_server.push_skip_grant('')
-                    if not state.seek.last_seek_time:
-                        state.seek.can_seek = False
+                    if not dragging:
                         seek_bar.config(to=length)
                         seek_bar.set(time)
                     if currently_playing.get("type") == "youtube":
@@ -1201,9 +1255,9 @@ def update_seek_bar():
         state.seek.web_playback_counter = 0
         try:
             web_server.push_playback_state(
-                state.seek.projected_player_time,
-                player.get_length(),
-                player.is_playing(),
+                0 if party.active() else state.seek.projected_player_time,
+                0 if party.active() else player.get_length(),
+                party.playing() if party.active() else player.is_playing(),
                 state.controls.volume_level,
                 state.controls.autoplay_toggle,
                 state.controls.bgm_volume,

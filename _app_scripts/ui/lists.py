@@ -12,6 +12,7 @@ drag/highlight tracking, …); the right_column_* header widgets live on
 """
 
 import os
+from itertools import islice
 from _app_scripts import utils
 from core.game_state import state
 from core.event_bus import events
@@ -665,15 +666,7 @@ def refresh_current_list():
         
         # For playlist, just update the persistent buttons directly instead of calling show_playlist
         if state.lists.persistent_buttons and state.lists.current_list_content:
-            start_index = state.lists.current_list_offset
-            end_index = min(len(state.lists.current_list_content), start_index + entries_count)
-            
-            for button_index in range(entries_count):
-                item_index = start_index + button_index
-                if item_index < end_index:
-                    update_persistent_button(button_index, item_index, state.lists.current_list_name_func, state.lists.current_list_content, state.lists.current_list_selected)
-                else:
-                    update_persistent_button(button_index, -1, state.lists.current_list_name_func, state.lists.current_list_content, state.lists.current_list_selected)
+            update_persistent_list_display()
         else:
             show_playlist(update=True)
     elif state.lists.list_loaded and state.lists.current_list_content:
@@ -688,21 +681,19 @@ def update_persistent_list_display():
     if not state.lists.current_list_content or not state.lists.current_list_name_func:
         return
     
-    list_size = len(state.lists.current_list_content)
-    start_index = state.lists.current_list_offset
-    entries_count = get_list_entries_count()
-    end_index = min(list_size, start_index + entries_count)
-    
-    # Update each persistent button
-    for button_index in range(entries_count):
-        _li = start_index + button_index
-        if _li < end_index:
-            update_persistent_button(button_index, _li, state.lists.current_list_name_func, state.lists.current_list_content, state.lists.current_list_selected)
-        else:
-            try:
-                state.lists.persistent_buttons[button_index].config(text="", state="disabled")
-            except (tk.TclError, IndexError):
-                pass
+    _update_visible_buttons(state.lists.current_list_content, state.lists.current_list_name_func,
+                            state.lists.current_list_selected)
+
+
+def _update_visible_buttons(content, name_func, selected):
+    start = state.lists.current_list_offset
+    count = get_list_entries_count()
+    # Materialize only the displayed rows, once for the entire redraw.
+    visible = list(islice(content.items(), start, start + count))
+    for button_index in range(count):
+        item = visible[button_index] if button_index < len(visible) else None
+        index = start + button_index if item is not None else -1
+        update_persistent_button(button_index, index, name_func, item, selected)
 
 
 def get_display_width(text):
@@ -732,7 +723,7 @@ def truncate_by_display_width(text, max_width):
     return text
 
 
-def update_persistent_button(button_index, item_index, name_func, content_dict, selected):
+def update_persistent_button(button_index, item_index, name_func, item, selected):
     """Update a single persistent button with new content."""
     
     if button_index >= len(state.lists.persistent_buttons):
@@ -748,9 +739,8 @@ def update_persistent_button(button_index, item_index, name_func, content_dict, 
     
     state.lists.button_to_index_map[btn] = item_index
     
-    items_list = list(content_dict.items())
-    if item_index < len(items_list) and item_index >= 0:
-        key, value = items_list[item_index]
+    if item is not None:
+        key, value = item
         index_prefix = str(item_index + 1) + ": " if state.lists.current_list_show_numbers else ""
         title_part = name_func(key, value)
 
@@ -994,21 +984,10 @@ def show_list(type, column, content, name_func, btn_func, selected, update = Tru
     # Calculate display boundaries
     entries_count = get_list_entries_count()
     start_index = state.lists.current_list_offset
-    end_index = min(list_size, start_index + entries_count)
-    
     if start_index >= list_size:
         state.lists.current_list_offset = max(0, list_size - entries_count)
-        start_index = state.lists.current_list_offset
-        end_index = min(list_size, start_index + entries_count)
-    
-    # Update each persistent button with current content (no layout changes needed)
-    for button_index in range(entries_count):
-        item_index = start_index + button_index
-        if item_index < end_index:
-            update_persistent_button(button_index, item_index, name_func, content, selected)
-        else:
-            update_persistent_button(button_index, -1, name_func, content, selected)
-    
+    _update_visible_buttons(content, name_func, selected)
+
     if buttons_need_recreation:
         # A delayed playlist/directory redraw can arrive after a search click.
         # Preserve that Entry's focus even while a different list is displayed.

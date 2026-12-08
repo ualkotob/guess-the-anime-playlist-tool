@@ -52,6 +52,7 @@ from _app_scripts.popout import popout_window
 import _app_scripts.file.web_server.web_server as web_server
 import _app_scripts.queue_round.youtube.youtube_control as youtube_control
 import _app_scripts.queue_round.youtube.youtube_ui as youtube_ui
+from _app_scripts.queue_round import party
 import _app_scripts.queue_round.lightning_rounds.lightning_manager as lightning_manager
 import _app_scripts.queue_round.lightning_rounds.variety_round as variety_round
 import _app_scripts.information.information_popup as information_popup
@@ -517,9 +518,11 @@ def _fmt_plays(p):
 
 def update_metadata_queue(index):
     """Function to update metadata display asynchronously"""
+    if index != state.metadata.playlist["current_index"]:
+        return
     if state.controls.updating_metadata:
         state.widgets.root.after(100, update_metadata_queue, index)
-    elif index == state.metadata.playlist["current_index"]:
+    else:
         state.controls.updating_metadata = True
         threading.Thread(target=metadata_panel.update_metadata, daemon=True).start()
 
@@ -588,6 +591,10 @@ def _push_web_up_next():
     fixed_current_index = fixed_data.get("current_index", -1) if fixed_data else -1
     fixed_coming_up = fixed_data and (fixed_current_index + 1) < len(fixed_rounds)
 
+    if party.upcoming() and not (state.playback.youtube_queue or search_ops.search_queue or fixed_coming_up):
+        detail = "Preparing deck…" if party.queue_pending() else ""
+        web_server.push_up_next({"title": party.queued_title(), "detail": detail, "mode_label": "[GAME]"})
+        return
     has_next = state.playback.youtube_queue or search_ops.search_queue or fixed_coming_up or state.metadata.playlist["current_index"] + 1 < len(state.metadata.playlist["playlist"])
     if not has_next:
         web_server.push_up_next({"end_of_playlist": True})
@@ -701,7 +708,10 @@ def update_up_next_display(widget, clear=False):
             fixed_rounds = fixed_data.get("rounds", []) if fixed_data else []
             fixed_current_index = fixed_data.get("current_index", -1) if fixed_data else -1
             fixed_coming_up = fixed_data and (fixed_current_index + 1) < len(fixed_rounds)
-            if state.playback.youtube_queue or search_ops.search_queue or fixed_coming_up or state.metadata.playlist["current_index"] + 1 < len(state.metadata.playlist["playlist"]):
+            if party.upcoming() and not (state.playback.youtube_queue or search_ops.search_queue or fixed_coming_up):
+                name = f"{party.queued_title()} (preparing deck…)" if party.queue_pending() else party.queued_title()
+                next_up_text = f"NEXT: {name}" if is_popout else name
+            elif state.playback.youtube_queue or search_ops.search_queue or fixed_coming_up or state.metadata.playlist["current_index"] + 1 < len(state.metadata.playlist["playlist"]):
                 try:
                     if state.playback.youtube_queue:
                         playlist_entry = state.playback.youtube_queue.get("filename")

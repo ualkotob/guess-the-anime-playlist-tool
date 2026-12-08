@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import queue
+import re
 import socket
 import threading
 import time
@@ -94,6 +95,10 @@ _submitted_answers: list = []   # answers collected for the current question
 _host_messages: list = []       # host/player message thread entries
 _current_rules: dict = {}       # rules header+body shown on the waiting screen
 _connected_players: dict = {}   # sid → player name
+_party_connections = {}
+_party_actions = queue.Queue(maxsize=512)
+_party_game = None
+_party_images = {}      # token -> JPEG bytes a party game made (Fake Title's censored covers), at /party_image/<token>
 _player_meta: dict = {}         # sid → {'join_ms': int, 'ip': str} for host duplicate-device view
 _submitted_sids: set = set()    # SIDs that submitted in the current question
 _shadow_kicked_ips: set = set()  # IPs whose answers are silently discarded (kick)
@@ -781,10 +786,8 @@ def flush_pending_selections():
                 _socketio.emit('answer_update', {'answers': list(_submitted_answers)}, to=sid)
 
 
-def push_player_colors():
-    """Read scoreboard_colors.json and broadcast player_colors_update to all clients."""
-    if not FLASK_AVAILABLE or not _socketio:
-        return
+def player_colors():
+    """name → {bg, text}: the scoreboard's saved colours, overridden by recent web changes."""
     merged = {}
     try:
         _sc_path = os.path.join(_SCOREBOARD_DATA, 'scoreboard_colors.json')
@@ -794,7 +797,14 @@ def push_player_colors():
     except Exception:
         pass
     merged.update(_player_colors)
-    _socketio.emit('player_colors_update', {'colors': merged})
+    return merged
+
+
+def push_player_colors():
+    """Read scoreboard_colors.json and broadcast player_colors_update to all clients."""
+    if not FLASK_AVAILABLE or not _socketio:
+        return
+    _socketio.emit('player_colors_update', {'colors': player_colors()})
 
 
 def set_rules_text(header: str, body: str):
@@ -1632,6 +1642,7 @@ def stop():
         _server_listener = _server_thread = None
 
         _connected_players.clear()
+        _party_connections.clear()
         _player_meta.clear()
         _host_sids.clear()
         _submitted_sids.clear()
@@ -1652,6 +1663,49 @@ def is_local_running():
     return listener is not None and listener.host == '127.0.0.1'
 
 
+def party_connections():
+    return {sid: (key, name) for sid, key in _party_connections.copy().items()
+            if (name := _connected_players.get(sid))
+            and name not in _banned_names and name not in _shadow_kicked_players}
+
+
+def is_host(sid):
+    return sid in _host_sids
+
+
+def next_party_action():
+    try:
+        return _party_actions.get_nowait()
+    except queue.Empty:
+        return None
+
+
+def set_party_game(game_id):
+    global _party_game
+    _party_game = game_id
+    _party_images.clear()
+
+
+def set_party_image(token, data):
+    """Serve an image the game made at /party_image/<token> until the game ends."""
+    _party_images[token] = data
+
+
+def push_party(view, sid=None):
+    if _socketio is not None:
+        _socketio.emit('party_state', view, to=sid)
+
+
+def push_party_action_result(sid, action_id, accepted):
+    if _socketio is not None and action_id:
+        _socketio.emit('party_action_result', {'id': action_id, 'accepted': accepted}, to=sid)
+
+
+def push_party_queue_message(sid, message, *, error=False):
+    if _socketio is not None and sid in _host_sids:
+        _socketio.emit('party_queue_message', {'message': message, 'error': error}, to=sid)
+
+
 # ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------
@@ -1670,7 +1724,18 @@ def _build_app(*, local_only=False):
 
     @_app.route('/')
     def index():
-        return render_template_string(_HTML)
+        from _app_scripts.file.web_server.party_html import HTML as party_html
+        from _app_scripts.file.web_server.storyteller_html import HTML as storyteller_html
+        from _app_scripts.file.web_server.timeline_html import HTML as timeline_html
+        from _app_scripts.file.web_server.imposter_html import HTML as imposter_html
+        from _app_scripts.file.web_server.crossover_html import HTML as crossover_html
+        from _app_scripts.file.web_server.higher_lower_html import HTML as higher_lower_html
+        from _app_scripts.file.web_server.majority_html import HTML as majority_html
+        from _app_scripts.file.web_server.fake_title_html import HTML as fake_title_html
+        # The shared party-game code first: each game's panel registers with it.
+        panels = (party_html + storyteller_html + timeline_html + imposter_html + crossover_html + higher_lower_html
+                  + majority_html + fake_title_html)
+        return render_template_string(_HTML.replace('</body>', panels + '</body>', 1))
 
     @_app.route('/history')
     def history():
@@ -1751,20 +1816,20 @@ def _build_app(*, local_only=False):
         except Exception:
             return Response('Not Found', status=404)
 
+    @_app.route('/party_image/<token>')
+    def party_image(token):
+        from flask import Response
+        data = _party_images.get(token)
+        if data is None:
+            return Response('Not Found', status=404)
+        response = Response(data, content_type='image/jpeg')
+        response.cache_control.max_age = 3600       # a token names one image for good
+        return response
+
     @_app.route('/player_colors')
     def get_player_colors_route():
         from flask import jsonify
-        # Merge scoreboard file (authoritative) with in-memory (recent web changes)
-        merged = {}
-        try:
-            _sc_path = os.path.join(_SCOREBOARD_DATA, 'scoreboard_colors.json')
-            if os.path.exists(_sc_path):
-                with open(_sc_path, 'r', encoding='utf-8') as _f:
-                    merged.update(json.load(_f))
-        except Exception:
-            pass
-        merged.update(_player_colors)
-        return jsonify(merged)
+        return jsonify(player_colors())
 
     @_socketio.on('set_player_color')
     def handle_set_player_color(data):
@@ -1776,16 +1841,7 @@ def _build_app(*, local_only=False):
         bg, text = _sanitize_player_colors(bg, text)
         _player_colors[name] = {'bg': bg, 'text': text}
         _write_color_command(name, bg, text)
-        merged = {}
-        try:
-            _sc_path = os.path.join(_SCOREBOARD_DATA, 'scoreboard_colors.json')
-            if os.path.exists(_sc_path):
-                with open(_sc_path, 'r', encoding='utf-8') as _f:
-                    merged.update(json.load(_f))
-        except Exception:
-            pass
-        merged.update(_player_colors)
-        _socketio.emit('player_colors_update', {'colors': merged})
+        _socketio.emit('player_colors_update', {'colors': player_colors()})
 
     @_socketio.on('connect')
     def on_connect():
@@ -1816,6 +1872,7 @@ def _build_app(*, local_only=False):
         from flask import request as _req
         _host_sids.discard(_req.sid)
         _connected_players.pop(_req.sid, None)
+        _party_connections.pop(_req.sid, None)
         _player_meta.pop(_req.sid, None)
         _submitted_sids.discard(_req.sid)
         _broadcast_players_update()
@@ -1826,7 +1883,10 @@ def _build_app(*, local_only=False):
         name = str(data.get('name', '')).strip()
         if not name:
             return
+        if _connected_players.get(_req.sid) != name:
+            _party_connections.pop(_req.sid, None)
         _connected_players[_req.sid] = name
+        emit('party_hello', {'name': name})
         # Record per-device metadata (join time + IP) for the host duplicate view.
         # Keep the original join time if this sid is just re-asserting its name.
         existing = _player_meta.get(_req.sid)
@@ -1850,6 +1910,116 @@ def _build_app(*, local_only=False):
         if _current_question and name not in _shadow_kicked_players and name not in _banned_names:
             _served_queue.put(name)
         # Password-based host grant is handled by the claim_host event
+
+    @_socketio.on('party_hello')
+    def handle_party_hello(data):
+        from flask import request
+        if not isinstance(data, dict) or request.sid not in _connected_players:
+            return
+        if data.get('name', _connected_players[request.sid]) != _connected_players[request.sid]:
+            return
+        key = data.get('key')
+        if isinstance(key, str) and re.fullmatch(r'[a-f0-9]{48}', key):
+            _party_connections[request.sid] = key
+
+    @_socketio.on('party_action')
+    def handle_party_action(data):
+        from flask import request
+        if (not isinstance(data, dict) or not _party_game
+                or data.get('game') != _party_game
+                or request.sid not in _party_connections):
+            return False
+        # Only these fields go through, so a player can't pass for one of the host's sit-out requests.
+        # phase is required; a card and clue (Storyteller), a gap on the timeline (Timeline) or a choice
+        # (Higher or Lower) as the game needs.
+        texts = (('phase', 12), ('card', 64), ('clue', 160), ('choice', 12), ('action_id', 32))
+        if not isinstance(data.get('phase'), str) or any(
+                field in data and (not isinstance(data[field], str) or len(data[field]) > limit)
+                for field, limit in texts):
+            return False
+        if any(field in data and (type(data[field]) is not int or not 0 <= data[field] <= 100000)
+               for field in ('turn', 'gap', 'seat')):
+            return False
+        data = {field: data[field] for field in ('game', 'turn', 'phase', 'card', 'clue', 'choice', 'gap', 'seat',
+                                                 'action_id') if field in data}
+        try:
+            _party_actions.put_nowait((request.sid, data, time.monotonic()))
+        except queue.Full:
+            return False
+        return True
+
+    @_socketio.on('party_search')
+    def handle_party_search(data):
+        """A player searches for an anime to answer with (Majority): any anime, answered to them alone."""
+        from flask import request
+        if (not isinstance(data, dict) or not _party_game or data.get('game') != _party_game
+                or request.sid not in _party_connections):
+            return
+        query, search_id = data.get('q'), data.get('id')
+        if not isinstance(query, str) or len(query) > 80 or type(search_id) is not int:
+            return
+        from _app_scripts.queue_round import majority_search
+        try:
+            results = [majority_search.result_view(anime) for anime in majority_search.CATALOG.search(query)]
+        except Exception:
+            from core.app_logging import log_exception
+            log_exception('Majority search failed')
+            results = []
+        emit('party_search_results', {'id': search_id, 'q': query, 'results': results})
+
+    @_socketio.on('party_sit_out')
+    def handle_party_sit_out(data):
+        """A player sits out or comes back in; with a seat number, the host does it for that player."""
+        from flask import request
+        if (not isinstance(data, dict) or not _party_game or data.get('game') != _party_game
+                or not isinstance(data.get('out'), bool)):
+            return False
+        seat = data.get('seat')
+        if seat is None:
+            if request.sid not in _party_connections:
+                return False
+        elif type(seat) is not int or request.sid not in _host_sids:
+            return False
+        action = {'kind': 'sit_out', 'out': data['out'], 'seat': seat, 'host': request.sid in _host_sids}
+        try:
+            _party_actions.put_nowait((request.sid, action, time.monotonic()))
+        except queue.Full:
+            return False
+        return True
+
+    def _host_party_request(data):
+        from flask import request
+        return (isinstance(data, dict) and _party_game and data.get('game') == _party_game
+                and request.sid in _host_sids)
+
+    @_socketio.on('party_start')
+    def handle_party_start(data):
+        """The host starts the game from the lobby: a short countdown, or at once if it's counting down."""
+        from flask import request
+        if not _host_party_request(data):
+            return False
+        try:
+            _party_actions.put_nowait((request.sid, {'kind': 'start'}, time.monotonic()))
+        except queue.Full:
+            return False
+        return True
+
+    @_socketio.on('party_settings')
+    def handle_party_settings(data):
+        """The host changes the game's settings in the lobby (the session checks which, and their limits)."""
+        from flask import request
+        if not _host_party_request(data) or not isinstance(data.get('values'), dict) or len(data['values']) > 16:
+            return False
+        values = {key: value for key, value in data['values'].items()      # numbers, or yes/no settings
+                  if isinstance(key, str) and len(key) <= 32
+                  and (type(value) is bool or (type(value) is int and 0 <= value <= 100000))}
+        if not values:
+            return False
+        try:
+            _party_actions.put_nowait((request.sid, {'kind': 'settings', 'values': values}, time.monotonic()))
+        except queue.Full:
+            return False
+        return True
 
     @_socketio.on('claim_host')
     def handle_claim_host(data):

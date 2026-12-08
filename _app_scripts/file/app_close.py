@@ -16,6 +16,7 @@ import _app_scripts.data.config_io as config_io
 import _app_scripts.data.metadata_io as metadata_io
 import _app_scripts.file.scoreboard_control as scoreboard_control
 import _app_scripts.file.web_server.web_server as web_server
+from _app_scripts.queue_round import party
 
 
 _closing = False   # reentrancy guard
@@ -101,6 +102,7 @@ def on_app_close():
         return
     _closing = True
     root = state.widgets.root
+    party.dismiss()
     # Cancel any pending tooltip after() callback so it can't fire on a destroyed widget
     menu_builder.dismiss_menu_tooltip()
 

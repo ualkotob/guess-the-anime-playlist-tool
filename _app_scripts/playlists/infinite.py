@@ -106,10 +106,11 @@ def get_infinite_settings():
     return {**INFINITE_SETTINGS_DEFAULT, **stored}
 
 
-def get_infinite_directory_files():
+def get_infinite_directory_files(*, settings=None):
     """Resolve shared videos before filters and difficulty grouping see them."""
+    settings = get_infinite_settings() if settings is None else settings
     filenames = playlist_ops.get_directory_files(
-        include_non_local=get_infinite_settings().get("include_non_local_files", False),
+        include_non_local=settings.get("include_non_local_files", False),
         deduplicate_files=False, deduplicate_versions=False,
     )
     return playlist_ops.prefer_popular_shared_themes(filenames)
@@ -1035,7 +1036,7 @@ def fill_speculative_tail(n=None):
     threading.Thread(target=_worker, daemon=True).start()
 
 
-def _promote_or_generate_next():
+def _promote_or_generate_next(on_ready=None):
     """Advance infinite playlist by one track."""
     playlist = state.metadata.playlist
     if not playlist.get("infinite", False):
@@ -1052,13 +1053,15 @@ def _promote_or_generate_next():
         playlist_ops._notify_playlist_list_updated()
         cache_download.prefetch_next_themes()
         state.widgets.root.after(50, lambda: fill_speculative_tail())
+        if on_ready:
+            on_ready()
     else:
-        _threaded_generate_next()
+        _threaded_generate_next(on_ready)
         playlist.pop("spec_order", None)
         state.widgets.root.after(50, lambda: fill_speculative_tail())
 
 
-def _threaded_generate_next():
+def _threaded_generate_next(on_ready=None):
     """Run a non-speculative infinite pick in a background thread."""
     playlist = state.metadata.playlist
     next_playlist_order()
@@ -1083,6 +1086,8 @@ def _threaded_generate_next():
                 cache_download.prefetch_next_themes()
             else:
                 get_next_infinite_track()
+            if on_ready:
+                on_ready()
 
         state.widgets.root.after(0, _apply)
 

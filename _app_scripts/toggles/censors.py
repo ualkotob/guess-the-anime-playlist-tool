@@ -41,6 +41,7 @@ import _app_scripts.utils as utils
 # IDs (100-139, for up to 40 boxes â€” mpv renders lower IDs on top, so these sit
 # behind peek/grow/edge 50-59) and the background colour are module-owned.
 _CENSOR_ASS_OSD_IDS = list(range(100, 140))
+_drawn_censor_slots = 0
 _BACKGROUND_COLOR = state.colors.BACKGROUND_COLOR
 
 
@@ -78,6 +79,13 @@ def _osd_command(*args):
     osd_text.osd_command(*args)
 
 
+def _clear_unused_censor_slots(used):
+    global _drawn_censor_slots
+    for slot in _CENSOR_ASS_OSD_IDS[used:_drawn_censor_slots]:
+        _osd_command('osd-overlay', slot, 'none', '', 0, 0, 0, 'no')
+    _drawn_censor_slots = used
+
+
 def _commit_censor_osd():
     """Draw censor boxes via ASS osd-overlay (IDs 100â€“139), one slot per box."""
     global _censor_osd_last_size
@@ -86,29 +94,24 @@ def _commit_censor_osd():
     active = [(d["censor"], d.get("color", "black"))
               for d in censor_boxes.values() if not d.get("destroying")]
 
-    def _clear_all_slots():
-        for _sid in _CENSOR_ASS_OSD_IDS:
-            _osd_command('osd-overlay', _sid, 'none', '', 0, 0, 0, 'no')
-
     # Keep censors rendered while the blind/black overlay is active.  Censor
     # overlays use z=-1 below, while the blind uses z=1, so they remain hidden
     # behind it.  Having them ready before the blind is removed prevents mpv
     # from presenting an uncensored frame between the two OSD updates.
     if not active:
-        _clear_all_slots()
+        _clear_unused_censor_slots(0)
         _censor_osd_last_size = (0, 0)
         return
 
     # Hide while blur/pixelize filter is suppressing censors.
     if _is_filter_suppressing_censors():
-        _clear_all_slots()
+        _clear_unused_censor_slots(0)
         _censor_osd_last_size = (0, 0)
         return
 
     # Get actual mpv OSD (window) dimensions
     try:
-        osd_w = int(state.widgets.player._p.osd_width or 0)
-        osd_h = int(state.widgets.player._p.osd_height or 0)
+        osd_w, osd_h = osd_text.get_osd_size()
     except Exception:
         osd_w, osd_h = 0, 0
     if not osd_w or not osd_h:
@@ -237,8 +240,7 @@ def _commit_censor_osd():
         used_slots += 1
 
     # Clear any unused slots from a previous call that had more boxes
-    for slot_id in _CENSOR_ASS_OSD_IDS[used_slots:]:
-        _osd_command('osd-overlay', slot_id, 'none', '', 0, 0, 0, 'no')
+    _clear_unused_censor_slots(used_slots)
 
     _censor_osd_last_size = (osd_w, osd_h)
 
@@ -289,8 +291,7 @@ def remove_all_censor_boxes(filename=None):
     for cid in censors_to_delete:
         del censor_boxes[cid]
     if not censor_boxes:
-        for _sid in _CENSOR_ASS_OSD_IDS:
-            _osd_command('osd-overlay', _sid, 'none', '', 0, 0, 0, 'no')
+        _clear_unused_censor_slots(0)
 
 
 # ---------------------------------------------------------------------------
@@ -309,7 +310,8 @@ def load_censors():
     if os.path.exists(CENSORS_FOLDER):
         main_basename = os.path.basename(CENSOR_JSON_FILE)
         for fname in sorted(os.listdir(CENSORS_FOLDER)):
-            if fname.endswith(".json") and fname != main_basename:
+            # Cover censors (cover_censors.json, ramuns_cover_censors.json) live here too, in their own format.
+            if fname.endswith(".json") and fname != main_basename and not fname.endswith("cover_censors.json"):
                 try:
                     with open(os.path.join(CENSORS_FOLDER, fname), "r") as f:
                         data = json.load(f)

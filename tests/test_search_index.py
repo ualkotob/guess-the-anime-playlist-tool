@@ -63,7 +63,12 @@ def catalog(monkeypatch, tmp_path):
     monkeypatch.setattr(metadata_display.censors, "_youtube_censor_list", {})
     monkeypatch.setattr(search_ops, "_search_index", None)
     monkeypatch.setattr(search_ops, "_search_index_key", None)
-    monkeypatch.setattr(search_ops, "_schedule_index_refresh", lambda: None)
+    monkeypatch.setattr(search_ops, "_catalog_pending", {})
+    monkeypatch.setattr(search_ops, "_catalog_checked", {})
+    monkeypatch.setattr(search_ops, "_catalog_key", None)
+    monkeypatch.setattr(search_ops, "_catalog_ready", {})
+    # Exercise the queued work explicitly; no worker outlives the fixture.
+    monkeypatch.setattr(search_ops, "_catalog_worker_active", True)
     metadata_fetch.build_filename_to_mal_map()
     return cache_folder
 
@@ -302,10 +307,8 @@ def test_render_lookup_does_not_wait_for_index_worker(catalog):
 
 
 def test_render_lookup_reuses_last_index_while_it_is_stale_or_rebuilding(catalog, monkeypatch):
-    refreshes = []
-    monkeypatch.setattr(search_ops, "_schedule_index_refresh", lambda: refreshes.append(True))
-    assert metadata_display.get_filenames_from_artist("King Gnu") == sorted([MAIN, ACOUSTIC])
-    metadata_fetch.invalidate_metadata_cache()  # As a prefetch download's metadata fetch does.
+    search_ops.search_playlist("banana")
+    metadata_fetch.invalidate_metadata_cache()
     assert search_ops._search_data_key() != search_ops._search_index_key
     monkeypatch.setattr(search_ops, "_get_search_index", lambda: pytest.fail("A render rebuilt the index"))
     monkeypatch.setattr(search_ops, "prepare_search_index", lambda: pytest.fail("A render started a rebuild"))
@@ -313,7 +316,7 @@ def test_render_lookup_reuses_last_index_while_it_is_stale_or_rebuilding(catalog
     with search_ops._search_index_lock:  # The quiet-period refresh is running.
         assert search_ops.get_catalog_matches("studio", "MAPPA", wait=False) == sorted([MAIN, ACOUSTIC, RED])
         assert metadata_fetch.get_artists_string(["King Gnu"], total=True) == "King Gnu [2]"
-    assert len(refreshes) == 3
+    assert set(search_ops._catalog_pending) == {("artist", "King Gnu"), ("studio", "MAPPA")}
 
 
 def test_info_popup_waits_only_for_the_first_index(catalog, monkeypatch):
@@ -327,23 +330,22 @@ def test_info_popup_waits_only_for_the_first_index(catalog, monkeypatch):
     assert information_popup.get_studio_entries_data("MAPPA")["entry_count"] == 1
 
 
-def test_index_refresh_waits_for_theme_changes_to_settle(monkeypatch):
-    timers = []
-    class Timer:
-        def __init__(self, delay, callback):
-            self.delay, self.callback, self.cancelled = delay, callback, False
-            timers.append(self)
-        def start(self):
-            pass
-        def cancel(self):
-            self.cancelled = True
-    monkeypatch.setattr(search_ops.threading, "Timer", Timer)
-    monkeypatch.setattr(search_ops, "_index_refresh_timer", None)
+def test_playback_labels_rank_only_relevant_files_without_building_search(catalog, monkeypatch):
+    scanned = []
+    rows = search_ops._search_rows
+    def lookup(aliases, candidates=None):
+        assert candidates is not None
+        scanned.append(candidates)
+        return rows(aliases, candidates)
+    monkeypatch.setattr(search_ops, "_search_rows", lookup)
     for _ in range(3):
-        search_ops._schedule_index_refresh()
-    assert [timer.cancelled for timer in timers] == [True, True, False]
-    assert timers[-1].delay == search_ops.INDEX_REFRESH_DELAY
-    assert timers[-1].callback is search_ops.prepare_search_index
+        assert search_ops.get_catalog_matches("artist", "King Gnu", wait=False) is None
+    search_ops._fill_catalog_labels()
+    assert len(scanned) == 1
+    assert MAIN in scanned[0] and "Other-OP1.webm" not in scanned[0]
+    assert search_ops.get_catalog_matches("artist", "King Gnu", wait=False) == sorted([MAIN, ACOUSTIC])
+    assert not search_ops._catalog_pending
+    assert search_ops._search_index is None
 
 
 def test_artist_count_fills_in_after_index_preparation(catalog, monkeypatch):
@@ -367,7 +369,7 @@ def test_artist_count_fills_in_after_index_preparation(catalog, monkeypatch):
     column = SimpleNamespace(window_create=lambda *a, **k: None)
     metadata_display.add_catalog_total_button(column, "artist", "King Gnu")
     assert buttons[0].options["state"] == "disabled"
-    search_ops._get_search_index()
+    search_ops._fill_catalog_labels()
     callbacks.pop(0)()
     assert buttons[0].options["text"] == "[2]"
     assert buttons[0].options["state"] == "normal"

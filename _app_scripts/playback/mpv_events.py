@@ -14,6 +14,7 @@ import queue
 
 from core.game_state import state
 from _app_scripts.playback import coming_up_ui, blind_screen, transport, osd_text
+from _app_scripts.queue_round import party
 from _app_scripts.queue_round.lightning_rounds import (
     filter_overlay, edge_overlay, peek_overlay, grow_overlay,
     mismatch_round, peek_dispatch, round_start_guard,
@@ -40,7 +41,7 @@ def _on_player_idle(name, is_idle):
             _idle_stop_after_id = None
             # Only call stop() if currently_playing hasn't changed since we fired
             # (i.e. stop() wasn't already called by something else).
-            if state.playback.currently_playing is snapshot and snapshot:
+            if state.playback.currently_playing is snapshot and snapshot and not party.active():
                 try:
                     transport.stop()
                 except Exception:
@@ -236,6 +237,7 @@ def _setup_mpv_click_handler(hwnd):
     WM_LBUTTONDOWN   = 0x0201
     WM_LBUTTONUP     = 0x0202
     WM_LBUTTONDBLCLK = 0x0203
+    WM_CLOSE         = 0x0010
     _press_time       = [None]
     _last_down_time   = [0.0]
     _is_double_press  = [False]
@@ -260,6 +262,9 @@ def _setup_mpv_click_handler(hwnd):
         ctypes.wintypes.WPARAM, ctypes.wintypes.LPARAM,
     )
     def _wndproc(h, msg, wp, lp):
+        if msg == WM_CLOSE and party.active():
+            _mpv_click_queue.put_nowait("close_party")
+            return 0
         if msg == WM_LBUTTONDOWN:
             now = _time.monotonic()
             _is_double_press[0] = (now - _last_down_time[0]) < _DBLCLK_S
@@ -277,7 +282,7 @@ def _setup_mpv_click_handler(hwnd):
                     # Do NOT call root.after() here: this callback runs on mpv's
                     # window thread and touching the Tcl/Tk lock deadlocks when
                     # the main thread holds it.
-                    _mpv_click_queue.put_nowait(True)
+                    _mpv_click_queue.put_nowait((lp & 0xFFFF, (lp >> 16) & 0xFFFF))
         elif msg == WM_LBUTTONDBLCLK:
             # CS_DBLCLKS IS set: replaces the second WM_LBUTTONDOWN.
             # Cancel the first click and reset state so the following LBUTTONUP
@@ -315,13 +320,22 @@ def _poll_mpv_clicks():
     try:
         while not _mpv_click_queue.empty():
             item = _mpv_click_queue.get_nowait()
-            if item is True:
+            if item == "close_party":
+                if _playpause_pending[0] is not None:
+                    root.after_cancel(_playpause_pending[0])
+                    _playpause_pending[0] = None
+                party.close_window()
+            elif isinstance(item, tuple):
                 # Defer play_pause by 200 ms.  This gives the cancel sentinel from
                 # the second click of a double-click time to arrive and abort the
                 # timer before it fires, without any perceptible lag on single clicks.
                 if _playpause_pending[0] is None:
-                    def _fire(_pending=_playpause_pending):
+                    def _fire(position=item, _pending=_playpause_pending):
                         _pending[0] = None
+                        if party.active():
+                            if not party.click(*position):
+                                transport.play_pause()
+                            return
                         if not (grow_overlay.grow_overlay_boxes or (
                                 filter_overlay.filter_vf_active and
                                 filter_overlay._filter_vf_variant == 'zoom')):

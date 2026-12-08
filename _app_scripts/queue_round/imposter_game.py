@@ -1,0 +1,393 @@
+"""Rules for Imposter: a grid of 15 anime that share a theme; everyone but the imposter knows which one is
+the secret, everyone gives a one-word clue, then the room votes on who the imposter is."""
+
+from collections import Counter, deque
+from dataclasses import dataclass
+
+from _app_scripts.queue_round import party_history
+from _app_scripts.queue_round.party_game import (  # noqa: F401  (the clue rules, re-exported)
+    CLUE_LENGTH, RECAP_SECONDS, PartyGame, clue_problem, token_flight, words_of,
+)
+
+
+TITLE = "Imposter"
+MIN_PLAYERS = 3
+GRID = 15               # 3 rows of 5: suits a widescreen TV with clues at either side
+CLUES_ALL_IN = 3        # grace once every clue is in
+VOTES_ALL_IN = 5        # ...and once every vote is in (votes can still change)
+CLUE_STEP = 2.4         # each clue's moment in the spotlight, before it moves to its player's place
+VOTES_LINGER = 1.5      # every vote on its player, before the accusation
+ACCUSE_SECONDS = 2.8    # "Ramun_Flame is…"
+VERDICT_SECONDS = 3.5   # "…the Imposter!"
+ANSWER_SECONDS = 7      # the secret anime, and how the round went
+RECENT_THEMES = 25      # themes not used again for this many rounds
+KIND_WEIGHTS = {"tag": 5, "studio": 3, "year": 1, "artist": 1, "source": 0.6}     # how often each kind of theme comes up
+
+
+def tokens_seconds(count):
+    return token_flight(count) + VOTES_LINGER if count else VOTES_LINGER
+
+
+@dataclass(frozen=True)
+class Settings:
+    clue: int = 45          # seconds to write a clue
+    vote: int = 60          # seconds to discuss and vote
+    guess: int = 20         # seconds for a caught imposter's last chance
+    rounds: int = 0         # the game ends after this many rounds; 0 for no limit
+    target: int = 0         # ...or once someone reaches this score; 0 for none
+    tiebreak: bool = False  # a tie for the lead at the end plays on, a round at a time, until someone's ahead
+    found: int = 1          # an innocent who voted for the imposter
+    caught: int = 2         # every innocent, when the imposter is caught and guesses wrong
+    guessed: int = 2        # a caught imposter who guesses the anime
+    escaped: int = 4        # an imposter who isn't caught
+    unseen: int = 5         # ...without a single vote
+
+
+@dataclass(frozen=True)
+class Card:
+    id: str
+    title: str
+    cover: str
+    tier: int = 0           # popularity group (easy, medium, hard)
+    series: str = ""        # one card per series on a grid
+    tracks: tuple[str, ...] = ()
+    metadata_entry: str | None = None
+
+
+@dataclass(frozen=True)
+class Theme:
+    kind: str               # tag, studio, year, artist or source
+    value: str
+    label: str              # what the TV says, e.g. "Studio: MAPPA"
+    cards: tuple[str, ...]  # every card that fits (from GRID or more series)
+
+
+class Game(PartyGame):
+    MIN_PLAYERS = MIN_PLAYERS
+    ROUND_PHASES = ("waiting", "clue", "reveal", "vote", "verdict", "guess")
+
+    def __init__(self, cards, themes, settings, *, rng=None, past=None):
+        super().__init__(settings, rng=rng)
+        self.cards = {card.id: card for card in cards}
+        self.themes = list(themes)
+        self.recent = deque(maxlen=RECENT_THEMES)
+        self.past = past or {}      # {theme key: age} of themes the last games on this playlist used
+        self.theme = None
+        self.grid = []              # GRID card ids, in grid order
+        self.secret = None          # the card everyone but the imposter knows
+        self.round_players = []     # who was dealt into this round, in turn order
+        self.imposter = None
+        self.clues = {}             # player -> their word
+        self.votes = {}             # player -> who they voted for
+        self.reveal_index = -1      # the clue in the spotlight
+        self.verdict_stage = None   # "tokens", "accuse", then "verdict"
+        self.accused = None         # who got the most votes, alone; None on a tie or no votes
+        self.caught = False
+        self.guess = None           # the card a caught imposter picked
+        self.results = {}           # player -> points this round
+        self.outcome = None         # "caught", "guessed", "escaped" or "unseen"
+
+    def _round_limit(self):
+        return self.settings.rounds
+
+    # ── dealing ───────────────────────────────────────────────────────────
+    @staticmethod
+    def theme_key(theme):
+        return f"{theme.kind}:{theme.value}"
+
+    def _pick_theme(self):
+        """A theme not used lately, its kind chosen by weight (descriptive tags most often). Themes no recent game
+        on this playlist used come first, while there are enough of them to choose from."""
+        fresh = [theme for theme in self.themes if (theme.kind, theme.value) not in self.recent] or self.themes
+        if not fresh:
+            return None
+        fresh = party_history.rested(fresh, self.theme_key, self.past)
+        kinds = sorted({theme.kind for theme in fresh})
+        kind = self.rng.choices(kinds, weights=[KIND_WEIGHTS.get(kind, 1) for kind in kinds])[0]
+        return self.rng.choice([theme for theme in fresh if theme.kind == kind])
+
+    def _deal_grid(self, theme):
+        """GRID cards from as many different series, taking popularity groups in turn so the grid is a mix."""
+        by_series = {}
+        for card_id in theme.cards:
+            by_series.setdefault(self.cards[card_id].series or card_id, []).append(card_id)
+        series = list(by_series)
+        self.rng.shuffle(series)
+        groups = {}
+        for name in series:
+            card_id = self.rng.choice(by_series[name])
+            groups.setdefault(self.cards[card_id].tier, []).append(card_id)
+        grid, order = [], sorted(groups)
+        while len(grid) < GRID and any(groups.values()):
+            for tier in order:
+                if groups[tier] and len(grid) < GRID:
+                    grid.append(groups[tier].pop())
+        self.rng.shuffle(grid)
+        return grid
+
+    # ── turns ─────────────────────────────────────────────────────────────
+    def _start_turn(self, now):
+        eligible = self._active()
+        if len(eligible) < self.MIN_PLAYERS:
+            return
+        if self._limits_reached():
+            self.finish(now)
+            return
+        theme = self._pick_theme()
+        if theme is None:
+            self.finish(now)
+            return
+        self.recent.append((theme.kind, theme.value))
+        self.used_keys.append(self.theme_key(theme))
+        self.theme = theme
+        self.grid = self._deal_grid(theme)
+        self.secret = self.rng.choice(self.grid)
+        self.round_players = [key for key in self.rotation if key in eligible]
+        self.imposter = self.rng.choice(self.round_players)        # truly random: anyone, any round
+        self.clues, self.votes, self.results = {}, {}, {}
+        self.reveal_index, self.verdict_stage = -1, None
+        self.accused, self.caught, self.guess, self.outcome = None, False, None, None
+        self.turn += 1
+        self._mark_played(eligible)
+        self._set_phase("clue", now, self.settings.clue)
+
+    def _in_round(self, key):
+        return key in self.round_players and key in self._active()
+
+    def _hurry(self, now):
+        """Cut the clock short once every clue, or every vote, is in."""
+        if self.paused or self.phase not in ("clue", "vote"):
+            return
+        playing = [key for key in self.round_players if key in self._active()]
+        done, grace = (self.clues, CLUES_ALL_IN) if self.phase == "clue" else (self.votes, VOTES_ALL_IN)
+        end = now + grace
+        if playing and all(key in done for key in playing) and (self.deadline is None or self.deadline > end):
+            self.deadline = end
+            self._touch()
+
+    def submit(self, key, event, now):
+        # Pausing only stops the clock: players can still write, vote, or guess.
+        if (not self._in_round(key) or event.get("game") != self.id or event.get("turn") != self.turn
+                or event.get("phase") != self.phase):
+            return False
+        if self.deadline is not None and self._clock(now) >= self.deadline:
+            return False
+        if self.phase == "clue":
+            secret_title = None if key == self.imposter else self.cards[self.secret].title
+            if clue_problem(event.get("clue"), secret_title):
+                return False
+            self.clues[key] = event["clue"].strip()
+        elif self.phase == "vote":
+            seat = event.get("seat")
+            if type(seat) is not int or not 0 <= seat < len(self.rotation):
+                return False
+            suspect = self.rotation[seat]
+            if suspect == key or suspect not in self.round_players:
+                return False
+            self.votes[key] = suspect
+        elif self.phase == "guess":
+            if key != self.imposter or event.get("card") not in self.grid:
+                return False
+            self.guess = event["card"]
+            self.seats[key].played = True
+            self._answer(now)
+            return True
+        else:
+            return False
+        self.seats[key].played = True
+        self._hurry(now)
+        self._touch()
+        return True
+
+    def advance(self, now):
+        if self.paused:
+            self.pause(now)
+        if self.phase == "lobby":
+            if self._lobby_start(now):      # the host's start: a countdown, or at once if it's counting
+                self._start_turn(now)
+        elif self.phase == "waiting":
+            self._start_turn(now)
+        elif self.phase == "clue":
+            if not self.clues:              # no clues yet: skip to a new grid
+                self._next_round(now, "Skipped to a new grid.")
+            else:
+                self._reveal_clue(now)
+        elif self.phase == "reveal":
+            self._reveal_clue(now)
+        elif self.phase == "vote":
+            self._verdict(now)
+        elif self.phase == "verdict":
+            self._next_verdict_stage(now)
+        elif self.phase == "guess":
+            self._answer(now)               # out of time: no guess
+        elif self.phase == "answer":
+            self._set_phase("recap", now, RECAP_SECONDS)
+        elif self.phase == "recap":
+            if self._limits_reached():
+                self.finish(now)
+            else:
+                self._next_round(now)
+
+    def clue_order(self):
+        """Players whose clues are shown, in turn order."""
+        return [key for key in self.round_players if key in self.clues]
+
+    def _reveal_clue(self, now):
+        """The clues come up one at a time, each in the spotlight before it moves to its player."""
+        self.reveal_index += 1
+        self.status = ""            # a skipped grid's note lasts until the clues come up
+        if self.reveal_index < len(self.clue_order()):
+            self._set_phase("reveal", now, CLUE_STEP)
+        else:
+            self._set_phase("vote", now, self.settings.vote)
+            self._hurry(now)
+
+    def _verdict(self, now):
+        counts = Counter(self.votes.values())
+        top = max(counts.values(), default=0)
+        leaders = [key for key, count in counts.items() if count == top]
+        self.accused = leaders[0] if top and len(leaders) == 1 else None      # a tie accuses nobody
+        self.caught = self.accused == self.imposter
+        self.verdict_stage = "tokens"
+        self._set_phase("verdict", now, tokens_seconds(len(self.votes)))
+
+    def _next_verdict_stage(self, now):
+        if self.verdict_stage == "tokens":
+            self.verdict_stage = "accuse"
+            self._set_phase("verdict", now, ACCUSE_SECONDS)
+        elif self.verdict_stage == "accuse":
+            self.verdict_stage = "verdict"
+            self._set_phase("verdict", now, VERDICT_SECONDS)
+        elif self.caught and self.imposter in self._active():
+            self._set_phase("guess", now, self.settings.guess)      # a last chance at the anime
+        else:
+            self._answer(now)
+
+    def _answer(self, now):
+        """Score the round and show the secret anime."""
+        settings = self.settings
+        innocents = [key for key in self.round_players if key != self.imposter]
+        results = Counter()
+        for voter, suspect in self.votes.items():
+            if voter != self.imposter and suspect == self.imposter:
+                results[voter] += settings.found
+        if self.caught and self.guess == self.secret:
+            self.outcome = "guessed"
+            results[self.imposter] += settings.guessed
+        elif self.caught:
+            self.outcome = "caught"
+            for key in innocents:
+                results[key] += settings.caught
+        elif self.imposter in self.votes.values():
+            self.outcome = "escaped"
+            results[self.imposter] += settings.escaped
+        else:
+            self.outcome = "unseen"
+            results[self.imposter] += settings.unseen
+        self.results = dict(results)
+        for key, points in self.results.items():
+            if points and key in self.seats:
+                self._give(key, points)
+        self.rounds += 1
+        self._set_phase("answer", now, ANSWER_SECONDS)
+
+    def _next_round(self, now, status=""):
+        self.status = status
+        self._set_phase("waiting", now)
+        if not self.paused:
+            self._start_turn(now)
+
+    def finish(self, now):
+        if self.phase == "finished":
+            return
+        self.paused = False
+        self.pause_time = None
+        self._set_phase("finished", now)
+
+    # ── what everyone sees ────────────────────────────────────────────────
+    def phase_status(self):
+        """Return (names asked to act, names who have) for the scoreboard's ? and check marks."""
+        if self.phase not in ("clue", "vote"):
+            return set(), set()
+        done = self.clues if self.phase == "clue" else self.votes
+        asked = [key for key in self.round_players if key in self._active()]
+        return {self.seats[key].name for key in asked}, {self.seats[key].name for key in done if key in self.seats}
+
+    def turn_record(self):
+        """The round for the session log, once it's been scored."""
+        if self.outcome is None:
+            return None
+        name = {key: self.seats[key].name for key in self.round_players}
+        card = self.cards[self.secret]
+        return {
+            "turn": self.rounds,
+            "theme": self.theme.label,
+            # Nested on purpose: a top-level "filename" would count the round as a played theme.
+            "anime": {"title": card.title, "entry": card.metadata_entry},
+            "imposter": name[self.imposter],
+            "clues": {name[key]: word for key, word in self.clues.items()},
+            "votes": {name[key]: name[suspect] for key, suspect in self.votes.items()},
+            "accused": name.get(self.accused) if self.accused else None,
+            "outcome": self.outcome,
+            "guess": self.cards[self.guess].title if self.guess else None,
+            "points": {name[key]: points for key, points in self.results.items() if points},
+        }
+
+    def card_view(self, card_id):
+        card = self.cards[card_id]
+        return {"id": card.id, "title": card.title, "cover": card.cover}
+
+    def view(self, now, key=None):
+        active = self._active()
+        dealt = key in self.round_players
+        name = {player: self.seats[player].name for player in self.seats}
+        shown_phase = self.phase in ("clue", "reveal", "vote", "verdict", "guess", "answer", "recap")
+        answered = self.phase in ("answer", "recap", "finished") and self.outcome is not None
+        verdict_done = (self.phase == "verdict" and self.verdict_stage == "verdict") or self.phase in ("guess", "answer",
+                                                                                                         "recap")
+        order = self.clue_order()
+        revealed = len(order) if self.phase not in ("clue", "reveal") else max(0, self.reveal_index + (self.phase == "reveal"))
+        players = [{"seat": self.rotation.index(player), "name": name[player],
+                    "clued": player in self.clues, "voted": player in self.votes,
+                    "clue": self.clues[player] if player in order[:revealed] else None}
+                   for player in self.round_players]
+        role = None
+        if dealt and shown_phase:
+            role = "imposter" if key == self.imposter else "innocent"
+        votes = ([{"voter": name[voter], "suspect": name[suspect]} for voter, suspect in self.votes.items()]
+                 if self.phase in ("verdict", "guess", "answer", "recap") else [])
+        return {
+            **self._base_view(now, key),
+            "theme": self.theme.label if self.theme and shown_phase else None,
+            "grid": [self.card_view(card) for card in self.grid] if shown_phase else [],
+            # The secret: to the innocents from the start, to everyone once the round is answered.
+            "secret": self.secret if shown_phase and ((dealt and key != self.imposter) or answered) else None,
+            "role": role,
+            "players": players if shown_phase else [],
+            "spotlight": name[order[self.reveal_index]]      # whose clue is in the spotlight
+            if self.phase == "reveal" and 0 <= self.reveal_index < len(order) else None,
+            "votes": votes,
+            "own_clue": self.clues.get(key), "own_vote": name.get(self.votes.get(key)) if key in self.votes else None,
+            "verdict_stage": self.verdict_stage if self.phase == "verdict" else None,
+            "accused": name.get(self.accused) if self.phase in ("verdict", "guess", "answer", "recap") and self.accused
+            else None,
+            "imposter": name[self.imposter] if self.imposter and (verdict_done or self.phase == "finished") else None,
+            "caught": self.caught if verdict_done else None,
+            "guess": self.guess if answered else None,
+            "outcome": self.outcome if answered else None,
+            "awards": [{"name": name[player], "points": points} for player, points in self.results.items()
+                       if points and answered],
+            "can_clue": dealt and key in active and self.phase == "clue",
+            "can_vote": dealt and key in active and self.phase == "vote",
+            "can_guess": key == self.imposter and self.phase == "guess",
+            "clued": len(self.clues), "voted": len(self.votes),
+            "scoring": {name: getattr(self.settings, name) for name in ("found", "caught", "guessed", "escaped", "unseen")},
+            "waiting_for": [name[player] for player in self.round_players if player in active
+                            and ((self.phase == "clue" and player not in self.clues)
+                                 or (self.phase == "vote" and player not in self.votes))],
+            "playing": self.secret if self.phase in ("answer", "recap") else None,     # its theme plays at the answer
+            "last_turn": self.phase == "recap" and self._limits_reached(),
+            "seats": [{"name": self.seats[player].name} for player in self.rotation
+                      if player in active and self.phase == "lobby"],
+            "standings": self._standings_view(key, Counter(self.results) if self.phase in ("answer", "recap") else None),
+        }

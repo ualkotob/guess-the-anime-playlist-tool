@@ -20,6 +20,11 @@ _STARTUP_COVER_FILTER = (
 )
 
 
+def mpv_volume(volume_level):
+    """mpv's 0-100 volume for the app's 0-200 level."""
+    return max(0.0, min(100.0, volume_level / 2.0))
+
+
 class MediaPlayer:
     """
     Unified media-player abstraction - Phase 2: mpv backend.
@@ -222,7 +227,7 @@ class MediaPlayer:
     # ---- Volume: 0-200 scale (app convention) ----
     def set_volume(self, v: int):
         try:
-            volume = max(0.0, min(100.0, v / 2.0))
+            volume = mpv_volume(v)
             if volume != self._requested_volume:
                 self._p.command_async('set', 'volume', str(volume))
                 self._requested_volume = volume

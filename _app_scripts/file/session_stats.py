@@ -24,6 +24,10 @@ session_start_time = None
 _last_web_revealed_theme_entry = None
 _last_web_session_lines = None
 _FIXED_PLAYLIST_RELOAD_WINDOW_SECONDS = 5 * 60
+# The party games on the player page: session log prefix -> name. Each finished round is logged as
+# "<prefix>_turn" (skipped Storyteller turns aren't; every Timeline card is). Add new games here.
+PARTY_GAMES = {"storyteller": "Storyteller", "timeline": "Timeline", "imposter": "Imposter", "crossover": "Crossover",
+               "higher_lower": "Higher or Lower", "majority": "Majority", "fake_title": "Fake Title"}
 
 
 # ---------------------------------------------------------------------------
@@ -285,6 +289,8 @@ def get_session_summary_counts(data=None):
 
     unique_themes = get_unique_themes_from_entries(data)
     opening_count, ending_count = get_op_ed_counts(unique_themes)
+    party_counts = {name: sum(1 for entry in data if entry.get("type") == f"{prefix}_turn")
+                    for prefix, name in PARTY_GAMES.items()}
 
     return {
         "themes_played": len(unique_themes),
@@ -299,6 +305,10 @@ def get_session_summary_counts(data=None):
             1 for entry in data
             if entry.get("type") == "youtube"
         ),
+        # Only rounds that were played out are logged, so skipped Storyteller turns don't count.
+        "storyteller_count": party_counts["Storyteller"],
+        "timeline_count": party_counts["Timeline"],
+        "party_counts": party_counts,
     }
 
 
@@ -342,6 +352,9 @@ def generate_session_stats(data=None):
     lightning_tracks = summary["lightning_count"]
     if lightning_tracks > 0:
         stats_lines.append(f"Lightning Rounds: {lightning_tracks}")
+    for name, count in summary["party_counts"].items():     # one line per party game in the text file
+        if count > 0:
+            stats_lines.append(f"{name} Rounds: {count}")
 
     fixed_playlist_count = summary["fixed_playlist_count"]
     if fixed_playlist_count > 0:
@@ -462,6 +475,121 @@ def generate_text_from_session_data(data=None):
                 f"{'[' + team + '] ' if team else ''}{player} {delta:+g} "
                 f"{delta_str} ({old_score} \u2192 {new_score})"
             )
+        elif entry_type == "storyteller_start":
+            players = entry.get("players", [])
+            session_string = f"{session_string} [STORYTELLER START] {len(players)} players: {', '.join(players)}"
+        elif entry_type == "storyteller_turn":
+            answer = entry.get("answer", {})
+            found = ", ".join(answer.get("voters", [])) or "nobody"
+            decoys = "; ".join(
+                f"{decoy.get('title')} ({decoy.get('owner')}"
+                + (f", fooled {', '.join(decoy['voters'])}" if decoy.get("voters") else "") + ")"
+                for decoy in entry.get("decoys", [])
+            ) or "none"
+            points = ", ".join(f"{name} +{pts}" for name, pts in entry.get("points", {}).items() if pts) or "none"
+            session_string = (
+                f"{session_string} [STORYTELLER #{entry.get('turn')}] {entry.get('storyteller')}: "
+                f"“{entry.get('clue')}” → {answer.get('title')} | Found by: {found} | "
+                f"Decoys: {decoys} | Points: {points}"
+            )
+        elif entry_type == "storyteller_end":
+            standings = ", ".join(f"{row.get('name')} {row.get('score')}" for row in entry.get("standings", []))
+            session_string = f"{session_string} [STORYTELLER END] {standings or 'no players'}"
+        elif entry_type == "timeline_start":
+            players = entry.get("players", [])
+            session_string = f"{session_string} [TIMELINE START] {len(players)} players: {', '.join(players)}"
+        elif entry_type == "timeline_turn":
+            anime = entry.get("anime", {})
+            aired = anime.get("season") or anime.get("year")
+            points = ", ".join(f"{name} +{pts}" for name, pts in entry.get("points", {}).items() if pts) or "none"
+            session_string = (
+                f"{session_string} [TIMELINE #{entry.get('turn')}] {anime.get('title')} ({aired}) | "
+                f"Correct: {', '.join(entry.get('correct', [])) or 'nobody'} | "
+                f"One off: {', '.join(entry.get('close', [])) or 'nobody'} | Points: {points}"
+            )
+        elif entry_type == "imposter_start":
+            players = entry.get("players", [])
+            session_string = f"{session_string} [IMPOSTER START] {len(players)} players: {', '.join(players)}"
+        elif entry_type == "imposter_turn":
+            clues = ", ".join(f"{name}: {word}" for name, word in entry.get("clues", {}).items()) or "none"
+            outcome = {"caught": "caught, guessed wrong", "guessed": "caught, guessed right",
+                       "escaped": "got away", "unseen": "got away without a vote"}.get(entry.get("outcome"), "")
+            points = ", ".join(f"{name} +{pts}" for name, pts in entry.get("points", {}).items() if pts) or "none"
+            session_string = (
+                f"{session_string} [IMPOSTER #{entry.get('turn')}] {entry.get('theme')}: "
+                f"{entry.get('anime', {}).get('title')} | Imposter: {entry.get('imposter')} ({outcome}) | "
+                f"Clues: {clues} | Points: {points}"
+            )
+        elif entry_type == "imposter_end":
+            standings = ", ".join(f"{row.get('name')} {row.get('score')}" for row in entry.get("standings", []))
+            session_string = f"{session_string} [IMPOSTER END] {standings or 'no players'}"
+        elif entry_type == "crossover_start":
+            players = entry.get("players", [])
+            session_string = f"{session_string} [CROSSOVER START] {len(players)} players: {', '.join(players)}"
+        elif entry_type == "crossover_turn":
+            pair = " + ".join(str(anime.get("title")) for anime in entry.get("anime", []))
+            points = ", ".join(f"{name} +{pts}" for name, pts in entry.get("points", {}).items() if pts) or "none"
+            session_string = (
+                f"{session_string} [CROSSOVER #{entry.get('turn')}] {entry.get('giver')}: "
+                f"“{entry.get('clue')}” → {pair} | Found by: {', '.join(entry.get('found', [])) or 'nobody'} | "
+                f"Points: {points}"
+            )
+        elif entry_type == "crossover_end":
+            standings = ", ".join(f"{row.get('name')} {row.get('score')}" for row in entry.get("standings", []))
+            session_string = f"{session_string} [CROSSOVER END] {standings or 'no players'}"
+        elif entry_type == "higher_lower_start":
+            players = entry.get("players", [])
+            session_string = f"{session_string} [HIGHER OR LOWER START] {len(players)} players: {', '.join(players)}"
+        elif entry_type == "higher_lower_turn":
+            measure = "MAL score" if entry.get("measure") == "score" else "MAL members"
+            calls = "; ".join(
+                f"{q.get('anime', {}).get('title')} {q.get('answer')} than {q.get('against', {}).get('title')}"
+                for q in entry.get("questions", [])) or "none"
+            correct = ", ".join(f"{name} {count}" for name, count in entry.get("correct", {}).items()) or "nobody"
+            points = ", ".join(f"{name} +{pts}" for name, pts in entry.get("points", {}).items() if pts) or "none"
+            session_string = (
+                f"{session_string} [HIGHER OR LOWER #{entry.get('turn')}] {measure}: {calls} | "
+                f"Right: {correct} | Points: {points}"
+            )
+        elif entry_type == "higher_lower_end":
+            standings = ", ".join(f"{row.get('name')} {row.get('score')}" for row in entry.get("standings", []))
+            session_string = f"{session_string} [HIGHER OR LOWER END] {standings or 'no players'}"
+        elif entry_type == "majority_start":
+            players = entry.get("players", [])
+            session_string = f"{session_string} [MAJORITY START] {len(players)} players: {', '.join(players)}"
+        elif entry_type == "majority_turn":
+            groups = "; ".join(f"{group.get('anime')} ({', '.join(group.get('players', []))})"
+                               for group in entry.get("groups", [])) or "no answers"
+            ban = f" | Banned by {entry.get('banner')}: {entry.get('ban') or 'nothing'}" if entry.get("banner") else ""
+            points = ", ".join(f"{name} +{pts}" for name, pts in entry.get("points", {}).items() if pts) or "none"
+            session_string = (
+                f"{session_string} [MAJORITY #{entry.get('turn')}] \u201c{entry.get('prompt')}\u201d "
+                f"({'written' if entry.get('written') else 'picked'} by {entry.get('picker')}): {groups}{ban} | "
+                f"Points: {points}"
+            )
+        elif entry_type == "majority_end":
+            standings = ", ".join(f"{row.get('name')} {row.get('score')}" for row in entry.get("standings", []))
+            session_string = f"{session_string} [MAJORITY END] {standings or 'no players'}"
+        elif entry_type == "fake_title_start":
+            players = entry.get("players", [])
+            session_string = f"{session_string} [FAKE TITLE START] {len(players)} players: {', '.join(players)}"
+        elif entry_type == "fake_title_turn":
+            fakes = "; ".join(f"{name}: \u201c{text}\u201d" for name, text in entry.get("fakes", {}).items()) or "none"
+            house = f" | Other anime: {'; '.join(entry.get('house', []))}" if entry.get("house") else ""
+            found = ", ".join(entry.get("found", [])) or "nobody"
+            points = ", ".join(f"{name} +{pts}" for name, pts in entry.get("points", {}).items() if pts) or "none"
+            swapped = entry.get("skipped") or 0
+            skipped = f" ({swapped} cover{'s' if swapped != 1 else ''} swapped)" if swapped else ""
+            session_string = (
+                f"{session_string} [FAKE TITLE #{entry.get('turn')}] {entry.get('anime', {}).get('title')}{skipped} | "
+                f"Fakes: {fakes}{house} | Found it: {found} | Points: {points}"
+            )
+        elif entry_type == "fake_title_end":
+            standings = ", ".join(f"{row.get('name')} {row.get('score')}" for row in entry.get("standings", []))
+            session_string = f"{session_string} [FAKE TITLE END] {standings or 'no players'}"
+        elif entry_type == "timeline_end":
+            standings = ", ".join(f"{row.get('name')} {row.get('score')}" for row in entry.get("standings", []))
+            session_string = f"{session_string} [TIMELINE END] {standings or 'no players'}"
         elif entry_type == "bonus_question":
             q_type = entry.get("q_type", "").upper().replace("_", " ")
             correct = entry.get("correct")

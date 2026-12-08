@@ -11,7 +11,11 @@ the `transport` sibling directly. The runtime dispatch table
 """
 
 import sys
+import threading
+import time
+from collections import deque
 import tkinter as tk
+from core.app_logging import log_exception
 from core.game_state import state
 from pynput import keyboard, mouse
 
@@ -81,122 +85,112 @@ def _shortcut_key(key):
 
 
 def on_press(key):
-    def _handle():
-        try:
-            if _keyboard_shortcuts_blocked() or state.controls.disable_shortcuts:
-                return
-            if grow_overlay.grow_overlay_boxes:
-                move_amount = 10  # pixels per key press
-                if key == keyboard.Key.up:
-                    grow_overlay.move_grow_position(0, -move_amount)
-                elif key == keyboard.Key.down:
-                    grow_overlay.move_grow_position(0, move_amount)
-                elif key == keyboard.Key.left:
-                    grow_overlay.move_grow_position(-move_amount, 0)
-                elif key == keyboard.Key.right:
-                    grow_overlay.move_grow_position(move_amount, 0)
-            elif key == keyboard.Key.up:
-                lists.list_move(-1)
-            elif key == keyboard.Key.down:
-                lists.list_move(1)
-
-            shortcut = _shortcut_key(key)
-            if (
-                shortcut in ('-', '+')
-                and shortcut not in state.shortcuts.dispatch
-                and state.lists.list_loaded not in ("search", "search_add")
-                and not state.metadata.playlist.get("infinite", False)
-            ):
-                offset = -1000 if shortcut == '-' else 1000
-                state.widgets.player.set_time(state.widgets.player.get_time() + offset)
-        except AttributeError as e:
-            print(f"Error: {e}")
     try:
-        state.widgets.root.after(0, _handle)
-    except RuntimeError:
-        pass
+        if _keyboard_shortcuts_blocked() or state.controls.disable_shortcuts:
+            return
+        if grow_overlay.grow_overlay_boxes:
+            move_amount = 10  # pixels per key press
+            if key == keyboard.Key.up:
+                grow_overlay.move_grow_position(0, -move_amount)
+            elif key == keyboard.Key.down:
+                grow_overlay.move_grow_position(0, move_amount)
+            elif key == keyboard.Key.left:
+                grow_overlay.move_grow_position(-move_amount, 0)
+            elif key == keyboard.Key.right:
+                grow_overlay.move_grow_position(move_amount, 0)
+        elif key == keyboard.Key.up:
+            lists.list_move(-1)
+        elif key == keyboard.Key.down:
+            lists.list_move(1)
+
+        shortcut = _shortcut_key(key)
+        if (
+            shortcut in ('-', '+')
+            and shortcut not in state.shortcuts.dispatch
+            and state.lists.list_loaded not in ("search", "search_add")
+            and not state.metadata.playlist.get("infinite", False)
+        ):
+            offset = -1000 if shortcut == '-' else 1000
+            state.widgets.player.set_time(state.widgets.player.get_time() + offset)
+    except AttributeError as e:
+        print(f"Error: {e}")
 
 
 def on_release(key):
-    def _handle():
-        try:
-            if _keyboard_shortcuts_blocked():
-                return
+    try:
+        if _keyboard_shortcuts_blocked():
+            return
 
-            shortcut = _shortcut_key(key)
-            if state.controls.disable_shortcuts:
-                if shortcut and shortcut == menu_builder.get_shortcut("enable_shortcuts"):
-                    toggle_disable_shortcuts()
-                return
+        shortcut = _shortcut_key(key)
+        if state.controls.disable_shortcuts:
+            if shortcut and shortcut == menu_builder.get_shortcut("enable_shortcuts"):
+                toggle_disable_shortcuts()
+            return
 
-            if state.lists.list_loaded in ("search", "search_add"):
-                if key == keyboard.Key.esc:
-                    search_ops.search(add=state.metadata.playlist.get("infinite", False))
-                elif key == keyboard.Key.backspace:
-                    if search_ops.search_term != "":
-                        search_ops.search_term = search_ops.search_term[:-1]
-                    search_ops.search(True, add=state.metadata.playlist.get("infinite", False))
-                elif key == keyboard.Key.space:
-                    search_ops.search_term = search_ops.search_term + " "
-                    search_ops.search(True, add=state.metadata.playlist.get("infinite", False))
-                elif key == keyboard.Key.enter:
-                    lists.list_select()
-                    search_ops.search_term = ""
-                    lists.list_unload(state.widgets.right_column)
-                elif isinstance(key, keyboard.KeyCode) and shortcut:
-                    search_ops.search_term = search_ops.search_term + shortcut
-                    search_ops.search(True, add=state.metadata.playlist.get("infinite", False))
-                return
-
-            cmd = state.shortcuts.dispatch.get(shortcut)
-            if cmd:
-                if (
-                    key == keyboard.Key.backspace
-                    and shortcut == menu_builder.get_shortcut("blind")
-                    and (peek_overlay.peek_overlay1 or edge_overlay.edge_overlay_box
-                         or grow_overlay.grow_overlay_boxes or filter_overlay.filter_vf_active)
-                ):
-                    peek_dispatch.toggle_peek()
-                else:
-                    cmd()
-            elif key == keyboard.Key.right and not grow_overlay.grow_overlay_boxes:
-                transport.play_next()
-            elif key == keyboard.Key.left and not grow_overlay.grow_overlay_boxes:
-                transport.play_previous()
+        if state.lists.list_loaded in ("search", "search_add"):
+            if key == keyboard.Key.esc:
+                search_ops.search(add=state.metadata.playlist.get("infinite", False))
+            elif key == keyboard.Key.backspace:
+                if search_ops.search_term != "":
+                    search_ops.search_term = search_ops.search_term[:-1]
+                search_ops.search(True, add=state.metadata.playlist.get("infinite", False))
             elif key == keyboard.Key.space:
-                transport.play_pause()
-            elif key == keyboard.Key.esc:
-                transport.stop()
-            elif key == keyboard.Key.tab:
-                state.widgets.player.toggle_fullscreen()
+                search_ops.search_term = search_ops.search_term + " "
+                search_ops.search(True, add=state.metadata.playlist.get("infinite", False))
             elif key == keyboard.Key.enter:
                 lists.list_select()
-            elif shortcut == '+':
+                search_ops.search_term = ""
+                lists.list_unload(state.widgets.right_column)
+            elif isinstance(key, keyboard.KeyCode) and shortcut:
+                search_ops.search_term = search_ops.search_term + shortcut
+                search_ops.search(True, add=state.metadata.playlist.get("infinite", False))
+            return
+
+        cmd = state.shortcuts.dispatch.get(shortcut)
+        if cmd:
+            if (
+                key == keyboard.Key.backspace
+                and shortcut == menu_builder.get_shortcut("blind")
+                and (peek_overlay.peek_overlay1 or edge_overlay.edge_overlay_box
+                     or grow_overlay.grow_overlay_boxes or filter_overlay.filter_vf_active)
+            ):
                 peek_dispatch.toggle_peek()
-            elif shortcut and len(shortcut) == 1 and shortcut.isdecimal():
-                # Unassigned digits select list entries or seek in 10% increments.
-                digit = int(shortcut)
-                if state.lists.list_loaded and state.lists.list_loaded != "playlist":
-                    state.lists.list_index = digit - 1
-                    lists.list_select()
-                else:
-                    transport.seek_to(state.widgets.player.get_length() * digit // 10)
-            elif state.metadata.playlist.get("infinite") and shortcut in ('<', ','):
-                if state.metadata.playlist["difficulty"] > 0:
-                    state.metadata.playlist["difficulty"] -= 1
-                    state.playlist_ui.difficulty_dropdown.current(state.metadata.playlist["difficulty"])
-                    infinite.select_difficulty()
-            elif state.metadata.playlist.get("infinite") and shortcut in ('>', '.'):
-                if state.metadata.playlist["difficulty"] < len(state.playlist_ui.difficulty_options) - 1:
-                    state.metadata.playlist["difficulty"] += 1
-                    state.playlist_ui.difficulty_dropdown.current(state.metadata.playlist["difficulty"])
-                    infinite.select_difficulty()
-        except AttributeError as e:
-            print(f"Error: {e}")
-    try:
-        state.widgets.root.after(0, _handle)
-    except RuntimeError:
-        pass
+            else:
+                cmd()
+        elif key == keyboard.Key.right and not grow_overlay.grow_overlay_boxes:
+            transport.play_next()
+        elif key == keyboard.Key.left and not grow_overlay.grow_overlay_boxes:
+            transport.play_previous()
+        elif key == keyboard.Key.space:
+            transport.play_pause()
+        elif key == keyboard.Key.esc:
+            transport.stop()
+        elif key == keyboard.Key.tab:
+            state.widgets.player.toggle_fullscreen()
+        elif key == keyboard.Key.enter:
+            lists.list_select()
+        elif shortcut == '+':
+            peek_dispatch.toggle_peek()
+        elif shortcut and len(shortcut) == 1 and shortcut.isdecimal():
+            # Unassigned digits select list entries or seek in 10% increments.
+            digit = int(shortcut)
+            if state.lists.list_loaded and state.lists.list_loaded != "playlist":
+                state.lists.list_index = digit - 1
+                lists.list_select()
+            else:
+                transport.seek_to(state.widgets.player.get_length() * digit // 10)
+        elif state.metadata.playlist.get("infinite") and shortcut in ('<', ','):
+            if state.metadata.playlist["difficulty"] > 0:
+                state.metadata.playlist["difficulty"] -= 1
+                state.playlist_ui.difficulty_dropdown.current(state.metadata.playlist["difficulty"])
+                infinite.select_difficulty()
+        elif state.metadata.playlist.get("infinite") and shortcut in ('>', '.'):
+            if state.metadata.playlist["difficulty"] < len(state.playlist_ui.difficulty_options) - 1:
+                state.metadata.playlist["difficulty"] += 1
+                state.playlist_ui.difficulty_dropdown.current(state.metadata.playlist["difficulty"])
+                infinite.select_difficulty()
+    except AttributeError as e:
+        print(f"Error: {e}")
 
 
 def smooth_move_zoom_filter_overlay():
@@ -301,13 +295,6 @@ def on_mouse_click(x, y, button, pressed):
             if animation_after_id:
                 state.widgets.root.after_cancel(animation_after_id)
                 animation_after_id = None
-            if state.seek.last_seek_time:
-                seek_time = int(float(state.seek.last_seek_time)) * 1000
-                transport.seek_to(seek_time)
-                state.seek.last_seek_time = None
-                def clear_last_seek_time():
-                    state.seek.last_seek_time = None
-                state.widgets.root.after(100, clear_last_seek_time)
         # Add your mouse release handling logic here
 
 
@@ -330,9 +317,39 @@ def on_mouse_move(x, y):
                 smooth_move_zoom_filter_overlay()
 
 
-def on_mouse_scroll(x, y, dx, dy):
-    """Handle mouse scroll events."""
-    # Add your scroll handling logic here
+_input_events = deque()
+_input_lock = threading.Lock()
+
+
+def _queue_input(handler, *args):
+    # Windows waits for global hooks to return before delivering input to
+    # other programs. Even root.after() can block here while Tk is busy.
+    if handler in (on_press, on_release) and modal_guard.is_modal_dialog_open():
+        return
+    with _input_lock:
+        if handler is on_mouse_move and _input_events and _input_events[-1][0] is on_mouse_move:
+            _input_events.pop()
+        _input_events.append((handler, args))
+
+
+def _queue_mouse_move(x, y):
+    if grow_overlay.grow_overlay_boxes or filter_overlay.filter_vf_active:
+        _queue_input(on_mouse_move, x, y)
+
+
+def _dispatch_input():
+    # A shortcut can open a nested Tk event loop for a modal dialog.
+    state.widgets.root.after(16, _dispatch_input)
+    deadline = time.monotonic() + 0.008
+    try:
+        while time.monotonic() < deadline:
+            with _input_lock:
+                if not _input_events:
+                    break
+                handler, args = _input_events.popleft()
+            handler(*args)
+    except Exception:
+        log_exception("Failed to dispatch a global input event")
 
 
 # Module-level refs keep the pynput listener threads alive for the app's lifetime.
@@ -349,12 +366,12 @@ def start_listeners():
     """
     global keyboard_listener, mouse_listener
     keyboard_listener = keyboard.Listener(
-        on_press=on_press,
-        on_release=on_release)
+        on_press=lambda key: _queue_input(on_press, key),
+        on_release=lambda key: _queue_input(on_release, key))
     keyboard_listener.start()
 
     mouse_listener = mouse.Listener(
-        on_click=on_mouse_click,
-        on_move=on_mouse_move,
-        on_scroll=on_mouse_scroll)
+        on_click=lambda x, y, button, pressed: _queue_input(on_mouse_click, x, y, button, pressed),
+        on_move=_queue_mouse_move)
     mouse_listener.start()
+    state.widgets.root.after(16, _dispatch_input)

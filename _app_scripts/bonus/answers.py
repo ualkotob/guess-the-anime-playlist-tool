@@ -503,6 +503,8 @@ def _push_web_scores():
 
 def _push_web_toggles():
     """Push current toggle states to all web host clients."""
+    from _app_scripts.queue_round import crossover, fake_title, higher_lower, imposter, majority, storyteller, timeline
+
     # Kept in sync even while stopped so preset changes reach the buzz gate.
     web_server.set_multi_buzz(bool(state.playback.bonus_settings.get(
         "buzzer", bonus.BONUS_SETTINGS_DEFAULT["buzzer"]).get("multi_buzz", False)))
@@ -555,6 +557,20 @@ def _push_web_toggles():
         "fl_queued":     bool(state.lightning.fixed_lightning_queue),
         "fl_active":     bool(state.lightning.fixed_lightning_round_playlist_data),
         "search_queued": bool(search_ops.search_queue),
+        "storyteller_queued": storyteller.queued(),
+        "storyteller_active": storyteller.active(),
+        "timeline_queued": timeline.queued(),
+        "timeline_active": timeline.active(),
+        "imposter_queued": imposter.queued(),
+        "imposter_active": imposter.active(),
+        "crossover_queued": crossover.queued(),
+        "crossover_active": crossover.active(),
+        "higher_lower_queued": higher_lower.queued(),
+        "higher_lower_active": higher_lower.active(),
+        "majority_queued": majority.queued(),
+        "majority_active": majority.active(),
+        "fake_title_queued": fake_title.queued(),
+        "fake_title_active": fake_title.active(),
         "difficulty":    state.metadata.playlist.get("difficulty", 2),
         "auto_bonus_start": state.controls.auto_bonus_start,
         "auto_reveal_start": state.controls.auto_reveal_start or "",

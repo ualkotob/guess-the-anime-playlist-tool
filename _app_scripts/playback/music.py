@@ -147,7 +147,7 @@ def next_background_track():
 # ---------------------------------------------------------------------------
 # Play / pause / restart of the background mixer
 # ---------------------------------------------------------------------------
-def play_background_music(toggle):
+def play_background_music(toggle, *, show_title=False):
     """Play or pause background music."""
     global music_loaded, current_music_index, music_changed, checked_music_folder
 
@@ -181,7 +181,7 @@ def play_background_music(toggle):
     if music_loaded and not music_changed:
         if toggle and not disable_video_audio:
             pygame.mixer.music.unpause()
-            now_playing_background_music(music_files[current_music_index])
+            now_playing_background_music(music_files[current_music_index], show_title=show_title)
         else:
             pygame.mixer.music.pause()
             now_playing_background_music()
@@ -214,7 +214,7 @@ def play_background_music(toggle):
             music_changed = False
             # Record track usage only when actually played
             record_background_track_usage(track_path)
-            now_playing_background_music(track_path)
+            now_playing_background_music(track_path, show_title=show_title)
 
 
 def record_background_track_usage(track_path):
@@ -240,7 +240,7 @@ def record_background_track_usage(track_path):
         playlist["background_track_history"] = playlist["background_track_history"][-max_history:]
 
 
-def now_playing_background_music(track=None):
+def now_playing_background_music(track=None, *, show_title=False):
     """Update the 'Now Playing' floating label (or hide it during reveal phases)."""
     lightning_mode_settings = state.playback.lightning_mode_settings
     light_mode              = state.lightning.light_mode
@@ -250,7 +250,7 @@ def now_playing_background_music(track=None):
 
     hide_during_reveal = lightning_mode_settings.get("_misc_settings", {}).get("background_music", {}).get("hide_display_during_reveal", False)
     is_reveal_mode = ((light_mode == 'reveal' and light_round_started) or not light_muted or peek_dispatch.is_peek_active())
-    if not frame_round.frame_light_round_started and (hide_during_reveal and is_reveal_mode):
+    if not show_title and not frame_round.frame_light_round_started and (hide_during_reveal and is_reveal_mode):
         track = None
     if track:
         # Try to extract metadata using tinytag

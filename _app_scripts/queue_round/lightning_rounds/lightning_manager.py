@@ -615,6 +615,7 @@ def clean_up_light_round(new_round=False):
     mismatch_round.mismatch_visuals            = None
     state.lightning.character_round_answer      = None
     cover_image_overlay.light_cover_image       = None
+    cover_image_overlay.light_cover_answer      = None
     if not keep_trivia_question:
         trivia_round.light_trivia_answer        = None
     if not keep_episode_names:
@@ -878,7 +879,8 @@ def update_light_round(time):
                     _answer_elapsed = 0
                 if not state.lightning._showed_lightning_answer:
                     char_answer = copy.copy(state.lightning.character_round_answer)
-                    cover_answer = cover_image_overlay.light_cover_image
+                    # The answer shows the cover as it is: its title, hidden by cover censors during the round.
+                    cover_answer = cover_image_overlay.light_cover_answer or cover_image_overlay.light_cover_image
                     image_answer_source = None  # source text shown as answer (no header, width_max=0.55)
                     if state.lightning.fixed_current_round and state.lightning.fixed_current_round.get("type") == "image":
                         answer_image_url = (state.lightning.fixed_current_round.get("answer_image_url") or "").strip()
@@ -888,7 +890,8 @@ def update_light_round(time):
                                 answer_image = image_loader.load_image_from_url(answer_image_url, size=None)
                                 if answer_show_both:
                                     if cover_image_overlay.light_cover_image:
-                                        cover_answer = [cover_image_overlay.light_cover_image, answer_image]
+                                        cover_answer = [cover_image_overlay.light_cover_answer
+                                                        or cover_image_overlay.light_cover_image, answer_image]
                                     else:
                                         cover_answer = answer_image
                                 else:
@@ -1273,7 +1276,6 @@ def update_light_round(time):
                     state.lightning.light_round_started = False
                     player = state.widgets.player
                     player.pause()
-                    progress_overlay_ops.set_progress_overlay(0, state.lightning.light_round_length * 100)
                     round_token = round_start_guard.capture()
 
                     def _start_mismatch_after_theme(theme_path):
@@ -1303,6 +1305,8 @@ def update_light_round(time):
                         state.lightning.light_round_started = True
                         player.play()
                         if mismatch_round._mismatch_active:
+                            if progress_overlay_ops.is_light_progress_bar_active():
+                                progress_overlay_ops.set_progress_overlay(destroy=True)
                             audio_toggles.set_volume(state.controls.volume_level)
                             overlay_primitives.spawn_pulsating_music_note()
                             osd_text.top_info("MISMATCHED VISUALS")
@@ -1310,6 +1314,7 @@ def update_light_round(time):
                             update_light_round_number()
                         else:
                             mismatch_round.mismatch_visuals = None
+                            progress_overlay_ops.set_progress_overlay(0, state.lightning.light_round_length * 100)
 
                     def _theme_worker():
                         try:

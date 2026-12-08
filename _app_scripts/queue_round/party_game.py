@@ -1,0 +1,304 @@
+"""Rules shared by the party games played on the player page (Storyteller, Timeline, Imposter, Crossover).
+
+Seats, who is connected or sitting out, the lobby countdown, pausing, scores and
+standings live here; each game adds its own phases on top.
+"""
+
+from collections import Counter
+from dataclasses import dataclass, replace
+import random
+import re
+from uuid import uuid4
+
+
+ALL_IN_SECONDS = 3      # grace period once everyone has acted
+START_SECONDS = 5       # the countdown once the host starts the game
+RECAP_SECONDS = 8       # round scores, with time for the standings to settle
+TOKEN_WAIT = 1.0        # vote tokens wait under the board, showing who voted
+TOKEN_MOVE_TIME = 0.8   # ...then fly one after another to where they voted
+TOKEN_MOVE_STEP = 0.25
+CLUE_LENGTH = 24        # characters in a one-word clue (Imposter, Crossover)
+
+
+def token_step(count):
+    """Seconds between one vote token setting off and the next (quicker with many votes)."""
+    return min(TOKEN_MOVE_STEP, 2.0 / max(1, count))
+
+
+def token_flight(count):
+    """Seconds until the last of count vote tokens lands."""
+    return TOKEN_WAIT + (count - 1) * token_step(count) + TOKEN_MOVE_TIME if count > 0 else 0.0
+
+
+def words_of(text):
+    """The words in a title or clue, for comparing them: lowercase letters and digits."""
+    return [word for word in re.split(r"[^0-9a-z]+", str(text).casefold()) if word]
+
+
+def clue_problem(clue, *titles):
+    """Why a one-word clue can't be used, or None: one short word, and no word (of 3+ letters) from the titles
+    given (the ones the clue giver knows; None for a title they don't)."""
+    if not isinstance(clue, str) or not clue.strip():
+        return "Write a clue first."
+    clue = clue.strip()
+    if any(char.isspace() for char in clue):
+        return "One word only."
+    if len(clue) > CLUE_LENGTH:
+        return f"Keep it under {CLUE_LENGTH} letters."
+    titles = [title for title in titles if title]
+    banned = {word for title in titles for word in words_of(title) if len(word) > 2}
+    if set(words_of(clue)) & banned:
+        return "No words from the title." if len(titles) == 1 else "No words from either title."
+    return None
+
+
+@dataclass
+class Seat:
+    name: str
+    score: int = 0
+    played: bool = False        # took part in a turn, so they stay in the standings if they sit out or leave
+
+
+def end_text(rounds, target, noun="round", tiebreak=False):
+    """How the game ends, for the lobby: **text** is bold."""
+    nouns = f"{rounds} {noun}{'s' if rounds != 1 else ''}"
+    if rounds and target:
+        text = f"Ends after **{nouns}**, or as soon as someone reaches **{target} points**."
+    elif rounds:
+        text = f"Ends after **{nouns}**."
+    elif target:
+        text = f"First to **{target} points** wins."
+    else:
+        return "Plays on until the host ends it."
+    return text + (f" A tie for the lead plays on, a {noun} at a time, until someone's ahead." if tiebreak else "")
+
+
+class PartyGame:
+    MIN_PLAYERS = 3
+    ROUND_PHASES = ()           # phases of a round under way but not counted yet
+    ROUND_NOUN = "round"        # what one round is called when the lobby says how the game ends
+
+    def __init__(self, settings, *, rng=None):
+        self.id = uuid4().hex
+        self.settings = settings
+        self.rng = rng or random.Random()
+        self.seats = {}
+        self.connected = set()
+        self.sitting_out = set()    # seated players out of the turns, by choice or the host's; seat and score kept
+        self.rotation = []
+        self.turn = 0               # every turn dealt, skipped ones too: players' actions name it
+        self.rounds = 0             # turns that counted: the round number everyone sees
+        self.awards = []            # (name, points) not yet sent to the scoreboard
+        self.phase = "lobby"
+        self.deadline = None
+        self.paused = False
+        self.pause_time = None
+        self.status = ""
+        self.revision = 0
+        self.used_keys = []         # what the game has shown (anime, themes), for the playlist's history
+
+    # ── hooks ─────────────────────────────────────────────────────────────
+    @property
+    def capacity(self):
+        return 10**6
+
+    def _new_seat(self, key, name):
+        return Seat(name)
+
+    def _start_turn(self, now):
+        raise NotImplementedError
+
+    def _hurry(self, now):
+        """Shorten the clock once everyone has acted."""
+
+    def _on_sit_out(self, key, now):
+        """React to a player sitting out mid-turn; True if that already moved the game on."""
+        return False
+
+    def _round_limit(self):
+        """How many rounds the game lasts; 0 for no limit."""
+        return 0
+
+    # ── time ──────────────────────────────────────────────────────────────
+    def _touch(self):
+        self.revision += 1
+
+    def _set_phase(self, phase, now, duration=None):
+        self.phase = phase
+        self.deadline = None if duration is None else now + duration
+        self._touch()
+
+    def _clock(self, now):
+        """The game's own time, which stands still while paused."""
+        return self.pause_time if self.paused else now
+
+    def remaining(self, now):
+        if self.deadline is None:
+            return None
+        return max(0.0, self.deadline - self._clock(now))
+
+    def pause(self, now):
+        if self.phase == "finished":
+            return
+        if self.paused:
+            if self.deadline is not None:
+                self.deadline += now - self.pause_time
+            self.pause_time = None
+        else:
+            self.pause_time = now
+        self.paused = not self.paused
+        self._touch()
+
+    def tick(self, now):
+        if self.paused or self.deadline is None:
+            return
+        if now >= self.deadline:
+            self.advance(now)
+
+    # ── players ───────────────────────────────────────────────────────────
+    def _active(self):
+        """Seated, connected players who aren't sitting out: the ones turns are dealt to and wait for."""
+        return self.connected.intersection(self.seats).difference(self.sitting_out)
+
+    def synchronize_players(self, players, now):
+        """Keep seats for the game and seat newly connected players."""
+        changed = self.connected != set(players)
+        self.connected = set(players)
+        for key, name in players.items():
+            if key in self.seats:
+                seat = self.seats[key]
+                if seat.name != name:
+                    seat.name = name
+                    changed = True
+            elif len(self.seats) < self.capacity and self.phase != "finished":
+                self.seats[key] = self._new_seat(key, name)
+                self.rotation.append(key)
+                changed = True
+        if changed:
+            self._touch()
+        self._follow_players(now)
+
+    def sit_out(self, key, out, now):
+        """Take a seated player out of the turns, or deal them back in. Seat and score are kept,
+        and anything they already played this turn stays in."""
+        if key not in self.seats or self.phase == "finished" or (key in self.sitting_out) == out:
+            return False
+        if out:
+            self.sitting_out.add(key)
+        else:
+            self.sitting_out.discard(key)
+        self._touch()
+        if not (out and self._on_sit_out(key, now)):
+            self._follow_players(now)
+        return True
+
+    def _follow_players(self, now):
+        """React to players arriving, leaving, or sitting out."""
+        if self.phase == "lobby":
+            self._arm_lobby(now)
+        elif self.phase == "waiting" and not self.paused:
+            self._start_turn(now)
+        else:
+            self._hurry(now)
+
+    def _arm_lobby(self, now):
+        """The host starts the game; if players leave during the countdown so there aren't enough, it stops."""
+        if self.deadline is not None and len(self._active()) < self.MIN_PLAYERS:
+            self.deadline = None
+            self._touch()
+
+    def _lobby_start(self, now):
+        """The host starts the game: a short countdown first, or at once if it's already counting down.
+        Returns True when the first turn should start now."""
+        if len(self._active()) < self.MIN_PLAYERS:
+            return False
+        if self.deadline is None:
+            self.deadline = now + START_SECONDS
+            self._touch()
+            return False
+        return True
+
+    def _mark_played(self, keys):
+        for key in keys:
+            self.seats[key].played = True
+
+    # ── scores ────────────────────────────────────────────────────────────
+    def _give(self, key, points):
+        seat = self.seats[key]
+        seat.score += points
+        self.awards.append((seat.name, points))
+
+    def _target_reached(self):
+        target = getattr(self.settings, "target", 0)
+        return bool(target) and any(seat.score >= target for seat in self.seats.values())
+
+    def _past_limits(self):
+        """The round limit or the target score has been reached."""
+        limit = self._round_limit()
+        return bool(limit and self.rounds >= limit) or self._target_reached()
+
+    def _tied_for_lead(self):
+        scores = sorted((seat.score for _key, seat in self._ranked()), reverse=True)
+        return len(scores) > 1 and scores[0] == scores[1]
+
+    def _in_tiebreak(self):
+        """Playing on past the limits because the lead is tied (when the tiebreak setting is on)."""
+        return bool(getattr(self.settings, "tiebreak", False)) and self._past_limits() and self._tied_for_lead()
+
+    def _limits_reached(self):
+        """The game is over: past its limits, and not in a tiebreak."""
+        return self._past_limits() and not self._in_tiebreak()
+
+    def update_settings(self, **values):
+        """Change settings from the lobby (end conditions and the like)."""
+        if self.phase != "lobby" or any(type(value) is not type(getattr(self.settings, name, None))
+                                        for name, value in values.items()):
+            return False
+        self.settings = replace(self.settings, **values)
+        self._touch()
+        return True
+
+    def round_number(self):
+        """The round shown on the TV and in the session log."""
+        if not self.turn:
+            return 0
+        return self.rounds + (self.phase in self.ROUND_PHASES)     # one under way, not yet counted
+
+    def _ranked(self):
+        """Seats in standings order, leaving out anyone who never took part and isn't playing now."""
+        active = self._active()
+        return sorted(((key, seat) for key, seat in self.seats.items() if seat.played or key in active),
+                      key=lambda item: (-item[1].score, item[1].name.casefold()))
+
+    def standings_record(self):
+        return [{"name": seat.name, "score": seat.score} for _, seat in self._ranked()]
+
+    def seat_list(self):
+        """Every seat for the host's player list, in turn order."""
+        return [{"seat": index, "name": self.seats[key].name, "online": key in self.connected,
+                 "out": key in self.sitting_out} for index, key in enumerate(self.rotation)]
+
+    def _standings_view(self, key, turn_points=None):
+        turn_points = turn_points or Counter()
+        seat = self.seats.get(key)
+        return [{"name": player.name, "score": player.score, "you": player is seat,
+                 "round_points": turn_points[player_key]} for player_key, player in self._ranked()]
+
+    def player_view(self, now, key, host=False):
+        """One player's view for the player page; host says whether they're a host (most games don't mind)."""
+        return self.view(now, key)
+
+    def _base_view(self, now, key):
+        """The fields every party game's view has, for the TV and the player page alike."""
+        return {
+            "game": self.id, "turn": self.turn, "round": self.round_number(), "phase": self.phase,
+            "paused": self.paused, "remaining": self.remaining(now), "status": self.status,
+            "active_players": len(self._active()), "min_players": self.MIN_PLAYERS,
+            "seated": key in self.seats, "sitting_out": key in self.sitting_out,
+            "starting": self.phase == "lobby" and self.deadline is not None,     # the host has started it
+            "ends": {"rounds": self._round_limit(), "target": getattr(self.settings, "target", 0),
+                     "noun": self.ROUND_NOUN,
+                     "text": end_text(self._round_limit(), getattr(self.settings, "target", 0), self.ROUND_NOUN,
+                                      bool(getattr(self.settings, "tiebreak", False)))},
+            "tiebreak": self.phase not in ("lobby", "finished") and self._in_tiebreak(),
+        }

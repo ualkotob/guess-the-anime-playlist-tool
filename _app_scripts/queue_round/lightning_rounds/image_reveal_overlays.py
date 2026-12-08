@@ -95,6 +95,23 @@ def _get_source_pil():
     return ImageTk.getimage(tk_img).copy()
 
 
+def _censor_rects(size):
+    """Where the cover's censor boxes sit on an image of this size: (left, top, right, bottom) each. Cover
+    rounds only (the image round's picture is usually not the cover)."""
+    if state.lightning.light_mode != "cover":
+        return []
+    from _app_scripts.toggles import cover_censors
+    data = state.playback.currently_playing.get("data") or {}
+    found = cover_censors.entry(data.get("mal"), data.get("cover")) if cover_censors.enabled() else None
+    return [cover_censors.box_rect(box, *size) for box in (found or {}).get("boxes") or ()]
+
+
+def _overlaps(rect, rects):
+    left, top, right, bottom = rect
+    return any(left < r_right and r_left < right and top < r_bottom and r_top < bottom
+               for r_left, r_top, r_right, r_bottom in rects)
+
+
 def _get_osd_dims():
     player = state.widgets.player
     try:
@@ -359,6 +376,7 @@ def pick_interesting_zoom_crop(pil_img, crop_size=(0.35, 0.35), attempts=50, ini
     crop_h = int(img_h * crop_size[1])
     best_crop = None
     best_score = -1
+    censored = _censor_rects(pil_img.size)     # don't open zoomed in on a censor box's edge
 
     # Calculate the view size at initial zoom (for non-fixed rounds)
     view_w = int(img_w / initial_zoom)
@@ -375,6 +393,8 @@ def pick_interesting_zoom_crop(pil_img, crop_size=(0.35, 0.35), attempts=50, ini
         top = max(0, center_y - view_h // 2)
         right = min(img_w, left + view_w)
         bottom = min(img_h, top + view_h)
+        if censored and _overlaps((left, top, right, bottom), censored):
+            continue
         zoomed_crop = pil_img.crop((left, top, right, bottom))
 
         arr = np.array(zoomed_crop.convert("L"))
@@ -642,6 +662,7 @@ def generate_image_grid_slices(tk_img, grid_size=4, ignore_solid=True):
     w, h = pil_img.size
     tile_w = w // grid_size
     tile_h = h // grid_size
+    censored = _censor_rects((w, h))     # a tile under a censor box looks solid, but it's part of the cover
     slices = []
     for row in range(grid_size):
         for col in range(grid_size):
@@ -651,7 +672,7 @@ def generate_image_grid_slices(tk_img, grid_size=4, ignore_solid=True):
             bottom = top + tile_h if row < grid_size - 1 else h
             box = (left, top, right, bottom)
             part = pil_img.crop(box)
-            if not is_solid_color(part, tolerance=30) or not ignore_solid:  # Only add if not solid
+            if not ignore_solid or not is_solid_color(part, tolerance=30) or _overlaps(box, censored):
                 slices.append((part, box, (row, col)))
     return slices
 

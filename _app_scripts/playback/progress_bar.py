@@ -1,13 +1,10 @@
 """Thin mpv OSD progress bar for playback and lightning rounds."""
 
-import json
-import os
 import time
 
 from PIL import ImageColor
 
 from core.game_state import state
-from core.paths import CENSOR_JSON_FILE
 import _app_scripts.playback.osd_text as osd_text
 import _app_scripts.playback.progress_overlay as progress_overlay
 
@@ -25,10 +22,8 @@ _last_fixed_fraction = None
 
 def _draw_progress_osd(fraction, color_str="grey"):
     """Draw the progress bar OSD using ASS overlay."""
-    player = state.widgets.player
     try:
-        osd_w = int(player._p.osd_width or 0)
-        osd_h = int(player._p.osd_height or 0)
+        osd_w, osd_h = osd_text.get_osd_size()
     except Exception:
         osd_w, osd_h = 0, 0
     if not osd_w or not osd_h:
@@ -95,11 +90,8 @@ def _apply_skip_censor_to_progress(current_time_ms, total_time_ms, filename):
     if not filename:
         return current_time_ms, total_time_ms
     try:
-        if not os.path.exists(CENSOR_JSON_FILE):
-            return current_time_ms, total_time_ms
-        with open(CENSOR_JSON_FILE, "r", encoding="utf-8") as f:
-            censor_data = json.load(f)
-        file_censors = censor_data.get(filename, [])
+        from _app_scripts.toggles import censors
+        file_censors = censors.censor_list.get(filename, ())
         cur_s = current_time_ms / 1000.0
         tot_s = total_time_ms / 1000.0
         total_skip = 0.0

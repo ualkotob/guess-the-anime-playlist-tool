@@ -34,9 +34,10 @@ from _app_scripts.ui.scaling import scl
 stream_icon = '📶'
 _web_metadata_token = 0
 _web_metadata_lock = threading.Lock()
+_web_details_lock = threading.Lock()
 
 
-def _web_catalog_details(metadata, filename, *, wait):
+def _web_catalog_details(metadata, filename):
     """Add indexed artist/studio details without delaying the initial themes."""
     from _app_scripts.search import search
     current_theme = dict(metadata.get("current_theme") or {})
@@ -45,10 +46,7 @@ def _web_catalog_details(metadata, filename, *, wait):
     groups = {}
     for field, names in (("artist", artists), ("studio", studios)):
         for name in names:
-            matches = search.get_catalog_matches(field, name, wait=wait)
-            if matches is None:
-                return None
-            groups[field, name] = matches
+            groups[field, name] = search.get_catalog_matches(field, name, wait=True)
     if artists:
         current_theme["artist_themes"] = {
             name: information_popup.get_artist_themes_data(
@@ -68,32 +66,45 @@ def _web_catalog_details(metadata, filename, *, wait):
     return {**metadata, "current_theme": current_theme} if current_theme else dict(metadata)
 
 
-def _publish_web_metadata(metadata, filename):
-    """Publish themes now; only the optional catalog details may arrive later."""
+def _publish_web_metadata(metadata, filename, still_current=None):
+    """Publish themes now; only the optional catalog details may arrive later (if still_current() says
+    the same thing is still showing; by default, the same theme still playing)."""
     global _web_metadata_token
-    playing = state.playback.currently_playing
-    identity = (playing.get("playlist_entry"), playing.get("data"))
-    ready = _web_catalog_details(metadata, filename, wait=False)
+    if still_current is None:
+        playing = state.playback.currently_playing
+        identity = (playing.get("playlist_entry"), playing.get("data"))
+
+        def still_current():
+            playing = state.playback.currently_playing
+            return (playing.get("filename") == filename and playing.get("playlist_entry") == identity[0]
+                    and playing.get("data") is identity[1])
     with _web_metadata_lock:
         _web_metadata_token += 1
         token = _web_metadata_token
-        web_server.push_metadata(ready if ready is not None else metadata)
-    if ready is not None:
+        web_server.push_metadata(metadata)
+    if not ((metadata.get("current_theme") or {}).get("artists") or metadata.get("studios")):
         return
 
     def enrich():
         try:
-            details = _web_catalog_details(metadata, filename, wait=True)
+            with _web_details_lock:
+                if token != _web_metadata_token or not web_server.is_running() or not still_current():
+                    return
+                details = _web_catalog_details(metadata, filename)
             with _web_metadata_lock:
-                playing = state.playback.currently_playing
-                if (token == _web_metadata_token and web_server.is_running()
-                        and playing.get("filename") == filename
-                        and playing.get("playlist_entry") == identity[0]
-                        and playing.get("data") is identity[1]):
+                if token == _web_metadata_token and web_server.is_running() and still_current():
                     web_server.push_metadata(details)
         except Exception:
             log_exception("Failed to prepare web Info artist/studio details for %s", filename)
     threading.Thread(target=enrich, daemon=True).start()
+
+
+def show_web_info(data, filename):
+    """Put an anime in the host page's Info panel without it playing in the player: a party game showing its
+    info popup on the TV. It stays until something else is shown or played."""
+    if not web_server.is_running() or not data:
+        return
+    _publish_web_metadata(build_web_metadata(data, filename), filename, still_current=lambda: True)
 
 
 def update_extra_metadata(column=None):
@@ -516,6 +527,133 @@ def update_extra_metadata(column=None):
     column.config(state=tk.DISABLED, wrap="word")
 
 
+def build_web_metadata(data, filename, play_stats=None):
+    """The Info panel's view of an anime (and the theme it's for) on the host page."""
+    playlist = state.metadata.playlist
+    anilist_id = data.get("anilist") if data else None
+    anilist_data = (state.metadata.anilist_metadata.get(str(anilist_id)) or {}) if anilist_id else {}
+    _is_game = metadata_display.is_game(data) if data else False
+    _tags = information_popup.get_tags(data) if data else []
+    _anilist_score_str = None
+    _anilist_popularity_val = None
+    _anilist_popularity_ranks = []
+    _anilist_tags = []
+    _anilist_characters = []
+    if data:
+        if anilist_data:
+            _al = anilist_data
+            _al_score = _al.get("score")
+            if _al_score:
+                _rank_parts = []
+                if _al.get("score_rank_season"): _rank_parts.append(f"#{_al['score_rank_season']} Season")
+                if _al.get("score_rank_year"): _rank_parts.append(f"#{_al['score_rank_year']} Year")
+                if _al.get("score_rank_all"): _rank_parts.append(f"#{_al['score_rank_all']} All-Time")
+                _anilist_score_str = f"{_al_score}%" + (f" ({' / '.join(_rank_parts)})" if _rank_parts else "")
+            _al_pop = _al.get("popularity")
+            if _al_pop:
+                _anilist_popularity_val = _al_pop
+                if _al.get("popularity_rank_season"): _anilist_popularity_ranks.append(f"#{_al['popularity_rank_season']} Season")
+                if _al.get("popularity_rank_year"): _anilist_popularity_ranks.append(f"#{_al['popularity_rank_year']} Year")
+                if _al.get("popularity_rank_all"): _anilist_popularity_ranks.append(f"#{_al['popularity_rank_all']} All-Time")
+            _anilist_tags = _al.get("tags") or []
+            _anilist_characters = [
+                {
+                    "name": c.get("name", ""),
+                    "role": c.get("role", ""),
+                    "gender": c.get("gender", "") or "",
+                    "age": c.get("age", "") or "",
+                    "vas": c.get("voice_actors", []),
+                    "url": c.get("image", "") or "",
+                    "desc": re.sub(r'<[^>]+>', '', c.get("description", "") or "").replace('&quot;', '"').replace('&amp;', '&').strip(),
+                }
+                for c in (_al.get("characters") or [])
+            ]
+    _web_meta = {"filename": filename}
+    if data:
+        _web_meta = {
+            "filename": filename,
+            "title": data.get("title"),
+            "eng_title": data.get("eng_title"),
+            "synonyms": data.get("synonyms") or [],
+            "is_game": bool(_is_game),
+            "aired": data.get("aired"),
+            "season": data.get("season"),
+            "release": data.get("release"),
+            "score": data.get("score"),
+            "rank": data.get("rank"),
+            "members": data.get("members"),
+            "popularity": data.get("popularity"),
+            "reviews": data.get("reviews"),
+            "platforms": data.get("platforms") or [],
+            "episodes": data.get("episodes"),
+            "format": information_popup.get_format(data),
+            "source": data.get("source"),
+            "tags": _tags,
+            "studios": data.get("studios") or [],
+            "series": data.get("series"),
+            "anilist_score": _anilist_score_str,
+            "anilist_popularity": _anilist_popularity_val,
+            "anilist_popularity_ranks": _anilist_popularity_ranks,
+            "synopsis": data.get("synopsis"),
+            "episode_info": [[e[0], e[1]] for e in (data.get("episode_info") or [])],
+            "anidb_tags": [[t[0], t[1]] for t in sorted((data.get("tags") or []), key=lambda x: (-x[1], x[0].lower()))],
+            "anidb_characters": [{"role": c[0], "name": c[1], "url": ("https://cdn-eu.anidb.net/images/main/" + c[2]) if len(c) > 2 and c[2] else "", "gender": c[3] if len(c) > 3 else "", "desc": c[4] if len(c) > 4 else ""} for c in (data.get("characters") or [])],
+            "anilist_tags": _anilist_tags,
+            "anilist_characters": _anilist_characters,
+            "mal_id": data.get("mal"),
+            "anidb_id": data.get("anidb"),
+            "anilist_id": data.get("anilist"),
+            "igdb_id": data.get("igdb"),
+            "igdb_slug": data.get("igdb_slug"),
+            "animethemes_slug": data.get("animethemes_slug"),
+            "anisongdb_ann_id": data.get("anisongdb_ann_id"),
+            "anisongdb_ann_song_id": data.get("anisongdb_ann_song_id"),
+            "anisongdb_amq_song_id": data.get("anisongdb_amq_song_id"),
+            "cover": data.get("cover"),
+        }
+    if playlist.get("infinite") and play_stats is not None:
+        _fp, _sp = play_stats
+        _web_meta["file_plays"]   = _fp
+        _web_meta["series_plays"] = _sp
+    if data:
+        _slug = data.get("slug")
+        _songs = data.get("songs") or []
+        _song = next((s for s in _songs if s.get("slug") == _slug), None)
+        _overall_suffix = metadata_display.overall_theme_num_display(filename) if filename else ""
+        _v_num_str = metadata_fetch.get_version_from_filename(filename) if filename else None
+        _v_num = int(_v_num_str) if _v_num_str and str(_v_num_str).isdigit() else None
+        _v_episodes = None
+        _v_flags = []
+        if _song:
+            _versions = _song.get("versions") or []
+            if _versions:
+                _ver = next((v for v in _versions if v.get("version") == _v_num), None)
+                if _ver is None and _v_num in (None, 1) and len(_versions) == 1:
+                    _ver = _versions[0]
+                if _ver:
+                    _v_episodes = _ver.get("episodes")
+                    _v_flags = metadata_display._get_version_flags(_ver)
+            if not _v_episodes:
+                _v_episodes = _song.get("episodes")
+            if not _v_flags:
+                _v_flags = metadata_display._get_version_flags(_song)
+        _ct_artists = (_song.get("artist") or []) if _song else []
+        _web_meta["current_theme"] = {
+            "slug": _slug,
+            "overall_suffix": _overall_suffix,
+            "title": _song.get("title") if _song else None,
+            "favorited": bool(playlist_marks.check_favorited(filename)) if filename else False,
+            "artists": _ct_artists,
+            "artists_str": metadata_fetch.get_artists_string(_ct_artists, total=True),
+            "version": _v_num,
+            "episodes": _v_episodes,
+            "flags": _v_flags,
+            "file_props": metadata_display.get_file_props_label(filename) if filename else "",
+        }
+    _web_meta["series_themes"] = metadata_display._build_web_series_themes(data, filename)
+    return _web_meta
+
+
 def update_metadata():
     currently_playing = state.playback.currently_playing
     playlist = state.metadata.playlist
@@ -647,126 +785,7 @@ def update_metadata():
             if popout_currently_playing:
                 update_popout_currently_playling(data)
             if web_server.is_running():
-                _is_game = metadata_display.is_game(data) if data else False
-                _tags = information_popup.get_tags(data) if data else []
-                _anilist_score_str = None
-                _anilist_popularity_val = None
-                _anilist_popularity_ranks = []
-                _anilist_tags = []
-                _anilist_characters = []
-                if data:
-                    if anilist_data:
-                        _al = anilist_data
-                        _al_score = _al.get("score")
-                        if _al_score:
-                            _rank_parts = []
-                            if _al.get("score_rank_season"): _rank_parts.append(f"#{_al['score_rank_season']} Season")
-                            if _al.get("score_rank_year"): _rank_parts.append(f"#{_al['score_rank_year']} Year")
-                            if _al.get("score_rank_all"): _rank_parts.append(f"#{_al['score_rank_all']} All-Time")
-                            _anilist_score_str = f"{_al_score}%" + (f" ({' / '.join(_rank_parts)})" if _rank_parts else "")
-                        _al_pop = _al.get("popularity")
-                        if _al_pop:
-                            _anilist_popularity_val = _al_pop
-                            if _al.get("popularity_rank_season"): _anilist_popularity_ranks.append(f"#{_al['popularity_rank_season']} Season")
-                            if _al.get("popularity_rank_year"): _anilist_popularity_ranks.append(f"#{_al['popularity_rank_year']} Year")
-                            if _al.get("popularity_rank_all"): _anilist_popularity_ranks.append(f"#{_al['popularity_rank_all']} All-Time")
-                        _anilist_tags = _al.get("tags") or []
-                        _anilist_characters = [
-                            {
-                                "name": c.get("name", ""),
-                                "role": c.get("role", ""),
-                                "gender": c.get("gender", "") or "",
-                                "age": c.get("age", "") or "",
-                                "vas": c.get("voice_actors", []),
-                                "url": c.get("image", "") or "",
-                                "desc": re.sub(r'<[^>]+>', '', c.get("description", "") or "").replace('&quot;', '"').replace('&amp;', '&').strip(),
-                            }
-                            for c in (_al.get("characters") or [])
-                        ]
-                _web_meta = {"filename": filename}
-                if data:
-                    _web_meta = {
-                        "filename": filename,
-                        "title": data.get("title"),
-                        "eng_title": data.get("eng_title"),
-                        "synonyms": data.get("synonyms") or [],
-                        "is_game": bool(_is_game),
-                        "aired": data.get("aired"),
-                        "season": data.get("season"),
-                        "release": data.get("release"),
-                        "score": data.get("score"),
-                        "rank": data.get("rank"),
-                        "members": data.get("members"),
-                        "popularity": data.get("popularity"),
-                        "reviews": data.get("reviews"),
-                        "platforms": data.get("platforms") or [],
-                        "episodes": data.get("episodes"),
-                        "format": information_popup.get_format(data),
-                        "source": data.get("source"),
-                        "tags": _tags,
-                        "studios": data.get("studios") or [],
-                        "series": data.get("series"),
-                        "anilist_score": _anilist_score_str,
-                        "anilist_popularity": _anilist_popularity_val,
-                        "anilist_popularity_ranks": _anilist_popularity_ranks,
-                        "synopsis": data.get("synopsis"),
-                        "episode_info": [[e[0], e[1]] for e in (data.get("episode_info") or [])],
-                        "anidb_tags": [[t[0], t[1]] for t in sorted((data.get("tags") or []), key=lambda x: (-x[1], x[0].lower()))],
-                        "anidb_characters": [{"role": c[0], "name": c[1], "url": ("https://cdn-eu.anidb.net/images/main/" + c[2]) if len(c) > 2 and c[2] else "", "gender": c[3] if len(c) > 3 else "", "desc": c[4] if len(c) > 4 else ""} for c in (data.get("characters") or [])],
-                        "anilist_tags": _anilist_tags,
-                        "anilist_characters": _anilist_characters,
-                        "mal_id": data.get("mal"),
-                        "anidb_id": data.get("anidb"),
-                        "anilist_id": data.get("anilist"),
-                        "igdb_id": data.get("igdb"),
-                        "igdb_slug": data.get("igdb_slug"),
-                        "animethemes_slug": data.get("animethemes_slug"),
-                        "anisongdb_ann_id": data.get("anisongdb_ann_id"),
-                        "anisongdb_ann_song_id": data.get("anisongdb_ann_song_id"),
-                        "anisongdb_amq_song_id": data.get("anisongdb_amq_song_id"),
-                        "cover": data.get("cover"),
-                    }
-                if playlist.get("infinite") and play_stats is not None:
-                    _fp, _sp = play_stats
-                    _web_meta["file_plays"]   = _fp
-                    _web_meta["series_plays"] = _sp
-                if data:
-                    _slug = data.get("slug")
-                    _songs = data.get("songs") or []
-                    _song = next((s for s in _songs if s.get("slug") == _slug), None)
-                    _overall_suffix = metadata_display.overall_theme_num_display(filename) if filename else ""
-                    _v_num_str = metadata_fetch.get_version_from_filename(filename) if filename else None
-                    _v_num = int(_v_num_str) if _v_num_str and str(_v_num_str).isdigit() else None
-                    _v_episodes = None
-                    _v_flags = []
-                    if _song:
-                        _versions = _song.get("versions") or []
-                        if _versions:
-                            _ver = next((v for v in _versions if v.get("version") == _v_num), None)
-                            if _ver is None and _v_num in (None, 1) and len(_versions) == 1:
-                                _ver = _versions[0]
-                            if _ver:
-                                _v_episodes = _ver.get("episodes")
-                                _v_flags = metadata_display._get_version_flags(_ver)
-                        if not _v_episodes:
-                            _v_episodes = _song.get("episodes")
-                        if not _v_flags:
-                            _v_flags = metadata_display._get_version_flags(_song)
-                    _ct_artists = (_song.get("artist") or []) if _song else []
-                    _web_meta["current_theme"] = {
-                        "slug": _slug,
-                        "overall_suffix": _overall_suffix,
-                        "title": _song.get("title") if _song else None,
-                        "favorited": bool(playlist_marks.check_favorited(filename)) if filename else False,
-                        "artists": _ct_artists,
-                        "artists_str": metadata_fetch.get_artists_string(_ct_artists, total=True),
-                        "version": _v_num,
-                        "episodes": _v_episodes,
-                        "flags": _v_flags,
-                        "file_props": metadata_display.get_file_props_label(filename) if filename else "",
-                    }
-                _web_meta["series_themes"] = metadata_display._build_web_series_themes(data, filename)
-                _publish_web_metadata(_web_meta, filename)
+                _publish_web_metadata(build_web_metadata(data, filename, play_stats), filename)
                 playlist_marks._push_web_marks(filename)
     except Exception:
         import traceback

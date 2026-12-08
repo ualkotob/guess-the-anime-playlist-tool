@@ -1,0 +1,263 @@
+"""Imposter board on the mpv window: the 15-anime grid (3 rows of 5) in the middle, each player's clue at either side.
+
+Clues come up one at a time in the middle, then settle beside the grid. Votes fly
+from each voter to the player they picked; the most-voted player is called out,
+and after a pause, whether they're the Imposter. The answer lights up the secret
+anime (and a caught Imposter's guess).
+"""
+
+from PIL import Image, ImageDraw
+
+from _app_scripts.queue_round.imposter_game import CLUE_STEP
+from _app_scripts.queue_round.party_game import TOKEN_MOVE_TIME, TOKEN_WAIT, token_flight, token_step
+from _app_scripts.queue_round.party_stage import MUTED, RECAP_DONE, WHITE, GridStage, _fit, _font, _smooth
+
+
+HEADER = "Imposter"
+INFO = "Imposter Info"
+TURN = "Imposter Turn"
+ZOOM_IN = 0.3             # a clue growing into the spotlight
+ANSWER_PANEL = 3.0        # seconds the answer's result covers the grid before stepping aside
+SETTLE = 0.45             # ...and moving to its player's place, at the end of its turn
+SECRET_GREEN = (60, 200, 90, 255)
+WRONG_RED = (230, 60, 60, 255)
+IMPOSTER_RED = (230, 60, 60, 255)
+RULES = (
+    "Everyone sees a grid of **15 anime** that share a theme.",
+    "You're shown the **secret anime**, unless you're the **Imposter**. Keep it to yourself!",
+    "Everyone writes a **one-word clue** for it. The Imposter has to bluff.",
+    "Then **vote** for who you think the Imposter is. A caught Imposter gets one guess at the anime.",
+)
+
+
+def points_text(points):
+    return f"{points} PT" if points == 1 else f"{points} PTS"
+
+
+def scoring_lines(scoring):
+    return (
+        f"**Vote for the Imposter:** +{points_text(scoring['found'])}.",
+        f"**Catch them:** +{points_text(scoring['caught'])} for every innocent, unless they guess the anime.",
+        f"**Imposter:** +{points_text(scoring['escaped'])} for getting away, +{points_text(scoring['unseen'])} "
+        f"with no votes, +{points_text(scoring['guessed'])} for a right last guess.",
+    )
+
+
+def header_text(view):
+    phase = view["phase"]
+    if phase == "lobby":
+        return "IMPOSTER"
+    # The theme stays at the top all round, so the board never shifts under a longer header.
+    if phase in ("clue", "reveal", "vote", "verdict", "guess", "answer") and view.get("theme"):
+        return view["theme"].upper()
+    if phase == "recap":
+        return "ROUND SCORES"
+    return "FINAL STANDINGS" if phase == "finished" else "IMPOSTER"
+
+
+def info_text(view, join_url=""):
+    if view["paused"] and view["phase"] not in ("finished", "lobby"):
+        return "PAUSED"
+    phase = view["phase"]
+    missing = view["min_players"] - view["active_players"]
+    need = f"NEED {missing} MORE PLAYER{'S' if missing > 1 else ''}" if missing > 0 else None
+    total = len(view.get("players") or [])
+    if phase == "lobby":
+        return f"JOIN: {join_url}" if join_url else need or "JOIN ON THE PLAYER PAGE"
+    if phase == "waiting":
+        return need or (view["status"].rstrip(".").upper() if view.get("status") else "NEXT ROUND SOON")
+    if phase == "clue":
+        return f"{view['clued']}/{total} CLUES IN"
+    if phase == "vote":
+        return f"{view['voted']}/{total} VOTED"
+    if phase == "guess":
+        return f"{view.get('imposter') or 'THE IMPOSTER'} IS GUESSING"
+    return None     # the info popup has this space at the answer
+
+
+class Stage(GridStage):
+    HEADER, INFO, TURN = HEADER, INFO, TURN
+    RULES = RULES
+
+    def header_text(self, view):
+        return header_text(view)
+
+    def info_text(self, view):
+        return info_text(view, self.join_url)
+
+    def _scene(self, view):
+        return view["turn"], view["phase"], view.get("verdict_stage"), view.get("spotlight")
+
+    def _cover_cards(self, view):
+        return view.get("grid") or []
+
+    def _animation(self, view, since):
+        phase = view["phase"]
+        moving = (phase == "reveal" and (since < ZOOM_IN or since > CLUE_STEP - SETTLE)
+                  or (phase == "verdict" and view.get("verdict_stage") == "tokens" and since < self.tokens_end))
+        recap = since if phase == "recap" else RECAP_DONE
+        return (int(since * 20) if moving else -1, int(recap * 15) if recap < RECAP_DONE else -1,
+                phase == "answer" and since >= ANSWER_PANEL)
+
+    def _draw(self, canvas, view, area, since):
+        phase = view["phase"]
+        if phase == "lobby":
+            self.SCORING = scoring_lines(view["scoring"])
+            self._draw_lobby(canvas, view, area)
+        elif phase in ("recap", "finished"):
+            self._draw_table(canvas, view, area, since if phase == "recap" else RECAP_DONE)
+        elif view.get("grid"):
+            self._draw_round(canvas, view, area, since)
+
+    # ── pieces ────────────────────────────────────────────────────────────
+    def _draw_grid(self, canvas, view, layout, dim=0.0):
+        draw = ImageDraw.Draw(canvas)
+        w, h = layout["card_w"], layout["card_h"]
+        secret, guess = view.get("secret"), view.get("guess")
+        answer = view["phase"] in ("answer",)
+        for card, (x, y) in zip(view["grid"], layout["cells"]):
+            if answer and card["id"] == secret:
+                self._frame(draw, x, y, w, h, SECRET_GREEN)
+            elif answer and card["id"] == guess:
+                self._frame(draw, x, y, w, h, WRONG_RED)
+            self._card(canvas, x, y, w, h, card=card, caption=card["title"], wrap=2,
+                       thick=answer and card["id"] == secret)
+            self.hitboxes.append(((x, y, x + w, y + h), card))
+        shade = dim or (.55 if answer else 0)
+        if shade:       # the rest steps back: for the spotlight, or around the answer
+            layer = Image.new("RGBA", canvas.size)
+            layer_draw = ImageDraw.Draw(layer)
+            for card, (x, y) in zip(view["grid"], layout["cells"]):
+                if answer and card["id"] in (secret, guess):
+                    continue
+                layer_draw.rectangle((x, y, x + w - 1, y + h - 1), fill=(0, 0, 0, round(255 * shade)))
+            canvas.alpha_composite(layer)
+
+    def _slot(self, canvas, view, player, rect, show_word=True, highlight=None, marks=0):
+        """A player's place: their name on their colours, and their clue once it's out. marks: how many
+        tokens (votes, or the voted tick) sit at its top right, so the name leaves them room."""
+        draw = ImageDraw.Draw(canvas)
+        x0, y0, x1, y1 = rect
+        ink = self._panel(draw, rect)
+        if highlight:
+            draw.rectangle(rect, outline=highlight, width=max(3, self.border * 2))
+        height = y1 - y0
+        pad = max(4, round(height * .1))
+        chip_font = _font(max(10, min(height * .2, self.fs(22))))
+        size = max(10, round(height * .2))
+        room = min(marks, max(1, round((x1 - x0) * .45) // (size + 3))) * (size + 3)
+        self._name_chip(draw, x0 + pad, y0 + pad + chip_font.size * .62, player["name"], chip_font,
+                        width=max(size * 2, x1 - x0 - 2 * pad - room))
+        phase = view["phase"]
+        word_top = y0 + pad + chip_font.size * 1.4
+        mid = (word_top + y1 - pad) / 2
+        if player.get("clue") and show_word:
+            font, text = _fit(player["clue"], min(height * .42, self.fs(52)), 10, x1 - x0 - 2 * pad)
+            draw.text((x0 + pad, mid), text, font=font, fill=ink, anchor="lm")
+        elif phase == "clue":
+            text, fill = ("READY", ink) if player["clued"] else ("writing…", MUTED)
+            draw.text((x0 + pad, mid), text, font=_font(min(height * .26, self.fs(30))), fill=fill, anchor="lm")
+        elif phase in ("reveal", "vote", "verdict", "guess", "answer") and not player["clued"]:
+            draw.text((x0 + pad, mid), "no clue", font=_font(min(height * .26, self.fs(30))), fill=MUTED, anchor="lm")
+        if phase == "vote" and player["voted"]:      # who's voted, not who for
+            self._tick(draw, x1 - pad - size, y0 + pad, size)
+
+    def _token_spot(self, rect, index):
+        """Where the index-th vote for a player sits: small squares along the top of their slot, right of the
+        name, so they don't cover the clue."""
+        x0, y0, x1, y1 = rect
+        size = max(10, round((y1 - y0) * .2))
+        pad = max(4, round((y1 - y0) * .1))
+        per_row = max(1, round((x1 - x0) * .45) // (size + 3))
+        row, column = divmod(index, per_row)
+        right = x1 - pad - column * (size + 3)
+        top = y0 + pad + row * (size + 3)
+        return right - size, top, right, top + size
+
+    def _voter_spot(self, rect):
+        x0, y0, x1, y1 = rect
+        size = max(10, round((y1 - y0) * .24))
+        pad = max(4, round((y1 - y0) * .1))
+        return x1 - pad - size, y0 + pad, x1 - pad, y0 + pad + size
+
+    # ── the round ─────────────────────────────────────────────────────────
+    def _draw_round(self, canvas, view, area, since):
+        layout = self._layout(view, area)
+        phase, stage = view["phase"], view.get("verdict_stage")
+        players, slots = view["players"], layout["slots"]
+        spotlight = view.get("spotlight")
+        dim = .6 if phase == "reveal" or (phase == "verdict" and stage in ("accuse", "verdict")) else 0
+        self._draw_grid(canvas, view, layout, dim)
+        imposter = view.get("imposter")
+        settle_at = CLUE_STEP - SETTLE
+        received = {}
+        for vote in view.get("votes") or []:
+            received[vote["suspect"]] = received.get(vote["suspect"], 0) + 1
+        for player, rect in zip(players, slots):
+            show = not (phase == "reveal" and player["name"] == spotlight)
+            highlight = IMPOSTER_RED if imposter and player["name"] == imposter else None
+            marks = received.get(player["name"], 0) or (1 if phase == "vote" and player["voted"] else 0)
+            self._slot(canvas, view, player, rect, show_word=show, highlight=highlight, marks=marks)
+        if phase == "reveal" and spotlight:
+            player = next((p for p in players if p["name"] == spotlight), None)
+            if player is not None:
+                if since < settle_at:
+                    self._center_panel(canvas, view, layout, [("chip", spotlight), (player["clue"] or "", None, 1.6)],
+                                       appear=since / ZOOM_IN)
+                else:       # into its slot
+                    move = _smooth((since - settle_at) / SETTLE)
+                    rect = slots[players.index(player)]
+                    gx0, gy0, gx1, gy1 = layout["grid"]
+                    cx, cy = (gx0 + gx1) / 2, (gy0 + gy1) / 2
+                    tx, ty = (rect[0] + rect[2]) / 2, (rect[1] + rect[3]) / 2
+                    font, text = _fit(player["clue"] or "", self.fs(64) * (1.6 - .9 * move), 10, gx1 - gx0)
+                    draw = ImageDraw.Draw(canvas)
+                    draw.text((cx + (tx - cx) * move, cy + (ty - cy) * move), text, font=font, fill=WHITE, anchor="mm",
+                              stroke_width=max(1, self.border // 2), stroke_fill=(0, 0, 0, 255))
+        if phase in ("verdict", "guess", "answer"):
+            self._draw_votes(canvas, view, layout, since if phase == "verdict" and stage == "tokens" else None)
+        if phase == "verdict" and stage in ("accuse", "verdict"):
+            accused, imposter_name = view.get("accused"), view.get("imposter")
+            if stage == "accuse":
+                lines = ([("chip", accused), ("is…", None, 1)] if accused
+                         else [("THE VOTE IS TIED" if view.get("votes") else "NO VOTES", None, 1),
+                               ("Nobody is accused", MUTED, .6)])
+            elif accused:
+                lines = [("chip", accused), ("…the Imposter!", IMPOSTER_RED, 1.1)] if view.get("caught") else \
+                    [("chip", accused), ("…is not the Imposter", None, .9), (f"The Imposter was {imposter_name}", MUTED, .6)]
+            else:
+                lines = [("chip", imposter_name or "?"), ("was the Imposter", IMPOSTER_RED, 1),
+                         ("…and got away with it", MUTED, .6)]
+            self._center_panel(canvas, view, layout, lines, appear=since / ZOOM_IN if stage == "accuse" else 1)
+        if phase == "answer" and since < ANSWER_PANEL:      # how it went, then the grid with the answer lit up
+            secret = next((card for card in view["grid"] if card["id"] == view.get("secret")), None)
+            outcome = {"guessed": ("guessed it!", WHITE), "caught": ("guessed wrong", None),
+                       "escaped": ("got away", IMPOSTER_RED), "unseen": ("got away without a vote", IMPOSTER_RED)}
+            text, color = outcome.get(view.get("outcome"), ("", None))
+            self._center_panel(canvas, view, layout, [("chip", view.get("imposter") or "?"), (text, color, 1),
+                                                       (f"It was {secret['title']}" if secret else "", MUTED, .55)])
+
+    def _draw_votes(self, canvas, view, layout, since):
+        """Each vote as a token in the voter's colours on the player they voted for; flying there first."""
+        players, slots = view["players"], layout["slots"]
+        rect_of = {player["name"]: rect for player, rect in zip(players, slots)}
+        votes = [vote for vote in view.get("votes") or [] if vote["voter"] in rect_of and vote["suspect"] in rect_of]
+        landed = {}
+        targets = []
+        for vote in votes:
+            index = landed.get(vote["suspect"], 0)
+            landed[vote["suspect"]] = index + 1
+            targets.append((vote["voter"], self._voter_spot(rect_of[vote["voter"]]),
+                            self._token_spot(rect_of[vote["suspect"]], index)))
+        draw = ImageDraw.Draw(canvas)
+        if since is None:
+            self.tokens_end = 0.0
+            for voter, _start, end in targets:
+                self._token_chip(draw, end, voter, voter[:1])
+            return
+        self.tokens_end = token_flight(len(targets))
+        step = token_step(len(targets))
+        for index, (voter, start, end) in enumerate(targets):
+            move = _smooth((since - TOKEN_WAIT - index * step) / TOKEN_MOVE_TIME)
+            rect = tuple(a + (b - a) * move for a, b in zip(start, end))
+            self._token_chip(draw, rect, voter, voter[:1])

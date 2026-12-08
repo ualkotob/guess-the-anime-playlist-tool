@@ -497,20 +497,24 @@ def _get_mpv_window_rect():
 
 
 def _get_mpv_client_rect_logical():
-    """Return (x, y, w, h) of the mpv client area in Tkinter **logical** pixels.
-    Divides Win32 physical pixel coords by the per-monitor DPI scale so the
-    result can be passed directly to win.geometry() without position/size errors
-    on screens with DPI scaling != 100%.
+    """Return (x, y, w, h) of the mpv client area in Tkinter pixels.
+
+    The app is normally DPI-aware (importing pyautogui calls
+    SetProcessDPIAware), so Tk geometry is already in physical pixels and the
+    Win32 rect is used as is. Only a DPI-unaware process gets virtualized
+    coordinates, and then the rect is divided by the window's DPI scale.
     Falls back to (0, 0, screen_w, screen_h) when the HWND is unavailable."""
     try:
         import ctypes, ctypes.wintypes
         hwnd = _get_mpv_window_id()
         if hwnd:
-            try:
-                dpi = ctypes.windll.shcore.GetDpiForWindow(hwnd)
-                scale = dpi / 96.0
-            except Exception:
-                scale = state.widgets.root.winfo_fpixels('1i') / 96.0
+            if ctypes.windll.user32.IsProcessDPIAware():
+                scale = 1.0
+            else:
+                try:
+                    scale = ctypes.windll.shcore.GetDpiForWindow(hwnd) / 96.0
+                except Exception:
+                    scale = 1.0
             client = ctypes.wintypes.RECT()
             ctypes.windll.user32.GetClientRect(hwnd, ctypes.byref(client))
             w_phys = client.right - client.left
@@ -1012,6 +1016,46 @@ def is_title_window_up():
     return state.info_display._title_popup_intent
 
 
+_entry_override = None   # (data, filename) shown instead of the playing theme
+
+
+def _popup_source():
+    """Return (data, filename, type) for the popup: an explicit entry, else the playing theme."""
+    if _entry_override is not None:
+        data, filename = _entry_override
+        return data, filename or "", None
+    playing = state.playback.currently_playing
+    return playing.get("data"), playing.get("filename", ""), playing.get("type")
+
+
+def show_entry_popup(data, filename=""):
+    """Show the standard info popup for an entry that is not the playing theme.
+
+    Used by rounds that reveal anime without playing them (Storyteller). It
+    draws exactly what the normal popup shows, without the side effects of
+    toggle_title_popup (buzzer reset, session-history publish, blind/peek).
+    """
+    global _entry_override, _title_popup_info_type_cache, _title_popup_last_mpv_size
+    first = _entry_override is None
+    _entry_override = (data, filename)
+    _title_popup_info_type_cache = None
+    _render_title_popup(None, animate=first)
+    if first:
+        _mx, _my, _mw, _mh = _get_mpv_window_rect()
+        _title_popup_last_mpv_size = (_mw, _mh)
+        _register_mpv_tracked_window("title_popup", None, _title_popup_on_mpv_rect)
+
+
+def hide_entry_popup():
+    """Slide away a popup opened with show_entry_popup."""
+    global _entry_override
+    if _entry_override is None:
+        return
+    _entry_override = None
+    _unregister_mpv_tracked_window("title_popup")
+    _title_popup_slide_out()
+
+
 def _schedule_revealed_session_history_publish():
     """Publish after playback has finished logging a newly started theme."""
     current = state.playback.currently_playing
@@ -1032,7 +1076,8 @@ def _schedule_revealed_session_history_publish():
 
 def toggle_title_popup(show, info_type=None, instant=False):
     """Creates or destroys the title popup at the bottom middle of the screen."""
-    global _title_popup_info_type_cache, _title_popup_last_mpv_size
+    global _title_popup_info_type_cache, _title_popup_last_mpv_size, _entry_override
+    _entry_override = None      # the normal popup always describes the playing theme
     if show:
         _already_up = state.info_display._title_popup_intent  # True when switching info type while popup is already visible
         _title_popup_info_type_cache = info_type
@@ -1096,9 +1141,10 @@ def _render_title_popup(info_type, *, animate=False):
     side_info = None
     bg_color = state.colors.OVERLAY_BACKGROUND_COLOR
     fg_color = state.colors.OVERLAY_TEXT_COLOR
-    data = state.playback.currently_playing.get("data")
+    data, filename, kind = _popup_source()
     fixed_current_round = state.lightning.fixed_current_round
     _use_clip_as_song = bool(
+        _entry_override is None and
         fixed_current_round and
         fixed_current_round.get("type") in ("ost", "clip") and
         fixed_current_round.get("clip_source_as_song")
@@ -1113,7 +1159,7 @@ def _render_title_popup(info_type, *, animate=False):
         ]
         data = dict(data, songs=_patched_songs)
     if data:
-        if state.playback.currently_playing.get("type") == "youtube":
+        if kind == "youtube":
             title = youtube_ui.get_youtube_display_title(data)
             full_title = data.get("title")
             if full_title != title:
@@ -1133,13 +1179,14 @@ def _render_title_popup(info_type, *, animate=False):
         else:
             japanese_title = data.get("title")
             title = metadata_display.get_display_title(data)
-            theme = utils.format_slug(data.get("slug"))
+            slug = data.get("slug")
+            theme = utils.format_slug(slug) if slug else ""
             version_num = data.get("version")
             if version_num and version_num not in ["null", "1"]:
                 version_num = f"v{version_num}"
             else:
                 version_num = ""
-            if playlist_marks.check_favorited(state.playback.currently_playing.get("filename", "")):
+            if playlist_marks.check_favorited(filename):
                 marks = "❤"
             else:
                 marks = ""
@@ -1186,9 +1233,11 @@ def _render_title_popup(info_type, *, animate=False):
             if info_type != "title_only":
                 title_row = title
                 if _use_clip_as_song:
-                    top_row = f"{theme}{version_num}{metadata_display.overall_theme_num_display(state.playback.currently_playing.get('filename'))} | {song} | {aired}"
-                else:
-                    top_row = f"{marks}{theme}{version_num}{metadata_display.overall_theme_num_display(state.playback.currently_playing.get('filename'))} | {song} | {aired}"
+                    top_row = f"{theme}{version_num}{metadata_display.overall_theme_num_display(filename)} | {song} | {aired}"
+                elif slug:
+                    top_row = f"{marks}{theme}{version_num}{metadata_display.overall_theme_num_display(filename)} | {song} | {aired}"
+                else:       # an anime with no theme to describe (a party game shows one): when it aired
+                    top_row = aired or ""
 
                 if info_type == "artist":
                     artists = get_song_string(data, type="artist")
@@ -1196,7 +1245,7 @@ def _render_title_popup(info_type, *, animate=False):
                     artist_max = (33 // artists_num) - 2
                     for artist in artists:
                         # Use helper function to get artist themes data
-                        artist_data = get_artist_themes_data(artist, state.playback.currently_playing.get("filename"), max_display=artist_max)
+                        artist_data = get_artist_themes_data(artist, filename, max_display=artist_max)
 
                         if artist_data["themes"]:
                             artist_themes_lines = []
@@ -1218,7 +1267,7 @@ def _render_title_popup(info_type, *, animate=False):
                     studios_num = len(data.get("studios", [])) or 1
                     studio_max = (33 // studios_num) - 2
                     for _studio_name in data.get("studios", []):
-                        studio_data = get_studio_entries_data(_studio_name, state.playback.currently_playing.get("filename"), max_display=studio_max)
+                        studio_data = get_studio_entries_data(_studio_name, filename, max_display=studio_max)
                         if studio_data["entries"]:
                             studio_entries_string = "\n".join(studio_data["entries"])
                             top_row = f"All {studio_data['header_type']} by {_studio_name}:\n{studio_entries_string}\n\n{top_row}"
@@ -1348,7 +1397,7 @@ def _render_title_popup(info_type, *, animate=False):
                 if japanese_title != title:
                     alternate_title = japanese_title
     else:
-        title_row = state.playback.currently_playing.get("filename", "No Media Playing").split(".")[0]
+        title_row = (filename or "No Media Playing").split(".")[0]
 
     if animate:
         _title_popup_slide_in(top_row, title_row, bottom_row, bg_color, fg_color,

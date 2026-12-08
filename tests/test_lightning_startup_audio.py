@@ -1,6 +1,7 @@
 """Lightning audio must wait for its random seek, including across loads."""
 
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -136,11 +137,14 @@ def test_blind_initialization_seeks_before_releasing_audio(player, blind_round, 
 
 
 @pytest.mark.parametrize(
-    ("decoy", "user_muted"),
-    [("available", False), ("available", True), ("missing", False), ("broken", False)],
+    ("decoy", "user_muted", "inherited_progress"),
+    [
+        ("available", False, False), ("available", True, False),
+        ("available", False, True), ("missing", False, False), ("broken", False, False),
+    ],
 )
 def test_mismatch_holds_audio_through_the_decoy_setup_and_exact_seek(
-    monkeypatch, player, blind_round, decoy, user_muted,
+    monkeypatch, player, blind_round, decoy, user_muted, inherited_progress,
 ):
     blind_round["blind_variant"] = "mismatch"
     backend = player._p
@@ -159,7 +163,11 @@ def test_mismatch_holds_audio_through_the_decoy_setup_and_exact_seek(
         "mismatch_visuals": None,
     }.items():
         monkeypatch.setattr(lightning_manager.mismatch_round, name, value)
-    monkeypatch.setattr(lightning_manager.overlay_primitives, "spawn_pulsating_music_note", lambda: None)
+    progress = Mock()
+    note = Mock()
+    monkeypatch.setattr(lightning_manager.progress_overlay_ops, "light_progress_bar", inherited_progress)
+    monkeypatch.setattr(lightning_manager.progress_overlay_ops, "set_progress_overlay", progress)
+    monkeypatch.setattr(lightning_manager.overlay_primitives, "spawn_pulsating_music_note", note)
     monkeypatch.setattr(lightning_manager.audio_toggles, "set_volume", lambda _volume: None)
     monkeypatch.setattr(lightning_manager.music, "play_background_music", lambda _play: None)
 
@@ -183,6 +191,7 @@ def test_mismatch_holds_audio_through_the_decoy_setup_and_exact_seek(
     assert backend.pause is True
     assert backend.mute is True
     assert not any(args[0] == "seek" for args in backend.commands)
+    progress.assert_not_called()
     if user_muted:
         lightning_manager.audio_toggles.toggle_mute(True)
     assert len(callbacks) == 1
@@ -195,6 +204,15 @@ def test_mismatch_holds_audio_through_the_decoy_setup_and_exact_seek(
     assert backend.vid == (2 if decoy == "available" else 1)
     assert backend.commands.index(seek) < backend.commands.index(("set", "pause", "no"))
     assert backend.mute is True
+    if decoy == "available":
+        note.assert_called_once_with()
+        if inherited_progress:
+            progress.assert_called_once_with(destroy=True)
+        else:
+            progress.assert_not_called()
+    else:
+        note.assert_not_called()
+        progress.assert_called_once_with(0, 1200)
 
     monkeypatch.setattr(lightning_manager.state.widgets, "root", None)
     mpv_events._on_playback_restart(None)

@@ -166,6 +166,8 @@ def _end_msg_build_canvas(y_top):
     lightning_count = summary["lightning_count"]
     fixed_playlist_count = summary["fixed_playlist_count"]
     youtube_count = summary["youtube_count"]
+    party_counts = summary.get("party_counts") or {"Storyteller": summary.get("storyteller_count", 0),
+                                                   "Timeline": summary.get("timeline_count", 0)}
     first_time_plays = _get_first_time_plays()
 
     end_session_txt = state.config.end_session_txt
@@ -211,6 +213,13 @@ def _end_msg_build_canvas(y_top):
         rows.append(("text", f"{lightning_count} LIGHTNING ROUND{'S' if lightning_count != 1 else ''}", 35, False))
     if fixed_playlist_count:
         rows.append(("text", f"{fixed_playlist_count} FIXED PLAYLIST{'S' if fixed_playlist_count != 1 else ''}", 35, False))
+    # Party games get one row however many kinds were played: the game's name when it's just one,
+    # a total across them when there are several (the session text file lists each game).
+    played = {name: count for name, count in party_counts.items() if count}
+    if played:
+        total = sum(played.values())
+        name = next(iter(played)).upper() if len(played) == 1 else "PARTY GAME"
+        rows.append(("text", f"{total} {name} ROUND{'S' if total != 1 else ''}", 35, False))
     if youtube_count:
         rows.append(("text", f"{youtube_count} YOUTUBE VIDEO{'S' if youtube_count != 1 else ''}", 35, False))
     if top_series_name:

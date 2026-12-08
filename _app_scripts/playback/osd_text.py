@@ -220,6 +220,58 @@ def _ass_wrap_text(text, fs, max_w, bold=True):
     return lines
 
 
+def _fit_floating_text(text, osd_w, osd_h, size, width_max, wrap):
+    """Shrink a label until it fits; return (font size, padding, lines, text height)."""
+    source_lines = text.split("\n")
+    modifier = min(osd_w / 2560, osd_h / 1440)
+    fs = max(10, round(size * modifier * 1.6))
+    pad = max(6, round(osd_h * 0.01))
+    max_px = osd_w * width_max
+
+    def _metrics(f):
+        # Wrap each paragraph separately so authored line breaks survive.
+        lines = (
+            [line for paragraph in source_lines
+             for line in _ass_wrap_text(paragraph, f, max(1, max_px - pad * 2))]
+            if wrap else source_lines
+        )
+        font = _get_ass_font(f)
+        if font is not None:
+            try:
+                widths = []
+                for line in lines:
+                    bbox = font.getbbox(line or " ")
+                    widths.append(bbox[2] - bbox[0])
+                tw = max(widths, default=f)
+            except AttributeError:
+                tw = max((font.getsize(line or " ")[0] for line in lines), default=f)
+        else:
+            max_line_len = max(len(line) for line in lines)
+            tw = round(max_line_len * f * 0.52)
+        th = round(len(lines) * f * (1.2 if wrap else 1.0))
+        return tw, th, lines
+
+    text_w, text_h, lines = _metrics(fs)
+    while fs > 10 and (
+        text_w + pad * 2 > max_px
+        or (wrap and text_h + pad * 2 > osd_h * 0.25)
+    ):
+        fs -= 1
+        text_w, text_h, lines = _metrics(fs)
+    return fs, pad, lines, text_h
+
+
+def measure_floating_text(value, size=80, width_max=0.7, wrap=False, osd_size=None):
+    """Return how far a top or bottom label reaches into the OSD, margin included."""
+    osd_w, osd_h = osd_size or get_osd_size()
+    if value is None or value == "" or not osd_w or not osd_h:
+        return 0
+    fs, pad, lines, text_h = _fit_floating_text(str(value), osd_w, osd_h, size, width_max, wrap)
+    margin = max(4, round(10 * min(osd_w / 2560, osd_h / 1440)))
+    bord_bg = max(pad, round(fs * 0.17))
+    return margin + (bord_bg if len(lines) > 1 else 0) + text_h + bord_bg
+
+
 def set_floating_text(name, value, position="top right", size=80, width_max=0.7, inverse=False, align="center", wrap=False):
     """Show an OSD label, optionally wrapping within a quarter of the OSD height."""
     is_empty = (
@@ -258,43 +310,9 @@ def set_floating_text(name, value, position="top right", size=80, width_max=0.7,
     )
     if _floating_render_state.get(name) == render_state:
         return
-    source_lines = text.split("\n")
 
     modifier = min(osd_w / 2560, osd_h / 1440)
-    fs = max(10, round(size * modifier * 1.6))
-    pad = max(6, round(osd_h * 0.01))
-    max_px = osd_w * width_max
-
-    def _metrics(f):
-        # Wrap each paragraph separately so authored line breaks survive.
-        lines = (
-            [line for paragraph in source_lines
-             for line in _ass_wrap_text(paragraph, f, max(1, max_px - pad * 2))]
-            if wrap else source_lines
-        )
-        font = _get_ass_font(f)
-        if font is not None:
-            try:
-                widths = []
-                for line in lines:
-                    bbox = font.getbbox(line or " ")
-                    widths.append(bbox[2] - bbox[0])
-                tw = max(widths, default=f)
-            except AttributeError:
-                tw = max((font.getsize(line or " ")[0] for line in lines), default=f)
-        else:
-            max_line_len = max(len(line) for line in lines)
-            tw = round(max_line_len * f * 0.52)
-        th = round(len(lines) * f * (1.2 if wrap else 1.0))
-        return tw, th, lines
-
-    text_w, text_h, lines = _metrics(fs)
-    while fs > 10 and (
-        text_w + pad * 2 > max_px
-        or (wrap and text_h + pad * 2 > osd_h * 0.25)
-    ):
-        fs -= 1
-        text_w, text_h, lines = _metrics(fs)
+    fs, pad, lines, _text_h = _fit_floating_text(text, osd_w, osd_h, size, width_max, wrap)
     num_lines = len(lines)
     ass_text = "\\N".join(lines)
     wrap_tag = "\\q2" if wrap else ""

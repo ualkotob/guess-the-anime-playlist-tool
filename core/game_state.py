@@ -353,10 +353,9 @@ class GameState:
         # (seek-bar ticker, seek helpers, play navigation). Members:
         #   projected_player_time   — interpolated playback position (ms)
         #   last_player_time        — last raw mpv-reported position (ms)
-        #   last_seek_time          — pending seek target set by the seek bar
+        #   drag_generation         - round whose seek slider is being dragged
         #   last_skip_anchor_ms     — anchor for the auto-skip-preview feature
         #   skip_fade_in_elapsed_ms — audio fade-in progress after a preview skip
-        #   can_seek                — guard so programmatic seek-bar sets don't recurse
         #   skip_direction          — +1/-1 next/previous navigation direction
         #   SEEK_POLLING            — ticker interval (ms); shared by the seek-bar
         #                             loop and frame_round's frame ticker (constant)
@@ -367,10 +366,9 @@ class GameState:
             SEEK_POLLING=50,
             projected_player_time=0,
             last_player_time=0,
-            last_seek_time=None,
+            drag_generation=None,
             last_skip_anchor_ms=None,
             skip_fade_in_elapsed_ms=None,
-            can_seek=True,
             skip_direction=1,
             last_error=None,
             last_error_count=0,

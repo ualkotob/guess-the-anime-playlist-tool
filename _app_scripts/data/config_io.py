@@ -27,6 +27,7 @@ import _app_scripts.playlists.infinite as infinite
 import _app_scripts.bonus.bonus as bonus
 import _app_scripts.queue_round.lightning_rounds.lightning_settings as lightning_settings
 import _app_scripts.queue_round.lightning_rounds.trivia_round as trivia_round
+from _app_scripts.queue_round import crossover, fake_title, higher_lower, imposter, majority, storyteller, timeline
 from core.app_logging import log_exception
 from core.game_state import state
 from core.paths import (
@@ -289,6 +290,13 @@ def save_config():
         "selected_infinite_settings": presets.selected_infinite_settings,
         "bonus_settings": utils.compute_settings_diff(bonus.BONUS_SETTINGS_DEFAULT, state.playback.bonus_settings) or {},
         "selected_bonus_settings": presets.selected_bonus_settings,
+        "storyteller_settings": storyteller.settings_config(),
+        "timeline_settings": timeline.settings_config(),
+        "imposter_settings": imposter.settings_config(),
+        "crossover_settings": crossover.settings_config(),
+        "higher_lower_settings": higher_lower.settings_config(),
+        "majority_settings": majority.settings_config(),
+        "fake_title_settings": fake_title.settings_config(),
         "popout_layout": state.popout.layout if state.popout.layout is not None else [],
         "metadata_last_updated": state.update_timestamps.metadata_last_updated,
         "censors_last_updated": state.update_timestamps.censors_last_updated,
@@ -351,7 +359,17 @@ def load_config():
                     _v = _s["default"]
                 setattr(getattr(state, _s["state"]), _s["key"], _v)
             state.config.host = config.get("host", "")
-            _loaded_playlist = config.get("playlist", copy.deepcopy(playlist_ops.BLANK_PLAYLIST))
+            storyteller.load_settings(config.get("storyteller_settings"))
+            timeline.load_settings(config.get("timeline_settings"))
+            imposter.load_settings(config.get("imposter_settings"))
+            crossover.load_settings(config.get("crossover_settings"))
+            higher_lower.load_settings(config.get("higher_lower_settings"))
+            majority.load_settings(config.get("majority_settings"))
+            fake_title.load_settings(config.get("fake_title_settings"))
+            _loaded_playlist = copy.deepcopy(playlist_ops.BLANK_PLAYLIST)
+            _saved_playlist = config.get("playlist")
+            if isinstance(_saved_playlist, dict):
+                _loaded_playlist.update(_saved_playlist)
             state.metadata.playlist.clear()
             state.metadata.playlist.update(_loaded_playlist)
             if state.metadata.playlist.get("infinite_settings") is not None:
@@ -364,8 +382,6 @@ def load_config():
                             result[k] = copy.deepcopy(v)
                     return result
                 state.metadata.playlist["infinite_settings"] = _deep_merge(infinite.INFINITE_SETTINGS_DEFAULT, state.metadata.playlist["infinite_settings"])
-            if "background_track_history" not in state.metadata.playlist:
-                state.metadata.playlist["background_track_history"] = []
             utils._migrate_theme_flags(state.metadata.playlist.get("filter", {}))
             _loaded_directory_files = config.get("directory_files", {})
             state.metadata.directory_files.clear()
@@ -421,7 +437,7 @@ def load_config():
             metadata_fetch.set_credentials(state.config.IGDB_CLIENT_ID, state.config.IGDB_CLIENT_SECRET)
             try:
                 transport.update_playlist_name()
-                transport.update_current_index()
+                transport.update_current_index(save=False)
             except Exception:
                 log_exception("load_config: failed to refresh playlist name/index display")
             state.colors.OVERLAY_COLOR_OPTIONS = config.get("color_options", ["black", "white"])

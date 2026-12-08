@@ -602,13 +602,21 @@ def deduplicate_theme_versions(filenames, keep_versions=False):
     return result
 
 
-def get_directory_files(include_non_local=False, deduplicate_files=False, deduplicate_versions=False):
+def get_directory_files(include_non_local=False, deduplicate_files=False, deduplicate_versions=False, *, candidates=None):
     """Get directory files with optional non-local and deduplication."""
     directory_files = state.metadata.directory_files
     filename_to_mal = metadata_fetch.filename_to_mal
+    # A membership lookup only ranks files belonging to the requested themes.
+    # Keep the same directory/catalog iteration order for equal-priority files.
+    local = list(directory_files)
+    if candidates is not None:
+        # Legacy conversions can use another container (including .mkv).
+        stems = {os.path.splitext(f)[0] for f in candidates}
+        local = [f for f in local if f in candidates or os.path.splitext(f)[0] in stems]
     if include_non_local:
         non_local_files = []
-        for f in utils.yield_to_ui(filename_to_mal):
+        remote = filename_to_mal if candidates is None else [f for f in list(filename_to_mal) if f in candidates]
+        for f in utils.yield_to_ui(remote):
             if '.' not in f:
                 continue
             if (
@@ -620,9 +628,9 @@ def get_directory_files(include_non_local=False, deduplicate_files=False, dedupl
             ):
                 continue
             non_local_files.append(f)
-        all_files = list(directory_files.keys()) + non_local_files
+        all_files = local + non_local_files
     else:
-        all_files = list(directory_files.keys())
+        all_files = local
 
     all_files = [f for f in utils.yield_to_ui(all_files)
                  if source_preferences.file_allowed(f, local_only=not include_non_local)]

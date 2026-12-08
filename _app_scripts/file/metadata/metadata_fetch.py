@@ -1218,6 +1218,22 @@ def build_filename_to_mal_map():
     return actual_file_count
 
 
+def _anime_metadata_sources(file_data):
+    mal_id = file_data.get("mal")
+    anidb_id = file_data.get("anidb")
+    return (
+        state.metadata.anime_metadata.get(mal_id) or {},
+        (state.metadata.anidb_metadata.get(str(anidb_id)) or {}) if _valid_provider_id(anidb_id) else {},
+        (state.metadata.ai_metadata.get(mal_id) or {}) if mal_id else {},
+    )
+
+
+def get_search_metadata(file_data):
+    """Merge searchable fields without constructing playback's per-version safety flags."""
+    anime, anidb, ai = _anime_metadata_sources(file_data)
+    return file_data | anime | anidb | ai
+
+
 def get_metadata(filename, refresh=False, refresh_all=False, fetch=False, *, cache_result=True):
     global fetched_metadata
 
@@ -1250,13 +1266,7 @@ def get_metadata(filename, refresh=False, refresh_all=False, fetch=False, *, cac
     mal_id = file_data.get('mal')
     anidb_id = file_data.get('anidb')
     anilist_id = file_data.get('anilist')
-    anime_data = state.metadata.anime_metadata.get(mal_id) or {}
-    anidb_data = (
-        state.metadata.anidb_metadata.get(str(anidb_id), {})
-        if _valid_provider_id(anidb_id)
-        else {}
-    )
-    ai_data = state.metadata.ai_metadata.get(mal_id, {}) if mal_id else {}
+    anime_data, anidb_data, ai_data = _anime_metadata_sources(file_data)
     re_queue_lightning_mode = False
     if anime_data and "-[ID]" not in physical_filename and mal_id:
         if (

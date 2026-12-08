@@ -22,6 +22,25 @@ import _app_scripts.toggles.audio_toggles as audio_toggles
 import _app_scripts.toggles.autoplay as autoplay_toggles
 
 
+# Tk pixels per point at 96 DPI (100% Windows display scaling).
+TK_SCALING_96_DPI = 96 / 72
+
+
+def pin_tk_scaling(root):
+    """Make point sizes and winfo_fpixels ignore Windows display scaling.
+
+    Importing pyautogui makes the process DPI-aware, so Tk reads the real
+    DPI: 144 at 150% and 192 at 200%, the usual settings on 4K screens. Every
+    point-sized font, and every mpv overlay that converts sizes with
+    winfo_fpixels('1i'), would then grow 1.5-2x on top of the scaling the app
+    already does from screen and mpv pixels (scl, the OSD modifier), while
+    pixel-sized boxes and images would not, so text overflows its boxes.
+    Pinning Tk to 96 DPI keeps everything at the size it was designed for;
+    resolution scaling still comes from scl() and the OSD size.
+    """
+    root.tk.call("tk", "scaling", TK_SCALING_96_DPI)
+
+
 def create_root_window():
     """Create and configure the top-level app window and the first-row toolbar host.
 
@@ -37,6 +56,7 @@ def create_root_window():
         root = tk.Tk()
     except Exception:
         root = tk.Tk()
+    pin_tk_scaling(root)
 
     ROOT_MIN_HEIGHT = 540
     root.title(WINDOW_TITLE)
@@ -247,6 +267,8 @@ def build_controls_row(root):
     autoplay_button.bind('<Button-3>', autoplay_toggles.toggle_special_repeat)
 
     # Seek bar
-    seek_bar = tk.Scale(controls_frame, from_=0, to=1000, orient=tk.HORIZONTAL, command=transport.seek, length=2000, resolution=0.1, bg="black", fg="white")
+    seek_bar = tk.Scale(controls_frame, from_=0, to=1000, orient=tk.HORIZONTAL, length=2000, resolution=0.1, bg="black", fg="white")
+    seek_bar.bind("<ButtonPress-1>", transport.begin_seek_drag)
+    seek_bar.bind("<ButtonRelease-1>", transport.finish_seek_drag)
     seek_bar.pack(side="left", fill="x", padx=(scl(5, "UI"),scl(10, "UI")))
     state.widgets.seek_bar = seek_bar  # mirror for transport.stop (reads state.widgets.seek_bar)

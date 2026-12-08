@@ -1,7 +1,9 @@
 # Theme search operations.
 import re
 import threading
+import time
 from dataclasses import dataclass
+from functools import lru_cache
 
 import tkinter as tk
 from tkinter import simpledialog
@@ -42,12 +44,16 @@ _search_worker_lock = threading.Lock()
 _search_index_lock = threading.Lock()
 _search_index = None
 _search_index_key = None
-_catalog_matches = {}
+_catalog_snapshot = (None, {})
 _index_prepare_lock = threading.Lock()
-# Rebuilding takes seconds of CPU; wait until the user stops changing themes.
-INDEX_REFRESH_DELAY = 10.0
-_index_refresh_timer = None
-_index_refresh_lock = threading.Lock()
+_catalog_lock = threading.Lock()
+_catalog_pending_lock = threading.Lock()
+_catalog_pending = {}
+_catalog_worker_active = False
+_catalog_ready = {}
+_catalog_key = None
+_catalog_checked = {}
+
 
 # ===========================================================================
 #  SEARCHING THEMES
@@ -249,62 +255,71 @@ def _search_data_key():
     )
 
 
+def _catalog_aliases():
+    return {f"{animethemes.ANIME_KEY_PREFIX}{anime_id}": mal_id
+            for anime_id, mal_id in animethemes.saved_mal_links().items()}
+
+
+def _search_rows(aliases, candidates=None):
+    with source_preferences.availability_snapshot():
+        filenames = playlist_ops.get_directory_files(include_non_local=True, candidates=candidates)
+        for filename in utils.yield_to_ui(filenames):
+            filename_trim = filename.lower().replace(".webm", "").replace(".mp4", "")
+            for theme_entry in metadata_fetch.get_theme_references(filename):
+                file_data = metadata_fetch.get_file_metadata_by_name(theme_entry) or {}
+                priority = metadata_display.theme_file_priority(theme_entry, file_data)
+                if priority is None:
+                    continue
+                # The index retains searchable fields. Keep full playback
+                # metadata out of the per-file cache during this scan.
+                metadata = metadata_fetch.get_search_metadata(file_data)
+                song = next((song for song in metadata.get("songs") or []
+                             if song.get("slug") == metadata.get("slug")), {})
+                title = (metadata.get("title") or "").lower()
+                english_title = (metadata.get("eng_title") or "").lower()
+                owner = file_data.get("mal")
+                canonical_owner = aliases.get(owner, owner)
+                yield _SearchRow(
+                    theme_entry, filename_trim, title, english_title,
+                    ", ".join(metadata.get("studios") or []).lower(),
+                    re.sub(r"\s+", " ", str(metadata.get("season") or "").lower()).strip(),
+                    information_popup.get_song_string(metadata, artist_limit=None).lower(),
+                    (utils.alphabetical_sort_key(english_title or title or theme_entry),
+                     metadata_fetch.song_slug_sort_key(metadata.get("slug") or "")),
+                    (canonical_owner, file_data["slug"])
+                    if canonical_owner and file_data.get("slug") else theme_entry,
+                    (*priority, owner != canonical_owner),
+                    tuple(dict.fromkeys(song.get("artist") or [])),
+                    tuple(dict.fromkeys(metadata.get("studios") or [])),
+                )
+
+
+def _group_catalog_rows(rows):
+    best_rows = {}
+    for row in rows:
+        previous = best_rows.get(row.theme_key)
+        if previous is None or row.file_priority < previous.file_priority:
+            best_rows[row.theme_key] = row
+    matches = {"artist": {}, "studio": {}}
+    for row in best_rows.values():
+        for field, names in (("artist", row.artists), ("studio", row.studio_names)):
+            for name in names:
+                matches[field].setdefault(name, []).append(row.entry)
+    return {field: {name: tuple(sorted(entries)) for name, entries in groups.items()}
+            for field, groups in matches.items()}
+
+
 def _get_search_index():
-    global _search_index, _search_index_key, _catalog_matches
+    global _search_index, _search_index_key, _catalog_snapshot
     # Desktop and web searches share one index, including while it is rebuilt.
     with _search_index_lock:
         key = _search_data_key()
         if _search_index is not None and key == _search_index_key:
             return _search_index
-        rows = []
-        aliases = {
-            f"{animethemes.ANIME_KEY_PREFIX}{anime_id}": mal_id
-            for anime_id, mal_id in animethemes.saved_mal_links().items()
-        }
-        with source_preferences.availability_snapshot():
-            for filename in utils.yield_to_ui(playlist_ops.get_directory_files(include_non_local=True)):
-                filename_trim = filename.lower().replace(".webm", "").replace(".mp4", "")
-                for theme_entry in metadata_fetch.get_theme_references(filename):
-                    file_data = metadata_fetch.get_file_metadata_by_name(theme_entry) or {}
-                    priority = metadata_display.theme_file_priority(theme_entry, file_data)
-                    if priority is None:
-                        continue
-                    # The index retains searchable fields. Keep full playback
-                    # metadata out of the per-file cache during this scan.
-                    metadata = metadata_fetch.get_metadata(theme_entry, cache_result=False)
-                    song = next((song for song in metadata.get("songs") or []
-                                 if song.get("slug") == metadata.get("slug")), {})
-                    title = (metadata.get("title") or "").lower()
-                    english_title = (metadata.get("eng_title") or "").lower()
-                    owner = file_data.get("mal")
-                    canonical_owner = aliases.get(owner, owner)
-                    rows.append(_SearchRow(
-                        theme_entry, filename_trim, title, english_title,
-                        ", ".join(metadata.get("studios") or []).lower(),
-                        re.sub(r"\s+", " ", str(metadata.get("season") or "").lower()).strip(),
-                        information_popup.get_song_string(metadata, artist_limit=None).lower(),
-                        (utils.alphabetical_sort_key(english_title or title or theme_entry),
-                         metadata_fetch.song_slug_sort_key(metadata.get("slug") or "")),
-                        (canonical_owner, file_data["slug"])
-                        if canonical_owner and file_data.get("slug") else theme_entry,
-                        (*priority, owner != canonical_owner),
-                        tuple(dict.fromkeys(song.get("artist") or [])),
-                        tuple(dict.fromkeys(metadata.get("studios") or [])),
-                    ))
+        rows = list(_search_rows(_catalog_aliases()))
         # Artist/studio counts use the same selected file and shared-theme
         # identities as search. Build once, rather than scan for every label.
-        best_rows = {}
-        for row in rows:
-            previous = best_rows.get(row.theme_key)
-            if previous is None or row.file_priority < previous.file_priority:
-                best_rows[row.theme_key] = row
-        matches = {"artist": {}, "studio": {}}
-        for row in best_rows.values():
-            for field, names in (("artist", row.artists), ("studio", row.studio_names)):
-                for name in names:
-                    matches[field].setdefault(name, []).append(row.entry)
-        _catalog_matches = {field: {name: tuple(sorted(entries)) for name, entries in groups.items()}
-                            for field, groups in matches.items()}
+        _catalog_snapshot = (key, _group_catalog_rows(rows))
         _search_index = rows
         # Lazy catalog initialization can change the key while constructing it.
         # Keep the original key so a concurrent metadata edit causes a rebuild.
@@ -330,38 +345,122 @@ def prepare_search_index():
         raise
 
 
-def _schedule_index_refresh():
-    """Refresh a stale index once theme changes settle, not during a render."""
-    global _index_refresh_timer
-    with _index_refresh_lock:
-        if _index_refresh_timer is not None:
-            _index_refresh_timer.cancel()
-        _index_refresh_timer = threading.Timer(INDEX_REFRESH_DELAY, prepare_search_index)
-        _index_refresh_timer.daemon = True
-        _index_refresh_timer.start()
+@lru_cache(maxsize=1)
+def _catalog_membership(metadata_key):
+    """Index names by logical theme once, independently of download availability."""
+    aliases = _catalog_aliases()
+    themes_by_label = {}
+    files_by_theme = {}
+    for owner, files in state.metadata.file_metadata.copy().items():
+        data = metadata_fetch.get_search_metadata(dict(files, mal=owner))
+        canonical = aliases.get(owner, owner)
+        themes = files.get("themes", {})
+        for slug, versions in themes.items():
+            group = (canonical, slug)
+            filenames = files_by_theme.setdefault(group, [])
+            for encodes in versions.values():
+                filenames.extend(encodes)
+            for studio in data.get("studios") or ():
+                themes_by_label.setdefault(("studio", studio), set()).add(group)
+        for song in data.get("songs") or ():
+            slug = song.get("slug")
+            if slug in themes:
+                for artist in song.get("artist") or ():
+                    themes_by_label.setdefault(("artist", artist), set()).add((canonical, slug))
+    return aliases, themes_by_label, files_by_theme
+
+
+def _matching_catalog_files(names):
+    aliases, themes, files = _catalog_membership((
+        metadata_fetch.metadata_cache_generation, id(metadata_fetch.filename_to_mal),
+        id(state.metadata.file_metadata), id(state.metadata.anime_metadata),
+    ))
+    candidates = {filename for label in names for group in themes.get(label, ())
+                  for filename in files[group]}
+    # A shared video's default owner can have a preferred provider alternative.
+    # Include the competing encodes so subset ranking agrees with full search.
+    for filename in tuple(candidates):
+        if len(metadata_fetch.filename_to_mal_candidates.get(filename, ())) > 1:
+            owner = metadata_fetch._get_filename_lookup(filename)
+            if owner:
+                key = aliases.get(owner["mal_id"], owner["mal_id"]), owner["slug"]
+                candidates.update(files.get(key, ()))
+    return aliases, candidates
+
+
+def _lookup_catalog_batch(names):
+    global _catalog_ready, _catalog_key
+    with _catalog_lock:
+        key = _search_data_key()
+        search_key, matches = _catalog_snapshot
+        if _search_index is not None and key == search_key:
+            return {label: matches.get(label[0], {}).get(label[1], ()) for label in names}
+        if _catalog_key != key:
+            _catalog_ready = {}
+            _catalog_key = key
+        missing = names - _catalog_ready.keys()
+        if missing:
+            aliases, files = _matching_catalog_files(missing)
+            groups = _group_catalog_rows(_search_rows(aliases, files))
+            _catalog_ready.update({label: groups[label[0]].get(label[1], ()) for label in missing})
+        return {label: _catalog_ready[label] for label in names}
+
+
+def _fill_catalog_labels():
+    global _catalog_worker_active
+    while True:
+        with _catalog_pending_lock:
+            if not _catalog_pending:
+                _catalog_worker_active = False
+                return
+            pending = _catalog_pending.copy()
+            _catalog_pending.clear()
+        try:
+            matches = _lookup_catalog_batch(set(pending))
+            with _catalog_pending_lock:
+                for label, entries in matches.items():
+                    _catalog_checked[label] = (pending[label], entries)
+        except Exception:
+            log_exception("Failed to look up artist/studio themes")
+
+
+def _catalog_render_stamp():
+    return (state.lightning.round_generation, metadata_fetch.metadata_cache_generation,
+            id(metadata_fetch.filename_to_mal), len(state.metadata.directory_files),
+            state.config.theme_online_source, state.config.theme_downloaded_first,
+            state.config.theme_allow_excluded_downloads, int(time.monotonic() // 10))
 
 
 def get_catalog_matches(field, name, *, wait=True):
-    """Get indexed artist/studio themes; UI callers can request ready data only.
-
-    None means the first index is still being built. An empty list means a
-    completed lookup found no themes. A rendering callback never waits for the
-    indexing worker: it reads the last completed index, which a quiet-period
-    refresh brings up to date. Downloads and metadata fetches invalidate the
-    index on nearly every theme change, yet rarely change who sang a theme.
-    """
+    """Resolve only the artists/studios on screen, sharing search's file ranking."""
+    global _catalog_worker_active
+    label = (field, name)
+    stamp = _catalog_render_stamp()
     if wait:
-        _get_search_index()
-        with _search_index_lock:
-            return list(_catalog_matches.get(field, {}).get(name, ()))
-    if _search_index is None:
-        if not _search_index_lock.locked():
-            prepare_search_index()
-        return None
-    # Built together with _search_index; a rebuild replaces the whole mapping.
-    matches = _catalog_matches
-    _schedule_index_refresh()
-    return list(matches.get(field, {}).get(name, ()))
+        entries = _lookup_catalog_batch({label})[label]
+        with _catalog_pending_lock:
+            _catalog_checked[label] = (stamp, entries)
+        return list(entries)
+
+    # A new round or an edit prompts background validation. Rendering a label
+    # never probes the filesystem, waits on a scan, or starts a full text index.
+    with _catalog_pending_lock:
+        checked, entries = _catalog_checked.get(label, (None, None))
+        if checked == stamp:
+            return list(entries)
+        _catalog_pending[label] = stamp
+        start_worker = not _catalog_worker_active
+        _catalog_worker_active = True
+    if start_worker:
+        try:
+            threading.Thread(target=_fill_catalog_labels, name="theme-catalog-labels", daemon=True).start()
+        except RuntimeError:
+            with _catalog_pending_lock:
+                _catalog_worker_active = False
+            raise
+    if entries is None and _search_index is not None:
+        entries = _catalog_snapshot[1].get(field, {}).get(name, ())
+    return list(entries) if entries is not None else None
 
 
 def search_playlist(search_term):

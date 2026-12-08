@@ -1472,6 +1472,9 @@ HTML = r"""<!DOCTYPE html>
       pointer-events: none;
       transition: transform 0.25s ease;
     }
+    @media (max-width: 420px) {
+      #sc-view-wrap { bottom: 56px; }
+    }
     #sc-view-btn {
       pointer-events: auto;
     }
@@ -2761,6 +2764,7 @@ HTML = r"""<!DOCTYPE html>
   <div id="host-answers-anchor-score" class="box"></div>
 
   <div id="question-box" class="box" style="display:none">
+    <div id="storyteller-question"></div>
     <div id="waiting">
       <div id="waiting-msg">&#9203; Waiting for next question&hellip;</div>
       <div id="waiting-rules" style="display:none"><div id="waiting-rules-inner"><div id="waiting-rules-header"></div><div id="waiting-rules-body"></div></div></div>
@@ -3239,6 +3243,7 @@ HTML = r"""<!DOCTYPE html>
         <button class="ctrl-bonus-btn ctrl-toggle-btn ctrl-sect-queue" data-extra-id="yt" onclick="_ctrlExtraClick('yt')">YouTube</button>
         <button class="ctrl-bonus-btn ctrl-toggle-btn ctrl-sect-queue" data-extra-id="yt_arc" onclick="_ctrlExtraClick('yt_arc')">&#x1F4E6;</button>
         <button class="ctrl-bonus-btn ctrl-toggle-btn ctrl-sect-queue" data-extra-id="fl" onclick="_ctrlExtraClick('fl')">Fixed</button>
+        <button class="ctrl-bonus-btn ctrl-toggle-btn ctrl-sect-queue" data-extra-id="party" onclick="_ctrlExtraClick('party')">Party</button>
         <button class="ctrl-bonus-btn ctrl-toggle-btn ctrl-sect-queue" data-extra-id="search" onclick="_ctrlExtraClick('search')">&#x1F50D;</button>
         <button class="ctrl-bonus-btn ctrl-toggle-btn ctrl-sect-queue" data-extra-id="directory" onclick="_ctrlExtraClick('directory')">&#x1F4C2;</button>
         <button class="ctrl-bonus-btn ctrl-toggle-btn ctrl-sect-queue" data-extra-id="auto_reveal" onclick="_ctrlExtraClick('auto_reveal')">Auto Queue</button>
@@ -3553,7 +3558,7 @@ HTML = r"""<!DOCTYPE html>
   <script>
     const socket = io();
     let selectedChoice = null;   // multiple-choice selection
-    let playerName = localStorage.getItem('gta_name') || '';
+    let playerName = sessionStorage.getItem('gta_tab_name') || localStorage.getItem('gta_name') || '';
     socket.on('connect', () => {
       if (playerName) socket.emit('set_name', { name: playerName });
       const storedPw = localStorage.getItem('gta_host_pw');
@@ -3700,6 +3705,7 @@ HTML = r"""<!DOCTYPE html>
       if (!v) return;
       playerName = v;
       localStorage.setItem('gta_name', playerName);
+      sessionStorage.setItem('gta_tab_name', playerName);
       socket.emit('set_name', { name: playerName });
       const pw = document.getElementById('host-pw-input').value.trim();
       if (pw) {
@@ -3769,6 +3775,7 @@ HTML = r"""<!DOCTYPE html>
       if (!newName) return;
       playerName = newName;
       localStorage.setItem('gta_name', playerName);
+      sessionStorage.setItem('gta_tab_name', playerName);
       document.getElementById('player-label-text').textContent = '\u{1F464} ' + playerName;
       const ni = document.getElementById('name-input');
       if (ni) ni.value = playerName;
@@ -6662,6 +6669,8 @@ HTML = r"""<!DOCTYPE html>
     let _ctrlYtArcCurrentId = null;
     let _ctrlLtListOpen = false;
     let _ctrlLtCurrentMode = null;
+    let _ctrlPartyListOpen = false;
+    let _ctrlPartyState = {};     // game key -> 'queued' | 'playing' | ''
     let _ctrlFlListOpen = false;
     let _ctrlFlCurrentName = null;
     let _ctrlSearchListOpen = false;
@@ -6798,6 +6807,7 @@ HTML = r"""<!DOCTYPE html>
       _ctrlListPopupMode = null;
       _ctrlListPopupDownInsideBox = false;
       _ctrlLtListOpen = false;
+      _ctrlPartyListOpen = false;
       _ctrlYtListOpen = false;
       _ctrlYtArcListOpen = false;
       _ctrlFlListOpen = false;
@@ -8444,6 +8454,7 @@ HTML = r"""<!DOCTYPE html>
 
     function _ctrlCloseAllLists() {
       _ctrlLtListOpen = false;
+      _ctrlPartyListOpen = false;
       _ctrlYtListOpen = false;
       _ctrlYtArcListOpen = false;
       _ctrlFlListOpen = false;
@@ -8478,6 +8489,41 @@ HTML = r"""<!DOCTYPE html>
         el.className = 'ctrl-popup-item' + (t.mode === _ctrlLtCurrentMode ? ' ctrl-yt-active' : '');
         el.textContent = t.label;
         el.onclick = () => { socket.emit('host_action', {action: 'invoke', id: t.id}); _ctrlListPopupClose(); };
+        list.appendChild(el);
+      });
+    }
+
+    // The party games, alphabetical: tap one to queue it (or, if it's the queued one, to unqueue it).
+    const _CTRL_PARTY_GAMES = [
+      { key: 'crossover',    label: 'Crossover' },
+      { key: 'fake_title',   label: 'Fake Title' },
+      { key: 'higher_lower', label: 'Higher or Lower' },
+      { key: 'imposter',     label: 'Imposter' },
+      { key: 'majority',     label: 'Majority' },
+      { key: 'storyteller',  label: 'Storyteller' },
+      { key: 'timeline',     label: 'Timeline' },
+    ];
+
+    function _ctrlTogglePartyList() {
+      const opening = !_ctrlPartyListOpen;
+      _ctrlCloseAllLists();
+      if (opening) {
+        _ctrlPartyListOpen = true;
+        _ctrlListPopupOpen('Party Game', 'party');
+        _ctrlRenderPartyList();
+      }
+    }
+
+    function _ctrlRenderPartyList() {
+      const list = document.getElementById('ctrl-list-popup-list');
+      if (!list) return;
+      list.innerHTML = '';
+      _CTRL_PARTY_GAMES.forEach(game => {
+        const status = _ctrlPartyState[game.key] || '';
+        const el = document.createElement('div');
+        el.className = 'ctrl-popup-item' + (status ? ' ctrl-yt-active' : '');
+        el.textContent = game.label + (status === 'playing' ? ' · playing' : status === 'queued' ? ' · queued' : '');
+        el.onclick = () => { socket.emit('host_action', {action: 'toggle_' + game.key}); _ctrlListPopupClose(); };
         list.appendChild(el);
       });
     }
@@ -9975,6 +10021,11 @@ HTML = r"""<!DOCTYPE html>
       // Update lightning types list active row
       _ctrlLtCurrentMode = data.light_mode || null;
       if (_ctrlLtListOpen) _ctrlRenderLtList();
+      _ctrlPartyState = {};
+      _CTRL_PARTY_GAMES.forEach(game => {
+        _ctrlPartyState[game.key] = data[game.key + '_active'] ? 'playing' : data[game.key + '_queued'] ? 'queued' : '';
+      });
+      if (_ctrlPartyListOpen) _ctrlRenderPartyList();
       // Show/hide server-controlled pinned proxies
       document.querySelectorAll('[data-proxy-extra="lt_stop"]').forEach(el => {
         el.style.display = '';
@@ -9995,10 +10046,22 @@ HTML = r"""<!DOCTYPE html>
         'tgl_fullscreen': !!data.autoplay_fullscreen,
         'tgl_always_on_top': !!data.always_on_top,
         'lt':      !!data.light_mode,
-        'lt_stop': !!(data.light_mode || data.yt_queued || data.fl_queued || data.search_queued || data.fl_active),
+        'lt_stop': !!(data.light_mode || data.yt_queued || data.fl_queued || data.search_queued || data.fl_active ||
+                      data.storyteller_queued || data.storyteller_active || data.timeline_queued || data.timeline_active ||
+                      data.imposter_queued || data.imposter_active || data.crossover_queued || data.crossover_active ||
+                      data.higher_lower_queued || data.higher_lower_active || data.majority_queued || data.majority_active ||
+                      data.fake_title_queued || data.fake_title_active),
         'lt_dice': data.light_mode === 'variety',
         'yt':      !!data.yt_queued,
         'fl':      !!data.fl_queued,
+        'party': ['crossover', 'fake_title', 'higher_lower', 'imposter', 'majority', 'storyteller', 'timeline'].some(
+          key => data[key + '_queued'] || data[key + '_active']),
+        'storyteller': !!data.storyteller_queued,
+        'timeline': !!data.timeline_queued,
+        'imposter': !!data.imposter_queued,
+        'crossover': !!data.crossover_queued,
+        'higher_lower': !!data.higher_lower_queued,
+        'majority': !!data.majority_queued,
         'search':  !!data.search_queued,
         'end_session': !!data.end_session_popup,
         'scoreboard_open_close': !!data.scoreboard_open,
@@ -10179,6 +10242,13 @@ HTML = r"""<!DOCTYPE html>
       'yt':           { classes: 'ctrl-toggle-btn ctrl-sect-queue',           html: 'YouTube',   title: 'YouTube videos', serverCtrl: true },
       'yt_arc':       { classes: 'ctrl-toggle-btn ctrl-sect-queue',           html: '&#x1F4E6;', title: 'Archived YouTube videos', serverCtrl: true },
       'fl':           { classes: 'ctrl-toggle-btn ctrl-sect-queue',           html: 'Fixed',     title: 'Fixed lightning rounds', serverCtrl: true },
+      'party':        { classes: 'ctrl-toggle-btn ctrl-sect-queue',           html: 'Party', title: 'Choose a party game to queue for the players' },
+      'storyteller':  { classes: 'ctrl-toggle-btn ctrl-sect-queue',           html: 'Storyteller', title: 'Queue or unqueue Storyteller' },
+      'timeline':     { classes: 'ctrl-toggle-btn ctrl-sect-queue',           html: 'Timeline', title: 'Queue or unqueue Timeline' },
+      'imposter':     { classes: 'ctrl-toggle-btn ctrl-sect-queue',           html: 'Imposter', title: 'Queue or unqueue Imposter' },
+      'crossover':    { classes: 'ctrl-toggle-btn ctrl-sect-queue',           html: 'Crossover', title: 'Queue or unqueue Crossover' },
+      'higher_lower': { classes: 'ctrl-toggle-btn ctrl-sect-queue',           html: 'Higher/Lower', title: 'Queue or unqueue Higher or Lower' },
+      'majority':     { classes: 'ctrl-toggle-btn ctrl-sect-queue',           html: 'Majority', title: 'Queue or unqueue Majority' },
       'search':       { classes: 'ctrl-toggle-btn ctrl-sect-queue',           html: '&#x1F50D;', title: 'Search themes' },
       'directory':    { classes: 'ctrl-toggle-btn ctrl-sect-queue',           html: '&#x1F4C2;', title: 'Browse directory (by artist, season, series…)' },
       'auto_reveal':  { classes: 'ctrl-toggle-btn ctrl-sect-queue',           html: 'Auto Queue', title: 'Auto-queue a Blind / Reveal / Mute Reveal round at the start of each theme (by popularity or a fixed type)' },
@@ -10256,6 +10326,13 @@ HTML = r"""<!DOCTYPE html>
       'yt':           () => { _ctrlCloseExtrasPopup(); _ctrlToggleYouTubeList(); },
       'yt_arc':       () => { _ctrlCloseExtrasPopup(); _ctrlToggleArchivedYouTubeList(); },
       'fl':           () => { _ctrlCloseExtrasPopup(); _ctrlToggleFlList(); },
+      'party':        () => { _ctrlCloseExtrasPopup(); _ctrlTogglePartyList(); },
+      'storyteller':  () => { _ctrlCloseExtrasPopup(); socket.emit('host_action',{action:'toggle_storyteller'}); },
+      'timeline':     () => { _ctrlCloseExtrasPopup(); socket.emit('host_action',{action:'toggle_timeline'}); },
+      'imposter':     () => { _ctrlCloseExtrasPopup(); socket.emit('host_action',{action:'toggle_imposter'}); },
+      'crossover':    () => { _ctrlCloseExtrasPopup(); socket.emit('host_action',{action:'toggle_crossover'}); },
+      'higher_lower': () => { _ctrlCloseExtrasPopup(); socket.emit('host_action',{action:'toggle_higher_lower'}); },
+      'majority':     () => { _ctrlCloseExtrasPopup(); socket.emit('host_action',{action:'toggle_majority'}); },
       'search':       () => { _ctrlCloseExtrasPopup(); _ctrlToggleSearchRow(); },
       'directory':    () => { _ctrlCloseExtrasPopup(); _ctrlToggleDirectoryList(); },
       'b_multiple':   () => { socket.emit('host_action',{action:'invoke',id:'bonus_multiple'}); },
@@ -10917,6 +10994,8 @@ HTML = r"""<!DOCTYPE html>
     function _ctrlAction(id) {
       socket.emit('host_action', { action: 'invoke', id });
     }
+
+    socket.on('party_queue_message', data => _showToast(data.message, data.error ? 5000 : 3000));
 
     function _playerRequestSkip() {
       socket.emit('player_skip_request', {});

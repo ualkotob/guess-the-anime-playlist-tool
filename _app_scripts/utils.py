@@ -202,20 +202,90 @@ def save_metadata_compressed(filepath, data, encoding='utf-8', ensure_ascii=True
         log_exception("Failed to save compressed metadata for %s", filepath)
 
 
-def load_metadata_compressed(filepath, encoding='utf-8', name="metadata"):
+def load_json_records(stream):
+    """Decode a JSON object of records without holding the GIL for the entire catalog."""
+    decoder = json.JSONDecoder()
+    chunk = 64 * 1024
+    buffer = ""
+    pos = 0
+
+    def refill(size=chunk):
+        nonlocal buffer, pos
+        more = stream.read(size)
+        buffer = buffer[pos:] + more
+        pos = 0
+        return bool(more)
+
+    def peek():
+        nonlocal pos
+        while True:
+            pos = json.decoder.WHITESPACE.match(buffer, pos).end()
+            if pos < len(buffer):
+                return buffer[pos]
+            if not refill():
+                return ""
+
+    def value():
+        nonlocal pos
+        size = chunk
+        while True:
+            try:
+                result, pos = decoder.raw_decode(buffer, pos)
+                return result
+            except json.JSONDecodeError:
+                if not refill(size):
+                    raise
+                size *= 2  # A single unusually large record may span several chunks.
+
+    def read_records():
+        nonlocal pos
+        if peek() != "{":
+            return None
+        pos += 1
+        records = {}
+        if peek() != "}":
+            while True:
+                if peek() != '"':
+                    return None
+                key = value()
+                if peek() != ":":
+                    return None
+                pos += 1
+                if peek() != "{":
+                    return None
+                records[key] = value()
+                separator = peek()
+                if separator == "}":
+                    break
+                if separator != ",":
+                    return None
+                pos += 1
+        pos += 1
+        return records if not peek() else None
+
+    # Preserve the ordinary JSON loader's behavior for other stored shapes
+    # and its error reporting for malformed documents.
+    records = read_records()
+    if records is not None:
+        return records
+    stream.seek(0)
+    return json.load(stream)
+
+
+def load_metadata_compressed(filepath, encoding='utf-8', name="metadata", *, loader=json.load):
     """Load metadata from compressed version first, fallback to regular file."""
 
     if os.path.exists(filepath + '.gz'):
         try:
             with gzip.open(filepath + '.gz', 'rt', encoding=encoding) as f:
-                return json.load(f), True
+                return loader(f), True
         except Exception as e:
             print(f"Warning: Failed to load compressed {name}: {e}")
             log_warning("Failed to load compressed %s from %s.gz: %s", name, filepath, e)
 
     if os.path.exists(filepath):
         with open(filepath, "r", encoding=encoding) as f:
-            return json.load(f), False
+            return loader(f), False
 
     return None, False
 

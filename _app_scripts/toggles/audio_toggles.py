@@ -37,6 +37,16 @@ def _set_main_volume_level(value):
     state.controls.volume_level = int(value)
 
 
+def bgm_volume(volume_level=None):
+    """Background-music mixer volume (0-1) for the app volume level."""
+    volume_level = state.controls.volume_level if volume_level is None else int(volume_level)
+    if state.controls.disable_video_audio or volume_level == 0:
+        return 0.0
+    # dB-based curve: perceptually linear across the full scale.
+    bgm_db_range = 45
+    return state.controls.bgm_volume * (10 ** ((volume_level / 200 - 1) * bgm_db_range / 20))
+
+
 def set_volume(value):
     """Set video and background-music volume from the app volume level."""
     volume_level = int(value)
@@ -59,14 +69,7 @@ def set_volume(value):
         player.audio_set_volume(volume_level)
 
     if music.music_loaded:
-        if state.controls.disable_video_audio or volume_level == 0:
-            vol = 0.0
-        else:
-            # dB-based curve: perceptually linear across the full scale.
-            bgm_db_range = 45
-            bgm_volume = state.controls.bgm_volume
-            vol = bgm_volume * (10 ** ((volume_level / 200 - 1) * bgm_db_range / 20))
-        pygame.mixer.music.set_volume(vol)
+        pygame.mixer.music.set_volume(bgm_volume(volume_level))
 
     state.widgets.volume_label.config(text=str(state.controls.volume_level))
 

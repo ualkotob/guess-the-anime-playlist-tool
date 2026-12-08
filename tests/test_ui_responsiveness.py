@@ -183,3 +183,60 @@ def test_regular_metadata_prefetch_skips_registered_themes(monkeypatch, tmp_path
     metadata_fetch.pre_fetch_metadata()
 
     assert fetched == [missing]
+
+
+def test_progress_ticks_use_live_censors_without_reading_disk(monkeypatch):
+    from _app_scripts.playback import progress_bar
+    from _app_scripts.toggles import censors
+    monkeypatch.setattr(censors, "censor_list", {"a": [{"skip": True, "start": 2, "end": 5}]})
+    def unexpected_open(*args, **kwargs):
+        raise AssertionError("Progress tick opened a file")
+    monkeypatch.setattr("builtins.open", unexpected_open)
+    assert progress_bar._apply_skip_censor_to_progress(4000, 10000, "a") == (2000, 7000)
+    censors.censor_list["a"][0]["end"] = 3
+    assert progress_bar._apply_skip_censor_to_progress(4000, 10000, "a") == (3000, 9000)
+
+
+def test_empty_censor_ticks_clear_only_slots_previously_drawn(monkeypatch):
+    from _app_scripts.toggles import censors
+    commands = []
+    monkeypatch.setattr(censors, "_drawn_censor_slots", 2)
+    monkeypatch.setattr(censors, "censor_boxes", {})
+    monkeypatch.setattr(censors, "_osd_command", lambda *args: commands.append(args))
+    for _ in range(20):
+        censors.remove_all_censor_boxes()
+    assert [cmd[1] for cmd in commands] == censors._CENSOR_ASS_OSD_IDS[:2]
+
+
+def test_seek_drag_commits_once_on_release_for_the_same_theme(monkeypatch):
+    from _app_scripts.playback import transport
+    seeks = []
+    monkeypatch.setattr(transport, "seek_to", seeks.append)
+    monkeypatch.setattr(state.seek, "drag_generation", None)
+    monkeypatch.setattr(state.lightning, "round_generation", 10)
+    event = SimpleNamespace(widget=SimpleNamespace(get=lambda: 12.7))
+    transport.begin_seek_drag(event)
+    transport.finish_seek_drag(event)
+    transport.finish_seek_drag(event)
+    transport.begin_seek_drag(event)
+    state.lightning.round_generation += 1
+    transport.finish_seek_drag(event)
+    assert seeks == [12700]
+
+
+def test_rapid_playlist_navigation_saves_the_final_index_once(monkeypatch):
+    from _app_scripts.playback import transport
+    callbacks, saved = {}, []
+    def schedule(delay, callback):
+        callbacks[callback] = delay
+        return callback
+    monkeypatch.setattr(state.widgets, "root", SimpleNamespace(after=schedule, after_cancel=callbacks.pop))
+    monkeypatch.setattr(state.metadata, "playlist", {})
+    monkeypatch.setattr(transport, "_playback_save_after", None)
+    monkeypatch.setattr(transport.config_io, "save_config", lambda: saved.append(state.metadata.playlist["current_index"]))
+    for i in range(10):
+        state.metadata.playlist["current_index"] = i
+        transport._save_playback_changes()
+    assert len(callbacks) == 1 and not saved
+    next(iter(callbacks))()
+    assert saved == [9] and transport._playback_save_after is None

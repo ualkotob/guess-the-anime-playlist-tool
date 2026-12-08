@@ -233,7 +233,7 @@ def test_shared_video_has_distinct_search_and_navigation_entries(monkeypatch):
     monkeypatch.setattr(
         search_ops.playlist_ops,
         "get_directory_files",
-        lambda include_non_local=True: [filename],
+        lambda include_non_local=True, candidates=None: [filename],
     )
     results = search_ops.search_playlist("Elfen Lied")
 

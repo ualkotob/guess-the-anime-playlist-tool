@@ -1,6 +1,8 @@
 import sys
 import tkinter as tk
 from types import SimpleNamespace
+from collections import deque
+import threading
 
 import pytest
 from pynput import keyboard
@@ -123,3 +125,39 @@ def test_saved_return_override_takes_precedence_over_list_selection(shortcuts, m
     shortcut_dispatch.on_release(keyboard.Key.enter)
 
     assert shortcuts == ["mute"]
+
+
+def test_global_input_returns_while_tk_is_busy_and_preserves_event_order(monkeypatch):
+    callbacks, pending_tk, handled = {}, [], []
+    main_thread = threading.get_ident()
+    def after(delay, callback):
+        assert threading.get_ident() == main_thread
+        pending_tk.append(callback)
+    def listener(**kwargs):
+        callbacks.update(kwargs)
+        return SimpleNamespace(start=lambda: None)
+    monkeypatch.setattr(state.widgets, "root", SimpleNamespace(after=after))
+    monkeypatch.setattr(shortcut_dispatch.keyboard, "Listener", listener)
+    monkeypatch.setattr(shortcut_dispatch.mouse, "Listener", listener)
+    monkeypatch.setattr(shortcut_dispatch, "_input_events", deque())
+    monkeypatch.setattr(shortcut_dispatch.grow_overlay, "grow_overlay_boxes", [1])
+    for event in ("on_press", "on_release", "on_mouse_move", "on_mouse_click"):
+        monkeypatch.setattr(shortcut_dispatch, event, lambda *args, event=event: handled.append((event, args)))
+    shortcut_dispatch.start_listeners()
+
+    def send_input():
+        callbacks["on_press"]("k")
+        callbacks["on_click"](1, 2, "left", True)
+        for x in range(1000):
+            callbacks["on_move"](x, 3)
+        callbacks["on_click"](4, 5, "left", False)
+        callbacks["on_release"]("k")
+    hook = threading.Thread(target=send_input)
+    hook.start()
+    hook.join(1)
+    assert not hook.is_alive() and not handled
+    while shortcut_dispatch._input_events:
+        pending_tk.pop(0)()
+    assert handled == [("on_press", ("k",)), ("on_mouse_click", (1, 2, "left", True)),
+                       ("on_mouse_move", (999, 3)), ("on_mouse_click", (4, 5, "left", False)),
+                       ("on_release", ("k",))]
