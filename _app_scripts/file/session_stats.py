@@ -24,10 +24,13 @@ session_start_time = None
 _last_web_revealed_theme_entry = None
 _last_web_session_lines = None
 _FIXED_PLAYLIST_RELOAD_WINDOW_SECONDS = 5 * 60
+_MOST_PLAYED_MIN_THEMES = 3
 # The party games on the player page: session log prefix -> name. Each finished round is logged as
 # "<prefix>_turn" (skipped Storyteller turns aren't; every Timeline card is). Add new games here.
 PARTY_GAMES = {"storyteller": "Storyteller", "timeline": "Timeline", "imposter": "Imposter", "crossover": "Crossover",
-               "higher_lower": "Higher or Lower", "majority": "Majority", "fake_title": "Fake Title"}
+               "higher_lower": "Higher or Lower", "majority": "Majority", "fake_title": "Fake Title",
+               "fan_art": "Fan Art", "hot_takes": "Hot Takes",
+               "whod_win": "Who'd Win?", "safe_bet": "Safe Bet"}
 
 
 # ---------------------------------------------------------------------------
@@ -173,7 +176,7 @@ def get_top_series_from_session(session_entries):
                     unique_themes_per_series[series_name].add(theme_id)
                     series_counts[series_name] += 1
 
-    top_series = [(series, count) for series, count in series_counts.items() if count > 1]
+    top_series = [(series, count) for series, count in series_counts.items() if count >= _MOST_PLAYED_MIN_THEMES]
     top_series.sort(key=lambda x: x[1], reverse=True)
     if not top_series:
         return None, 0
@@ -200,13 +203,15 @@ def get_top_artists_from_session(session_entries, max_tied=6):
 
                 theme_data = metadata_fetch.get_metadata(entry.get("filename", ""))
                 if theme_data:
+                    credited_artists = set()
                     for theme in theme_data.get("songs", []):
                         if theme.get("slug") == entry.get("slug"):
                             for artist in theme.get("artist", []):
-                                if artist:
+                                if artist and artist not in credited_artists:
+                                    credited_artists.add(artist)
                                     artist_counts[artist] = artist_counts.get(artist, 0) + 1
 
-    top_artists = [(artist, count) for artist, count in artist_counts.items() if count > 1]
+    top_artists = [(artist, count) for artist, count in artist_counts.items() if count >= _MOST_PLAYED_MIN_THEMES]
     top_artists.sort(key=lambda x: (-x[1], x[0].casefold()))
     if not top_artists:
         return [], 0
@@ -587,6 +592,75 @@ def generate_text_from_session_data(data=None):
         elif entry_type == "fake_title_end":
             standings = ", ".join(f"{row.get('name')} {row.get('score')}" for row in entry.get("standings", []))
             session_string = f"{session_string} [FAKE TITLE END] {standings or 'no players'}"
+        elif entry_type == "fan_art_start":
+            players = entry.get("players", [])
+            session_string = f"{session_string} [FAN ART START] {len(players)} players: {', '.join(players)}"
+        elif entry_type == "fan_art_turn":
+            right = ", ".join(entry.get("right", [])) or "nobody"
+            points = ", ".join(f"{name} +{pts}" for name, pts in entry.get("points", {}).items() if pts) or "none"
+            session_string = (
+                f"{session_string} [FAN ART #{entry.get('turn')}] {entry.get('artist')} drew "
+                f"{entry.get('anime', {}).get('title')} | Got it: {right} | Wrong guesses: {entry.get('wrong', 0)} | "
+                f"Points: {points}"
+            )
+        elif entry_type == "fan_art_end":
+            standings = ", ".join(f"{row.get('name')} {row.get('score')}" for row in entry.get("standings", []))
+            session_string = f"{session_string} [FAN ART END] {standings or 'no players'}"
+        elif entry_type == "hot_takes_start":
+            players = entry.get("players", [])
+            session_string = f"{session_string} [HOT TAKES START] {len(players)} players: {', '.join(players)}"
+        elif entry_type == "hot_takes_turn":
+            matchups = []
+            for matchup in entry.get("matchups", []):
+                votes = matchup.get("votes", {})
+                score = " vs ".join(f"{name} {count}" for name, count in votes.items())
+                winner = matchup.get("winner")
+                matchups.append(f"{matchup.get('type')} ({matchup.get('anime', {}).get('title')}): {score}"
+                                + (f", {winner} wins" if winner else ", tie"))
+            points = ", ".join(f"{name} +{pts}" for name, pts in entry.get("points", {}).items() if pts) or "none"
+            session_string = (
+                f"{session_string} [HOT TAKES #{entry.get('turn')}] {'; '.join(matchups) or 'no matchups'} | "
+                f"Points: {points}"
+            )
+        elif entry_type == "hot_takes_end":
+            standings = ", ".join(f"{row.get('name')} {row.get('score')}" for row in entry.get("standings", []))
+            session_string = f"{session_string} [HOT TAKES END] {standings or 'no players'}"
+        elif entry_type == "whod_win_start":
+            players = entry.get("players", [])
+            session_string = f"{session_string} [WHO'D WIN START] {len(players)} players: {', '.join(players)}"
+        elif entry_type == "whod_win_turn":
+            matchups = []
+            for matchup in entry.get("matchups", []):
+                fighters = " vs ".join(
+                    f"{fighter.get('name')} ({fighter.get('character')}, {fighter.get('series')}"
+                    f"{', kept' if fighter.get('kept') else ''}) {fighter.get('votes', 0)}"
+                    for fighter in matchup.get("fighters", []))
+                winner = matchup.get("winner")
+                matchups.append(f"{matchup.get('prompt')} {fighters}" + (f", {winner} wins" if winner else ", tie"))
+            points = ", ".join(f"{name} +{pts}" for name, pts in entry.get("points", {}).items() if pts) or "none"
+            session_string = (
+                f"{session_string} [WHO'D WIN #{entry.get('turn')}] {'; '.join(matchups) or 'no matchups'} | "
+                f"Points: {points}"
+            )
+        elif entry_type == "whod_win_end":
+            standings = ", ".join(f"{row.get('name')} {row.get('score')}" for row in entry.get("standings", []))
+            session_string = f"{session_string} [WHO'D WIN END] {standings or 'no players'}"
+        elif entry_type == "safe_bet_start":
+            players = entry.get("players", [])
+            session_string = f"{session_string} [SAFE BET START] {len(players)} players: {', '.join(players)}"
+        elif entry_type == "safe_bet_turn":
+            named = "; ".join(entry.get("named", [])) or "none"
+            mistake = f" | Didn't fit: {entry.get('mistake')}" if entry.get("mistake") else ""
+            bets = ", ".join(f"{name} {bet}" for name, bet in entry.get("bets", {}).items()) or "none"
+            points = ", ".join(f"{name} +{pts}" for name, pts in entry.get("points", {}).items() if pts) or "none"
+            session_string = (
+                f"{session_string} [SAFE BET #{entry.get('turn')}] \u201c{entry.get('category')}\u201d: "
+                f"{entry.get('namer')} named {len(entry.get('named', []))} ({named}){mistake} | Bets: {bets} | "
+                f"Points: {points}"
+            )
+        elif entry_type == "safe_bet_end":
+            standings = ", ".join(f"{row.get('name')} {row.get('score')}" for row in entry.get("standings", []))
+            session_string = f"{session_string} [SAFE BET END] {standings or 'no players'}"
         elif entry_type == "timeline_end":
             standings = ", ".join(f"{row.get('name')} {row.get('score')}" for row in entry.get("standings", []))
             session_string = f"{session_string} [TIMELINE END] {standings or 'no players'}"

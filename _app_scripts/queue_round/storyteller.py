@@ -8,7 +8,9 @@ from _app_scripts.queue_round import party_session
 from _app_scripts.queue_round.party_session import (  # noqa: F401  (re-exported for callers and tests)
     BGM_FADE, CLIP_FADE_IN, CLIP_FADE_OUT, CLIP_SPAN, FINAL_SECONDS, PartyMode, PartySession, join_address, online,
 )
-from _app_scripts.queue_round.storyteller_game import Card, Game, HAND_SIZE, MIN_PLAYERS, Settings, TITLE
+from _app_scripts.queue_round.storyteller_game import (
+    Card, Game, HAND_SIZE, MIN_PLAYERS, RECAP_SECONDS, REVEAL_SUMMARY, Settings, TITLE,
+)
 from _app_scripts.queue_round.storyteller_stage import Stage
 
 
@@ -57,16 +59,25 @@ class Session(PartySession):
         played = [game.answer, *game.decoys.values()] if game.answer else []
         return [game.card_view(card) for card in played]
 
+    def _clip_span(self, view):
+        if view.get("reveal_stage") == "card" and self.game.reveal_index + 1 == len(self.game.reveals):
+            return max(super()._clip_span(view), (view["remaining"] or 0) + REVEAL_SUMMARY + RECAP_SECONDS)
+        return super()._clip_span(view)
+
 
 MODE = PartyMode(
     key="storyteller", title=TITLE, settings=Settings,
     version=4,      # clue default 45 -> 90 seconds (2) -> 120 (3); vote 20 -> 30 (4)
     old_defaults={"clue": {1: 45, 2: 90}, "vote": {1: 20, 2: 20, 3: 20}},     # by the version they were saved with
     labels={"clue": "Clue (seconds)", "decoy": "Pick a decoy, once 2 are in (seconds)",
-            "vote": "Vote, once 2 are in (seconds)", "reveal": "Each revealed card (seconds)",
+            "decoy_least": "...but everyone gets at least this long to pick one (seconds)",
+            "vote": "Vote, once 2 are in (seconds)",
+            "vote_least": "...but everyone gets at least this long to vote (seconds)",
+            "reveal": "Each revealed card (seconds)",
             "target": "Target score (0 for none)", "rounds": "Rounds per game (0 for no limit)",
             "tiebreak": "Tie for the lead: play on until someone's ahead"},
-    limits={"clue": (2, 300), "decoy": (2, 300), "vote": (2, 300), "reveal": (2, 300), "target": (0, 999),
+    limits={"clue": (2, 300), "decoy": (2, 300), "decoy_least": (0, 300), "vote": (2, 300), "vote_least": (0, 300),
+            "reveal": (2, 300), "target": (0, 999),
             "rounds": (0, 999), "tiebreak": (0, 1)},
     lobby_settings=("rounds", "target", "tiebreak"),
     build_deck=_build_deck, deck_args=_deck_args,

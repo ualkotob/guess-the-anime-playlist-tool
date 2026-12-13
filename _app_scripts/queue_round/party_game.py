@@ -14,6 +14,7 @@ from uuid import uuid4
 ALL_IN_SECONDS = 3      # grace period once everyone has acted
 START_SECONDS = 5       # the countdown once the host starts the game
 RECAP_SECONDS = 8       # round scores, with time for the standings to settle
+MIN_LEFT = 5            # a clock shortened by a settings change mid-phase still leaves this long
 TOKEN_WAIT = 1.0        # vote tokens wait under the board, showing who voted
 TOKEN_MOVE_TIME = 0.8   # ...then fly one after another to where they voted
 TOKEN_MOVE_STEP = 0.25
@@ -76,7 +77,9 @@ def end_text(rounds, target, noun="round", tiebreak=False):
 class PartyGame:
     MIN_PLAYERS = 3
     ROUND_PHASES = ()           # phases of a round under way but not counted yet
+    OPENING_PHASES = ()         # the phases a round opens with: a skipped round's note shows until they're over
     ROUND_NOUN = "round"        # what one round is called when the lobby says how the game ends
+    TURN_ROLE = None            # (phase, player attribute, role label) for a role the host can hand off
 
     def __init__(self, settings, *, rng=None):
         self.id = uuid4().hex
@@ -86,14 +89,23 @@ class PartyGame:
         self.connected = set()
         self.sitting_out = set()    # seated players out of the turns, by choice or the host's; seat and score kept
         self.rotation = []
+        self._scheduled_turn_player = None   # the rotation's choice, even if the host hands off this turn
         self.turn = 0               # every turn dealt, skipped ones too: players' actions name it
+        self.role_revision = 0      # distinguishes submissions before and after a handoff within the same phase
         self.rounds = 0             # turns that counted: the round number everyone sees
         self.awards = []            # (name, points) not yet sent to the scoreboard
         self.phase = "lobby"
         self.deadline = None
+        self.timer_duration = None
+        self.floor = None           # a clock started once some players are in won't run out before this
+        self.clock_setting = None   # the time setting the running clock was started from, if any...
+        self.clock_start = None     # ...when it started...
+        self.clock_end = None       # ...and when it ends unless cut short: a change to that setting moves it
         self.paused = False
         self.pause_time = None
+        self.ending_after_round = False
         self.status = ""
+        self.skip_note = ""         # why the last round was skipped: shown until the next one is under way
         self.revision = 0
         self.used_keys = []         # what the game has shown (anime, themes), for the playlist's history
 
@@ -108,12 +120,34 @@ class PartyGame:
     def _start_turn(self, now):
         raise NotImplementedError
 
+    def _next_turn(self, now, status=""):
+        if self.ending_after_round:
+            self.finish(now)
+            return
+        self.status = status
+        self._set_phase("waiting", now)
+        if not self.paused:
+            self._start_turn(now)
+
+    def _skip_turn(self, now, note):
+        """Nobody played the round (the player whose turn it was, or too few of the rest): it doesn't count, and the
+        next one starts with a note saying why, on the screen and the player page."""
+        self._next_turn(now)
+        if self.phase != "finished":
+            self.skip_note = note
+
     def _hurry(self, now):
         """Shorten the clock once everyone has acted."""
 
     def _on_sit_out(self, key, now):
         """React to a player sitting out mid-turn; True if that already moved the game on."""
         return False
+
+    def _turn_role_players(self):
+        return self.rotation
+
+    def _on_turn_assigned(self, previous):
+        """Refresh any choices that depend on the outgoing role holder."""
 
     def _round_limit(self):
         """How many rounds the game lasts; 0 for no limit."""
@@ -123,10 +157,36 @@ class PartyGame:
     def _touch(self):
         self.revision += 1
 
-    def _set_phase(self, phase, now, duration=None):
+    def _set_phase(self, phase, now, duration=None, setting=None):
         self.phase = phase
-        self.deadline = None if duration is None else now + duration
+        if phase != "waiting" and phase not in self.OPENING_PHASES:
+            self.skip_note = ""     # the next round is under way
+        self.floor = None
+        self._set_timer(now, duration, setting)
         self._touch()
+
+    def _set_timer(self, now, duration=None, setting=None):
+        """Start the clock: this many seconds, or a time setting's (named, so the host changing that setting during
+        the phase moves this clock too)."""
+        if duration is None and setting is not None:
+            duration = getattr(self.settings, setting)
+        self.deadline = None if duration is None else now + duration
+        self.timer_duration = duration
+        self.clock_setting = None if duration is None else setting
+        self.clock_start, self.clock_end = now, self.deadline
+
+    def _set_floor(self, now, seconds):
+        """Everyone gets at least this many seconds of the phase from now: a clock that only starts once some players
+        are in (_start_clock) won't run out before then, however quick they were."""
+        self.floor = self._clock(now) + seconds if seconds else None
+
+    def _start_clock(self, now, seconds=None, setting=None):
+        """Start the clock: this many seconds from now (or a time setting's), or longer if that would end it before
+        the phase's floor."""
+        if seconds is None:
+            seconds = getattr(self.settings, setting)
+        now = self._clock(now)
+        self._set_timer(now, max(seconds, (self.floor or now) - now), setting)
 
     def _clock(self, now):
         """The game's own time, which stands still while paused."""
@@ -143,6 +203,11 @@ class PartyGame:
         if self.paused:
             if self.deadline is not None:
                 self.deadline += now - self.pause_time
+            if self.clock_end is not None:      # (a deadline set without a clock, everyone in, has none)
+                self.clock_start += now - self.pause_time
+                self.clock_end += now - self.pause_time
+            if self.floor is not None:
+                self.floor += now - self.pause_time
             self.pause_time = None
         else:
             self.pause_time = now
@@ -204,8 +269,7 @@ class PartyGame:
     def _arm_lobby(self, now):
         """The host starts the game; if players leave during the countdown so there aren't enough, it stops."""
         if self.deadline is not None and len(self._active()) < self.MIN_PLAYERS:
-            self.deadline = None
-            self._touch()
+            self._set_phase("lobby", now)
 
     def _lobby_start(self, now):
         """The host starts the game: a short countdown first, or at once if it's already counting down.
@@ -213,8 +277,7 @@ class PartyGame:
         if len(self._active()) < self.MIN_PLAYERS:
             return False
         if self.deadline is None:
-            self.deadline = now + START_SECONDS
-            self._touch()
+            self._set_phase("lobby", now, START_SECONDS)
             return False
         return True
 
@@ -243,11 +306,31 @@ class PartyGame:
 
     def _in_tiebreak(self):
         """Playing on past the limits because the lead is tied (when the tiebreak setting is on)."""
-        return bool(getattr(self.settings, "tiebreak", False)) and self._past_limits() and self._tied_for_lead()
+        return (not self.ending_after_round and bool(getattr(self.settings, "tiebreak", False))
+                and self._past_limits() and self._tied_for_lead())
 
     def _limits_reached(self):
-        """The game is over: past its limits, and not in a tiebreak."""
-        return self._past_limits() and not self._in_tiebreak()
+        """Whether to finish at the end of the round."""
+        return self.ending_after_round or (self._past_limits() and not self._in_tiebreak())
+
+    @property
+    def can_end_after_round(self):
+        return self.phase not in ("lobby", "finished")
+
+    def request_end_after_round(self, now):
+        if not self.can_end_after_round:
+            return
+        if self.phase == "waiting":
+            self.finish(now)
+        elif not self.ending_after_round:
+            self.ending_after_round = True
+            self._touch()
+
+    def cancel_end_after_round(self):
+        """Play on after this round after all (the game queued to follow it was taken out of the queue)."""
+        if self.ending_after_round and self.phase != "finished":
+            self.ending_after_round = False
+            self._touch()
 
     def update_settings(self, **values):
         """Change settings from the lobby (end conditions and the like)."""
@@ -255,6 +338,26 @@ class PartyGame:
                                         for name, value in values.items()):
             return False
         self.settings = replace(self.settings, **values)
+        self._touch()
+        return True
+
+    def change_settings(self, now, **values):
+        """The host changes settings, in the lobby or during the game. The next clocks, points and rounds use them at
+        once, and a clock already running from a changed time setting moves with it: by the difference, unless it has
+        been cut short (everyone's in), and never to under MIN_LEFT seconds from now."""
+        if self.phase == "lobby":
+            return self.update_settings(**values)
+        if self.phase == "finished" or any(type(value) is not type(getattr(self.settings, name, None))
+                                           for name, value in values.items()):
+            return False
+        self.settings = replace(self.settings, **values)
+        name = self.clock_setting
+        if name in values and self.deadline is not None and self.deadline == self.clock_end:
+            start = self.clock_start
+            end = start + max(values[name], (self.floor or start) - start)
+            end = max(end, min(self.deadline, self._clock(now) + MIN_LEFT))
+            self.deadline = self.clock_end = end
+            self.timer_duration = end - start
         self._touch()
         return True
 
@@ -278,6 +381,35 @@ class PartyGame:
         return [{"seat": index, "name": self.seats[key].name, "online": key in self.connected,
                  "out": key in self.sitting_out} for index, key in enumerate(self.rotation)]
 
+    def turn_assignment(self, now):
+        """The current role and the seats the host can give it to during this phase."""
+        if self.TURN_ROLE is None:
+            return None
+        phase, role, label = self.TURN_ROLE
+        current = getattr(self, role)
+        if self.phase != phase or current is None or self.remaining(now) == 0:
+            return None
+        eligible = self._active().intersection(self._turn_role_players())
+        return {"label": label, "seat": self.rotation.index(current),
+                "eligible": [index for index, key in enumerate(self.rotation) if key in eligible and key != current]}
+
+    def assign_turn(self, event, now):
+        if (event.get("game") != self.id or event.get("turn") != self.turn or event.get("phase") != self.phase
+                or event.get("role_revision") != self.role_revision):
+            return False
+        assignment = self.turn_assignment(now)
+        seat = event.get("seat")
+        if assignment is None or type(seat) is not int or seat not in assignment["eligible"]:
+            return False
+        _, role, _ = self.TURN_ROLE
+        previous = getattr(self, role)
+        setattr(self, role, self.rotation[seat])
+        self._on_turn_assigned(previous)
+        self.role_revision += 1
+        self._set_timer(self._clock(now), self.timer_duration, self.clock_setting)
+        self._touch()
+        return True
+
     def _standings_view(self, key, turn_points=None):
         turn_points = turn_points or Counter()
         seat = self.seats.get(key)
@@ -292,7 +424,10 @@ class PartyGame:
         """The fields every party game's view has, for the TV and the player page alike."""
         return {
             "game": self.id, "turn": self.turn, "round": self.round_number(), "phase": self.phase,
+            "role_revision": self.role_revision,
             "paused": self.paused, "remaining": self.remaining(now), "status": self.status,
+            "skipped": self.skip_note,
+            "timer_duration": self.timer_duration,
             "active_players": len(self._active()), "min_players": self.MIN_PLAYERS,
             "seated": key in self.seats, "sitting_out": key in self.sitting_out,
             "starting": self.phase == "lobby" and self.deadline is not None,     # the host has started it

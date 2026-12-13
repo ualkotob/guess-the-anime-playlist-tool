@@ -1,6 +1,7 @@
 """Rules for Higher or Lower: one anime's MAL score (or member count) is on the screen, another comes in hidden,
 and everyone calls whether its number is higher or lower. The new one then becomes the one to beat. Questions
-come in rounds; the top three of each round score."""
+come in rounds; the top three of each round score. A round is skipped, uncounted, if a question goes by without a
+call and nobody's made one yet that round."""
 
 from collections import Counter
 from dataclasses import dataclass
@@ -91,6 +92,7 @@ class Card:
 class Game(PartyGame):
     MIN_PLAYERS = MIN_PLAYERS
     ROUND_PHASES = ("waiting", "guess", "reveal")
+    OPENING_PHASES = ("guess",)
 
     def __init__(self, cards, settings, *, rng=None, past=None):
         super().__init__(settings, rng=rng)
@@ -226,12 +228,15 @@ class Game(PartyGame):
         self._use(self.anchor, self.challenger)
         self._ask(now)
 
+    def _start_turn(self, now):
+        self._start_round(now)
+
     def _ask(self, now):
         self.question += 1
         self.picks, self.answer = {}, None
         self.turn += 1
         self._mark_played(self._active())
-        self._set_phase("guess", now, self.settings.guess)
+        self._set_phase("guess", now, setting="guess")
 
     def _hurry(self, now):
         """Cut the clock short once everyone has called it (calls can still change)."""
@@ -267,6 +272,8 @@ class Game(PartyGame):
                 self._start_round(now)
         elif self.phase == "waiting":
             self._start_round(now)
+        elif self.phase == "guess" and not self.picks and not any(question[3] for question in self.asked):
+            self._skip_turn(now, "Round skipped: nobody made a call.")      # nobody's playing this round
         elif self.phase == "guess":
             self._reveal(now)
         elif self.phase == "reveal":

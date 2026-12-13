@@ -329,12 +329,14 @@ def _handle_host_action(action: str, data: dict):
             peek_dispatch.set_auto_reveal_seconds(seconds, toggle=False)
             bonus_answers._push_web_toggles()
         elif action in ('toggle_storyteller', 'toggle_timeline', 'toggle_imposter', 'toggle_crossover',
-                        'toggle_higher_lower', 'toggle_majority', 'toggle_fake_title'):
-            from _app_scripts.queue_round import (crossover, fake_title, higher_lower, imposter, majority, storyteller,
-                                                  timeline)
+                        'toggle_higher_lower', 'toggle_majority', 'toggle_fake_title', 'toggle_fan_art',
+                        'toggle_hot_takes', 'toggle_whod_win', 'toggle_safe_bet'):
+            from _app_scripts.queue_round import (crossover, fake_title, fan_art, higher_lower, hot_takes, imposter,
+                                                  majority, safe_bet, storyteller, timeline, whod_win)
             game = {'toggle_storyteller': storyteller, 'toggle_timeline': timeline, 'toggle_imposter': imposter,
                     'toggle_crossover': crossover, 'toggle_higher_lower': higher_lower,
-                    'toggle_majority': majority, 'toggle_fake_title': fake_title}[action]
+                    'toggle_majority': majority, 'toggle_fake_title': fake_title, 'toggle_fan_art': fan_art,
+                    'toggle_hot_takes': hot_takes, 'toggle_whod_win': whod_win, 'toggle_safe_bet': safe_bet}[action]
             game.toggle_queue(lambda message, error=False: web_server.push_party_queue_message(
                 data.get('_sid'), message, error=error))
         elif action in ('stop_queues', 'stop_lightning'):
@@ -372,7 +374,8 @@ def _handle_host_action(action: str, data: dict):
             web_server.push_playback_state(
                 state.seek.projected_player_time, state.widgets.player.get_length(), state.widgets.player.is_playing(), state.controls.volume_level, state.controls.autoplay_toggle, state.controls.bgm_volume,
                 bzz_modifier=state.playback.bonus_settings.get('buzzer', bonus.BONUS_SETTINGS_DEFAULT['buzzer']).get('sound_volume', 1.0),
-                strm_boost=state.controls.stream_volume_boost
+                strm_boost=state.controls.stream_volume_boost,
+                to_sid=data.get('_sid'),
             )
         elif action == 'toggle_scoreboard':
             # Follow the menu registry's open/close items so behavior matches UI menu
@@ -439,6 +442,23 @@ def _handle_host_action(action: str, data: dict):
                 video = youtube_ui.get_youtube_metadata_from_index(key_id=video_id)
                 youtube_ui._set_youtube_queue(video)
                 metadata_display.up_next_text()
+        elif action == 'project_list':
+            # The host page shows the list it's browsing on screen, or stops (closing the list stops it too).
+            from _app_scripts.playback import projected_list
+            if data.get('on') is True:
+                projected_list.show(str(data.get('kind', '')), data.get('keys'), data.get('_sid'),
+                                    data.get('fraction', 0))
+            else:
+                projected_list.hide(data.get('_sid'))
+        elif action == 'project_list_scroll':
+            from _app_scripts.playback import projected_list
+            projected_list.scroll(data.get('fraction'), data.get('_sid'))
+        elif action == 'project_list_point':
+            from _app_scripts.playback import projected_list
+            projected_list.point(data.get('key'), data.get('_sid'))
+        elif action == 'project_list_hover':
+            from _app_scripts.playback import projected_list
+            projected_list.hover(data.get('key'), data.get('_sid'))
         elif action == 'get_fixed_lightning_list':
             fixed_lightning_actions.load_fixed_lightning_rounds(filter_missing_themes=True)
             rounds = []
@@ -1091,7 +1111,7 @@ def _handle_host_action(action: str, data: dict):
         elif action == 'scores_archive':
             scoreboard_control.send_command("[ARCHIVE]")
         elif action == 'get_scores':
-            bonus_answers._push_web_scores()
+            bonus_answers._push_web_scores(to_sid=data.get('_sid'))
         elif action == 'get_score_history':
             entries = scoreboard_control.read_score_changes()
             web_server.push_score_history(entries, to_sid=data.get('_sid'))

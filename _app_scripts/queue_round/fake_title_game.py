@@ -1,7 +1,12 @@
 """Rules for Fake Title: an obscure anime's cover (its title censored), everyone writes a fake title for it, then
 everyone votes for the real one among the fakes. Finding the real title scores, and so does every player your
 fake fools. With few players, real titles of other obscure anime join the fakes; the host can swap a cover they
-recognise for another before anyone's written for it."""
+recognise for another while everyone's writing (their page asks first once someone has written for it).
+
+The reveal goes one title at a time, like Storyteller's: each title someone picked rises to the middle of the board,
+who picked it joins it, a beat, then the verdict: whose fake it was, or the real title, last.
+
+A round nobody plays is skipped, uncounted: no fakes written, or no votes."""
 
 from collections import Counter
 from dataclasses import dataclass
@@ -18,9 +23,19 @@ MIN_PLAYERS = 3
 DECK_MINIMUM = 5        # covers a game needs
 HOUSE_MINIMUM = 3       # fewer fakes than this, and real titles of other obscure anime fill in
 TITLE_LENGTH = 80       # characters in a fake title
-REVEAL_LEAD = 0.8       # seconds before the first picked fake shows who wrote it and who fell for it...
-REVEAL_STEP = 2.2       # ...then one after another, the most-picked last; the real title after them all (the
-                        # fakes nobody picked are only labelled once it's out)
+# The reveal, in seconds: the titles someone picked, the least picked first, then the real title, each in turn:
+REVEAL_LEAD = 0.6       # the titles as they were voted on, before the first comes up
+RISE = 0.5              # a title rising from its row to the middle of the board
+PICK_WAIT = 0.3         # ...then whoever picked it: their tokens fly up from under the board, one after another
+PICK_STEP = 0.3         # (closer together with many)
+PICK_MOVE = 0.6
+PICK_NONE = 0.6         # (the real title nobody picked: "NOBODY PICKED IT")
+SUSPENSE = 1.0          # a beat: real, or a fake?
+VERDICT = 0.4           # the verdict landing
+HOLD = 1.7              # ...and staying up, with the points
+SETTLE = 0.5            # the title going back down into its row
+REST_HOLD = 1.6         # after the real title, the fakes nobody picked are labelled, all at once
+REVEAL_MOST = 32.0      # a longer reveal shortens the beat and the hold of each title (to half at most)
 LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
 
@@ -73,14 +88,45 @@ def clean_title(text):
     return text if 2 <= len(text) <= TITLE_LENGTH and normalize(text) else None
 
 
-def reveal_time(fakes):
-    """Seconds the reveal takes: each fake someone picked in turn, then the real title."""
-    return REVEAL_LEAD + REVEAL_STEP * (fakes + 1)
+def pick_step(count):
+    """Seconds between one picker's token setting off and the next."""
+    return min(PICK_STEP, 1.5 / max(1, count))
+
+
+def picks_time(count):
+    """Seconds for a title's pickers to join it."""
+    return PICK_WAIT + (count - 1) * pick_step(count) + PICK_MOVE if count else PICK_NONE
+
+
+def reveal_plan(counts):
+    """When each part of the reveal happens. counts: how many picked each title, in the order they're revealed.
+    Returns ([{"count", "start", "picks", "suspense", "verdict", "hold", "settle", "end"}], when the reveal ends);
+    the fakes nobody picked are labelled at the last title's "end". The TV board draws from the same plan."""
+    fixed = sum(RISE + picks_time(count) + VERDICT + SETTLE for count in counts)
+    flexible = (SUSPENSE + HOLD) * len(counts)
+    room = REVEAL_MOST - REVEAL_LEAD - REST_HOLD - fixed
+    scale = 1.0 if flexible <= room else max(.5, room / flexible)
+    steps, at = [], REVEAL_LEAD
+    for count in counts:
+        step = {"count": count, "start": at, "picks": at + RISE}
+        step["suspense"] = step["picks"] + picks_time(count)
+        step["verdict"] = step["suspense"] + SUSPENSE * scale
+        step["hold"] = step["verdict"] + VERDICT
+        step["settle"] = step["hold"] + HOLD * scale
+        step["end"] = at = step["settle"] + SETTLE
+        steps.append(step)
+    return steps, at + REST_HOLD
+
+
+def reveal_time(counts):
+    """Seconds the reveal takes, for titles picked this many times each (see reveal_plan)."""
+    return reveal_plan(counts)[1]
 
 
 class Game(PartyGame):
     MIN_PLAYERS = MIN_PLAYERS
     ROUND_PHASES = ("waiting", "write", "vote")
+    OPENING_PHASES = ("write",)
 
     def __init__(self, cards, decoys, settings, *, rng=None, past=None):
         super().__init__(settings, rng=rng)
@@ -119,7 +165,7 @@ class Game(PartyGame):
         self.results, self.scored = {}, False
         self.turn += 1
         self.used_keys.append(self.card)
-        self._set_phase("write", now, self.settings.write)
+        self._set_phase("write", now, setting="write")
 
     def _start_turn(self, now):
         eligible = self._active()
@@ -200,13 +246,17 @@ class Game(PartyGame):
                 self._start_turn(now)
         elif self.phase == "waiting":
             self._start_turn(now)
+        elif self.phase == "write" and not self.fakes:
+            self._skip_turn(now, "Round skipped: nobody wrote a title.")
         elif self.phase == "write":
             self._open_vote(now)
+        elif self.phase == "vote" and not self.votes:
+            self._skip_turn(now, "Round skipped: nobody voted.")
         elif self.phase == "vote":
             self._reveal(now)
         elif self.phase == "reveal":
             self._score()
-            self._set_phase("result", now, self.settings.result)
+            self._set_phase("result", now, setting="result")
         elif self.phase == "result":
             self._set_phase("recap", now, RECAP_SECONDS)
         elif self.phase == "recap":
@@ -235,7 +285,7 @@ class Game(PartyGame):
         for letter, option in zip(LETTERS, options):
             option["id"] = letter
         self.options = options
-        self._set_phase("vote", now, self.settings.vote)
+        self._set_phase("vote", now, setting="vote")
 
     def _reveal(self, now):
         """Only the fakes someone fell for get a moment of their own, then the real title."""
@@ -244,7 +294,7 @@ class Game(PartyGame):
                        key=lambda option: (picks[option["id"]], option["id"]))
         self.order = [option["id"] for option in fakes] + [option["id"] for option in self.options if option["real"]]
         self.rounds += 1
-        self._set_phase("reveal", now, reveal_time(len(fakes)))
+        self._set_phase("reveal", now, reveal_time([picks[option_id] for option_id in self.order]))
 
     def _score(self):
         """Finding the real title scores; every player who fell for a fake scores for whoever wrote it."""
@@ -263,12 +313,6 @@ class Game(PartyGame):
             if key in self.seats:
                 self._give(key, points)
         self.scored = True
-
-    def _next_turn(self, now, status=""):
-        self.status = status
-        self._set_phase("waiting", now)
-        if not self.paused:     # a paused game deals the next turn once it carries on
-            self._start_turn(now)
 
     def finish(self, now):
         if self.phase == "finished":
@@ -357,13 +401,11 @@ class Game(PartyGame):
                     "points": self.results.get(player, 0) if revealed else None}
                    for player in self.round_players] if playing else []
         dealt = key in self.round_players and key in active
-        return {
+        view = {
             **self._base_view(now, key),
             "card": self.card_view(self.card, censored=not revealed) if self.card and (playing or revealed) else None,
             "options": options,
             "order": self.order if reveal_on else [],
-            "reveal_step": REVEAL_STEP,
-            "reveal_lead": REVEAL_LEAD,
             "players": players,
             "written": sum(player in self.fakes for player in self.voters()),
             "voted": sum(player in self.votes for player in self.voters()),
@@ -372,6 +414,7 @@ class Game(PartyGame):
             "fake_problem": self.problems.get(key) if phase == "write" else None,
             "own_option": own_option,
             "own_vote": self.votes.get(key),
+            "dealt": dealt,     # in this round (not someone who joined after it was dealt)
             "can_write": dealt and phase == "write",
             "can_vote": dealt and phase == "vote",
             "can_skip": bool(host) and phase == "write",
@@ -384,3 +427,6 @@ class Game(PartyGame):
                       if player in active and phase == "lobby"],
             "standings": self._standings_view(key, Counter(self.results) if phase in ("result", "recap") else None),
         }
+        if phase == "reveal":       # no clock over the reveal: how long it runs would tell how many titles are coming
+            view["remaining"] = view["timer_duration"] = None
+        return view

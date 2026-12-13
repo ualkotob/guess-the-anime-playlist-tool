@@ -195,6 +195,15 @@ def test_censor_changes_refresh_file_ranking(catalog):
     assert search_ops.search_playlist("Prayer X") == [MAIN, ACOUSTIC]
 
 
+def test_empty_censor_override_refreshes_file_ranking(catalog):
+    censors = metadata_display.censors
+    censors.other_censor_lists.append({NC: [{"start": 0, "end": 1}]})
+    assert search_ops.search_playlist("Prayer X") == [NC, ACOUSTIC]
+
+    censors.censor_list[NC] = []
+    assert search_ops.search_playlist("Prayer X") == [MAIN, ACOUSTIC]
+
+
 def test_file_map_rebuild_keeps_shared_anime_search_results(catalog):
     assert search_ops.search_playlist("Banana Fish") == [MAIN, ACOUSTIC, RED]
     state.metadata.file_metadata["789"] = {

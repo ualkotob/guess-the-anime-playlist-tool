@@ -159,8 +159,8 @@ def test_scoring_found_and_fooled():
     assert game.phase == "reveal" and game.rounds == 1
     # The reveal: only the fake someone fell for, then the real title.
     assert game.order == [option_for(game, "Moon Over Tokyo"), real_option(game)]
-    assert game.remaining(3) == pytest.approx(reveal_time(1))
-    game.advance(3 + reveal_time(1))
+    assert game.remaining(3) == pytest.approx(reveal_time([2, 2]))      # each picked twice
+    game.advance(3 + reveal_time([2, 2]))
     assert game.phase == "result"
     assert game.results == {"seat0": 2 + 2, "seat3": 2}      # found it, and fooled two
     assert {key: seat.score for key, seat in game.seats.items()} == {"seat0": 4, "seat1": 0, "seat2": 0, "seat3": 2}
@@ -182,16 +182,30 @@ def test_the_reveal_goes_through_picked_fakes_least_picked_first():
     assert act(game, "seat4", card=real_option(game))
     game.advance(3)
     assert game.order == [option_for(game, "Fake number 2"), option_for(game, "Fake number 1"), real_option(game)]
-    assert game.remaining(3) == pytest.approx(reveal_time(2))
+    assert game.remaining(3) == pytest.approx(reveal_time([1, 3, 1]))
     view = game.view(3)
     assert len(view["options"]) == 6 and all("authors" in option for option in view["options"])  # all labelled
 
 
-def test_with_no_votes_the_reveal_is_just_the_real_title():
+def test_a_vote_nobody_fell_for_reveals_just_the_real_title():
     game, _names = make_game()
     write_all(game, {"seat0": "Moon Over Tokyo", "seat1": "Star Road", "seat2": "Cherry Gate"})
+    assert act(game, "seat0", card=real_option(game))
     game.advance(3)
-    assert game.order == [real_option(game)] and game.remaining(3) == pytest.approx(reveal_time(0))
+    assert game.order == [real_option(game)] and game.remaining(3) == pytest.approx(reveal_time([1]))
+
+
+def test_a_round_nobody_writes_or_votes_in_is_skipped():
+    game, _names = make_game()
+    first = game.turn
+    game.advance(5)                                 # nobody wrote a fake
+    assert game.phase == "write" and game.turn == first + 1 and game.rounds == 0
+    assert game.view(5)["skipped"] == "Round skipped: nobody wrote a title."
+    write_all(game, {"seat0": "Moon Over Tokyo"}, now=6)
+    assert game.view(7)["skipped"] == ""            # the round got going
+    game.advance(10)                                # nobody voted
+    assert game.phase == "write" and game.rounds == 0 and game.results == {}
+    assert game.view(10)["skipped"] == "Round skipped: nobody voted."
 
 
 def test_a_merged_fake_scores_both_writers():
@@ -224,6 +238,7 @@ def test_the_host_can_swap_the_cover_before_anyone_writes_for_it():
     assert game.fakes == {} and game.remaining(20) == Settings().write and game.skipped == 1
     assert game.used_keys == [first, upcoming] and game.rounds == 0
     assert "swapped" in game.status
+    assert act(game, "seat0", clue="Star Road", now=21)
     game.advance(30)                                         # writing's over: no more skips
     assert not act(game, "seat1", choice="skip", host=True, now=31)
 
@@ -255,6 +270,7 @@ def test_recently_used_covers_go_last():
 def test_the_game_ends_after_its_rounds():
     game, _names = make_game(rounds=1)
     write_all(game, {"seat0": "Moon Over Tokyo"})
+    assert act(game, "seat1", card=option_for(game, "Moon Over Tokyo"))
     game.advance(3)
     game.advance(10)
     game.advance(20)
@@ -274,3 +290,151 @@ def test_finishing_mid_vote_still_counts_the_votes_in():
 def test_a_round_needs_three_players():
     game, _names = make_game(players=2)
     assert game.phase == "lobby" and game.card is None
+
+
+def test_a_label_with_no_names_fits_a_narrow_row_instead_of_crashing_the_board():
+    # A wrong answer nobody picked: "NOBODY PICKED IT" in a row too narrow for it used to divide by zero.
+    from _app_scripts.queue_round.party_stage import PartyStage
+
+    layout = PartyStage._chip_layout(None, "NOBODY PICKED IT", [], (0, 0, 60, 30))
+    assert layout["shown"] == [] and layout["total"] <= 60
+    assert PartyStage._chip_layout(None, "FOOLED", [("Aiko", "Aiko")], (0, 0, 400, 30))["shown"]
+
+
+# ── the reveal, one title at a time ─────────────────────────────────────────
+def test_each_title_in_the_reveal_rises_gets_its_pickers_then_a_beat_before_the_verdict():
+    from _app_scripts.queue_round.fake_title_game import HOLD, SUSPENSE, reveal_plan
+
+    steps, end = reveal_plan([1, 3, 0])
+    for step in steps:
+        assert step["start"] < step["picks"] < step["suspense"] < step["verdict"] < step["hold"] < step["settle"] \
+            < step["end"]
+    assert [step["count"] for step in steps] == [1, 3, 0]
+    assert steps[1]["suspense"] - steps[1]["picks"] > steps[0]["suspense"] - steps[0]["picks"]    # more tokens
+    assert all(a["end"] == b["start"] for a, b in zip(steps, steps[1:])) and end > steps[-1]["end"]
+    assert steps[0]["verdict"] - steps[0]["suspense"] == pytest.approx(SUSPENSE)
+    # A big table's reveal shortens each title's beat and hold (to half at most) rather than running on and on.
+    big, _end = reveal_plan([1] * 12)
+    assert big[0]["verdict"] - big[0]["suspense"] == pytest.approx(SUSPENSE * .5)
+    assert big[0]["settle"] - big[0]["hold"] == pytest.approx(HOLD * .5)
+
+
+def test_no_clock_over_the_reveal_since_its_length_tells_how_many_titles_are_coming():
+    game, _names = make_game()
+    write_all(game, {"seat0": "Moon Over Tokyo", "seat1": "Star Road", "seat2": "Cherry Gate"})
+    assert act(game, "seat3", card=option_for(game, "Moon Over Tokyo"))
+    game.advance(3)
+    assert game.phase == "reveal" and game.remaining(4) > 0
+    for view in (game.view(4), game.player_view(4, "seat1")):
+        assert view["remaining"] is None and view["timer_duration"] is None
+
+
+def test_a_player_who_joined_mid_round_isnt_dealt_in_until_the_next():
+    game, names = make_game()
+    game.synchronize_players({**names, "late": "Late"}, 1)
+    assert game.view(1, "late")["dealt"] is False and game.view(1, "seat0")["dealt"] is True
+    assert not game.view(1, "late")["can_write"]
+
+
+def make_stage(monkeypatch):
+    from types import SimpleNamespace
+
+    from PIL import Image
+    from _app_scripts.playback import osd_text, progress_bar
+    from _app_scripts.queue_round import party_stage
+    from _app_scripts.queue_round.fake_title_stage import Stage
+
+    monkeypatch.setattr(osd_text, "set_countdown", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(osd_text, "set_floating_text", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(osd_text, "osd_command", lambda *_args: None)
+    monkeypatch.setattr(progress_bar, "update_party_progress_bar", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(party_stage, "_fetch_cover",
+                        lambda url: party_stage.Art(Image.new("RGBA", (70, 100), (len(url) * 9 % 255, 90, 160))))
+    frames = []
+    from mpv_fake import Player as FakeMpv
+    backend = FakeMpv(frames)
+    stage = Stage(SimpleNamespace(_p=backend, get_osd_size=lambda: (1920, 1080)))
+    return stage, frames
+
+
+def reveal_game(players=5):
+    game, _names = make_game(players=players)
+    write_all(game, {f"seat{i}": f"Fake number {i}" for i in range(players)})
+    for key, text in {"seat0": "Fake number 1", "seat1": "Fake number 2", "seat2": "Fake number 1"}.items():
+        assert act(game, key, card=option_for(game, text))
+    assert act(game, "seat3", card=real_option(game))
+    game.advance(3)
+    assert game.phase == "reveal"
+    return game
+
+
+def provide_covers(stage, game):
+    from PIL import Image
+
+    for card_id in game.coming():
+        stage.provide(game.cover_key(card_id), Image.new("RGBA", (70, 100), (40, 40, 40, 255)))
+
+
+def test_the_board_plays_the_reveal_out_title_by_title_and_rests_while_a_title_is_held(monkeypatch):
+    from _app_scripts.queue_round.fake_title_game import reveal_plan
+    from _app_scripts.queue_round.fake_title_stage import reveal_counts
+
+    game = reveal_game()
+    stage, frames = make_stage(monkeypatch)
+    provide_covers(stage, game)
+    view = game.view(3)
+    steps, end = reveal_plan(reveal_counts(view))
+    assert end == pytest.approx(game.remaining(3))         # the board and the game time the reveal alike
+    stage.render(view, 0, game.revision)
+    for job in list(stage.art.values()):
+        job.result()
+    stage.scene_start = 0
+    painted, t = len(frames), 0.0
+    while t < end:
+        stage.render(view, t, game.revision)
+        t += .065
+    repaints = len(frames) - painted
+    assert 20 < repaints < end / .065 * .8         # painted while things move, not while a title is held up
+    # Held up for its beat, a title paints once.
+    still = steps[0]["suspense"] + .1
+    before = len(frames)
+    stage.render(view, still, game.revision)
+    stage.render(view, still + .2, game.revision)
+    assert len(frames) - before <= 1
+    moment = stage._moment(view, steps[-1]["verdict"] + .5)
+    assert moment["index"] == len(steps) - 1 and moment["verdict"] == 1 and moment["flights"] == [1.0]
+
+
+def test_titles_still_to_come_look_just_as_they_did_at_the_vote(monkeypatch):
+    game = reveal_game()
+    stage, frames = make_stage(monkeypatch)
+    provide_covers(stage, game)
+    vote = game.view(3)
+    vote.update(phase="vote", order=[], options=[{"id": o["id"], "text": o["text"]} for o in vote["options"]])
+    stage.render(vote, 0, 1)
+    for job in list(stage.art.values()):
+        job.result()
+    stage.paint_key = None
+    stage.render(vote, 0, 1)
+    at_vote = frames[-1]
+    stage.paint_key = None
+    stage.render(game.view(3), 0.1, 2)        # the reveal's lead-in: nothing has come up yet
+    lead = frames[-1]
+    width, height = at_vote.size
+    titles = (round(width * .55), round(height * .2), round(width * .84), round(height * .75))
+    assert at_vote.crop(titles).tobytes() == lead.crop(titles).tobytes()
+
+
+def test_a_crowd_of_names_shrinks_before_turning_into_initials_and_never_hides_one(monkeypatch):
+    from PIL import Image, ImageDraw
+
+    stage, _frames = make_stage(monkeypatch)
+    stage.modifier, stage.border = .75, 4
+    drawn = []
+    monkeypatch.setattr(stage, "_chip_group", lambda draw, layout, box, align, label_ink=None:
+                        drawn.append(layout) or layout["total"])
+    fooled = [(name, name) for name in ("Aiko", "Ben", "Chloe", "Dev")]
+    stage._tag_line(ImageDraw.Draw(Image.new("RGBA", (400, 60))), ("chips", "BY", [("Gus", "Gus +4")]),
+                    ("FOOLED", fooled), (0, 0, 340, 44), (255, 255, 255, 255))
+    right = drawn[-1]
+    assert [name for (name, _text), _w in right["shown"]] == ["Aiko", "Ben", "Chloe", "Dev"]

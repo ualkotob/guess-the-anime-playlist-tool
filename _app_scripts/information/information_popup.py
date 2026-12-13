@@ -95,6 +95,7 @@ _title_popup_last_mpv_size = (0, 0)
 _title_popup_anim_after  = None   # root.after ID for slide animation
 _title_popup_anim_state  = None   # 'in' | 'out' | None
 _title_popup_anim_args   = None   # popup rows, colors, alternate title, inline row, and side info for redraw
+_title_popup_layout = None  # player, OSD size, and settled popup bounds
 
 
 # ===========================================================================
@@ -667,6 +668,7 @@ def _hide_title_popup_osd():
         _osd_command('osd-overlay', _INFO_POPUP_ASS_OSD_ID, 'none', '', 0, 0, 0, 'no')
     except Exception:
         pass
+    _set_title_popup_layout(None)
 
 
 def _popup_text_width(text, fs):
@@ -784,9 +786,10 @@ def _draw_title_popup_osd(top_row, title_row, bottom_row, bg_color, fg_color,
     A semi-transparent background box (alpha 0.8) is drawn beneath all rows.
     y_offset > 0 shifts the box downward (used for slide-out below the screen).
     """
+    player = state.widgets.player
     try:
-        osd_w = int(state.widgets.player._p.osd_width or 0)
-        osd_h = int(state.widgets.player._p.osd_height or 0)
+        osd_w = int(player._p.osd_width or 0)
+        osd_h = int(player._p.osd_height or 0)
     except Exception:
         return
     if not osd_w or not osd_h:
@@ -912,6 +915,9 @@ def _draw_title_popup_osd(top_row, title_row, bottom_row, bg_color, fg_color,
                      "\n".join(events), osd_w, osd_h, 4, 'no')
     except Exception as e:
         print(f"Info popup OSD error: {e}")
+        return
+    top = by - y_offset
+    _set_title_popup_layout((player, (osd_w, osd_h), (bx, top, bx + box_w, top + box_h)))
 
 
 def _title_popup_slide_cancel():
@@ -1014,6 +1020,47 @@ def _title_popup_on_mpv_rect(mx, my, mw, mh):
 
 def is_title_window_up():
     return state.info_display._title_popup_intent
+
+
+def _set_title_popup_layout(layout):
+    global _title_popup_layout
+    if layout == _title_popup_layout:
+        return
+    _title_popup_layout = layout
+
+    from _app_scripts.queue_round.lightning_rounds import (
+        character_parts_overlay,
+        characters_overlay,
+    )
+
+    for redraw in (characters_overlay.redraw_answer_overlay, character_parts_overlay.redraw_answer_overlay):
+        try:
+            redraw()
+        except Exception as e:
+            print(f"Lightning answer overlay redraw error: {e}")
+
+
+def get_title_popup_bounds(osd_size):
+    """Return the visible popup's settled bounds for this OSD size, even while it slides."""
+    if _title_popup_layout is not None:
+        player, size, bounds = _title_popup_layout
+        if player is state.widgets.player and size == osd_size:
+            return bounds
+    return None
+
+
+def get_title_popup_upward_shift(osd_size, overlay_bounds):
+    """Return the lift needed to clear the popup, limited by the space above the overlay."""
+    popup_bounds = get_title_popup_bounds(osd_size)
+    if popup_bounds is None:
+        return 0
+    left, top, right, bottom = overlay_bounds
+    popup_left, popup_top, popup_right, _ = popup_bounds
+    if left >= popup_right or right <= popup_left:
+        return 0
+    osd_w, osd_h = osd_size
+    gap = max(4, round(8 * min(osd_w / 2560, osd_h / 1440)))
+    return min(max(0, top), max(0, bottom + gap - popup_top))
 
 
 _entry_override = None   # (data, filename) shown instead of the playing theme

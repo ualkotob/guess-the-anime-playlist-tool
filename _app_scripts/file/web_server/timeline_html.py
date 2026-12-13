@@ -46,7 +46,6 @@ HTML = r"""
   <div class="pp-head">
     <header class="pp-header">
       <div><div class="pp-mode">Timeline</div><h2 class="pp-title"></h2></div>
-      <div class="pp-clock" aria-hidden="true"></div>
     </header>
     <p class="pp-info" role="status"></p>
     <p class="pp-action-status" role="status" hidden></p>
@@ -54,7 +53,6 @@ HTML = r"""
       <div class="tl-cover"><img alt=""></div>
       <div><div class="tl-current-title"></div><div class="tl-current-sub"></div></div>
     </div>
-    <div class="pp-seat" hidden><button type="button" class="pp-seat-btn"></button></div>
   </div>
   <div class="pp-rules" hidden>
     <h4>How to play</h4>
@@ -68,7 +66,6 @@ HTML = r"""
   </div>
   <section class="pp-shelf tl-line" hidden><h3>The timeline</h3><ol class="tl-list"></ol></section>
   <section class="pp-shelf pp-scores" hidden><h3>Standings</h3><ul class="pp-ranks"></ul></section>
-  <details class="pp-shelf pp-manage" hidden><summary><h3>Players</h3></summary><ul class="pp-ranks"></ul></details>
 </section>
 <script>
 (() => {
@@ -77,11 +74,6 @@ HTML = r"""
   const current = panel.querySelector('.tl-current');
   const line = panel.querySelector('.tl-line');
   const list = panel.querySelector('.tl-list');
-  const manage = panel.querySelector('.pp-manage');
-  try { manage.open = localStorage.getItem('gta_storyteller_players_open') === '1'; } catch {}
-  manage.addEventListener('toggle', () => {
-    try { localStorage.setItem('gta_storyteller_players_open', manage.open ? '1' : '0'); } catch {}
-  });
   const GREEN = '#3cc85a', AMBER = '#ffb028';
   const letter = index => index < 26 ? String.fromCharCode(65 + index)
     : String.fromCharCode(64 + Math.floor(index / 26)) + String.fromCharCode(65 + index % 26);
@@ -278,7 +270,7 @@ HTML = r"""
       if (view.phase === 'place') {
         sub.textContent = view.own_pick === null || view.own_pick === undefined
           ? (view.can_pick ? 'When did it air? Tap the gap where it fits.' : 'When did it air?')
-          : 'Your pick: gap ' + letter(view.own_pick) + ' · ' + gapRange(view.timeline, view.own_pick) + '. You can still change it.';
+          : 'Your pick: gap ' + letter(view.own_pick) + ' · ' + gapRange(view.timeline, view.own_pick) + '. Tap another gap to change it until time’s up.';
       } else if (view.reveal_stage === 'answer') {
         const points = view.own_points;
         const gained = points ? ' +' + points + (me ? ' (' + me.score + ' total)' : '') : '';

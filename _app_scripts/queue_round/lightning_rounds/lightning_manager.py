@@ -51,6 +51,7 @@ from _app_scripts.playlists import entry_paths
 from _app_scripts.information import information_popup
 from _app_scripts.file.metadata import metadata_display, metadata_fetch
 from _app_scripts.file import scoreboard_control
+from _app_scripts.file.banners import open_banner
 from _app_scripts.file.web_server import web_server
 from _app_scripts.queue_round.lightning_rounds import ost_overlay
 from _app_scripts.ui import styling
@@ -372,10 +373,8 @@ def toggle_light_mode(type=None, queue=True, show_popup=True):
         if popout_buttons_by_name.get("lightning_start"):
             popout_buttons_by_name["lightning_start"].configure(text="⏹️ STOP")
         if show_popup and light_round_number == 0:
-            image_path = "banners/" + type + "_lightning_round.webp"
-            pil_banner = None
-            if os.path.exists(image_path):
-                pil_banner = Image.open(image_path).convert("RGBA")
+            pil_banner = open_banner("banners/" + type + "_lightning_round.webp")    # the user's, else the bundled one
+            if pil_banner:
                 pil_banner = pil_banner.resize((400, 225), Image.LANCZOS)
             mode_length = lightning_mode_settings.get(light_mode, {}).get("length", LIGHT_ROUND_LENGTH_DEFAULT)
             if "c. " in light_mode:
@@ -964,9 +963,9 @@ def update_light_round(time):
                         osd_text.top_info(top_info_data, 20)
                     if char_answer:
                         osd_text.top_info(char_answer[0], width_max=max_width_size) 
-                        character_parts_overlay.toggle_character_image_overlay(char_answer[1])
+                        character_parts_overlay.toggle_character_image_overlay(char_answer[1], answer_view=True)
                     if cover_answer:
-                        character_parts_overlay.toggle_character_image_overlay(cover_answer)
+                        character_parts_overlay.toggle_character_image_overlay(cover_answer, answer_view=True)
                     if trivia_answer:
                         _uses_mc_highlight = (state.lightning.fixed_current_round or {}).get("overlay_during_answer") and synopsis_overlay._mc_last_choices
                         if _uses_mc_highlight:

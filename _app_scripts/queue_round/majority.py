@@ -112,7 +112,8 @@ class Session(PartySession):
 
 POINTS = "Points:"
 MODE = PartyMode(
-    key="majority", title=TITLE, settings=Settings, version=1, old_defaults={},
+    key="majority", title=TITLE, settings=Settings,
+    version=2, old_defaults={"ban": {1: False}},        # 2: the banned answer went on by default
     labels={"pick": "Pick or write a prompt (seconds)", "answer": "Name an anime (seconds)",
             "result": "Show the biggest group, with its theme (seconds)",
             "host_picks": "The host picks every prompt",

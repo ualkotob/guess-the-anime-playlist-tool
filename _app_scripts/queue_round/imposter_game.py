@@ -1,5 +1,7 @@
 """Rules for Imposter: a grid of 15 anime that share a theme; everyone but the imposter knows which one is
-the secret, everyone gives a one-word clue, then the room votes on who the imposter is."""
+the secret, everyone gives a one-word clue, then the room votes on who the imposter is.
+
+A round with fewer than two clues, or fewer than two votes, is skipped, uncounted (the imposter stays a secret)."""
 
 from collections import Counter, deque
 from dataclasses import dataclass
@@ -32,7 +34,7 @@ def tokens_seconds(count):
 class Settings:
     clue: int = 45          # seconds to write a clue
     vote: int = 60          # seconds to discuss and vote
-    guess: int = 20         # seconds for a caught imposter's last chance
+    guess: int = 30         # seconds for a caught imposter's last chance
     rounds: int = 0         # the game ends after this many rounds; 0 for no limit
     target: int = 0         # ...or once someone reaches this score; 0 for none
     tiebreak: bool = False  # a tie for the lead at the end plays on, a round at a time, until someone's ahead
@@ -65,6 +67,7 @@ class Theme:
 class Game(PartyGame):
     MIN_PLAYERS = MIN_PLAYERS
     ROUND_PHASES = ("waiting", "clue", "reveal", "vote", "verdict", "guess")
+    OPENING_PHASES = ("clue",)
 
     def __init__(self, cards, themes, settings, *, rng=None, past=None):
         super().__init__(settings, rng=rng)
@@ -149,7 +152,7 @@ class Game(PartyGame):
         self.accused, self.caught, self.guess, self.outcome = None, False, None, None
         self.turn += 1
         self._mark_played(eligible)
-        self._set_phase("clue", now, self.settings.clue)
+        self._set_phase("clue", now, setting="clue")
 
     def _in_round(self, key):
         return key in self.round_players and key in self._active()
@@ -208,12 +211,15 @@ class Game(PartyGame):
         elif self.phase == "waiting":
             self._start_turn(now)
         elif self.phase == "clue":
-            if not self.clues:              # no clues yet: skip to a new grid
-                self._next_round(now, "Skipped to a new grid.")
+            if len(self.clues) < 2:         # nothing to compare: skip to a new grid
+                self._skip_turn(now, "Round skipped: nobody gave a clue." if not self.clues
+                                else "Round skipped: only one clue.")
             else:
                 self._reveal_clue(now)
         elif self.phase == "reveal":
             self._reveal_clue(now)
+        elif self.phase == "vote" and len(self.votes) < 2:     # too few to accuse anyone (or to slip past)
+            self._skip_turn(now, "Round skipped: nobody voted." if not self.votes else "Round skipped: only one vote.")
         elif self.phase == "vote":
             self._verdict(now)
         elif self.phase == "verdict":
@@ -226,7 +232,7 @@ class Game(PartyGame):
             if self._limits_reached():
                 self.finish(now)
             else:
-                self._next_round(now)
+                self._next_turn(now)
 
     def clue_order(self):
         """Players whose clues are shown, in turn order."""
@@ -235,11 +241,10 @@ class Game(PartyGame):
     def _reveal_clue(self, now):
         """The clues come up one at a time, each in the spotlight before it moves to its player."""
         self.reveal_index += 1
-        self.status = ""            # a skipped grid's note lasts until the clues come up
         if self.reveal_index < len(self.clue_order()):
             self._set_phase("reveal", now, CLUE_STEP)
         else:
-            self._set_phase("vote", now, self.settings.vote)
+            self._set_phase("vote", now, setting="vote")
             self._hurry(now)
 
     def _verdict(self, now):
@@ -259,7 +264,7 @@ class Game(PartyGame):
             self.verdict_stage = "verdict"
             self._set_phase("verdict", now, VERDICT_SECONDS)
         elif self.caught and self.imposter in self._active():
-            self._set_phase("guess", now, self.settings.guess)      # a last chance at the anime
+            self._set_phase("guess", now, setting="guess")      # a last chance at the anime
         else:
             self._answer(now)
 
@@ -290,12 +295,6 @@ class Game(PartyGame):
                 self._give(key, points)
         self.rounds += 1
         self._set_phase("answer", now, ANSWER_SECONDS)
-
-    def _next_round(self, now, status=""):
-        self.status = status
-        self._set_phase("waiting", now)
-        if not self.paused:
-            self._start_turn(now)
 
     def finish(self, now):
         if self.phase == "finished":

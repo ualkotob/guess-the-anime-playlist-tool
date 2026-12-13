@@ -43,7 +43,6 @@ HTML = r"""
   <div class="pp-head">
     <header class="pp-header">
       <div><div class="pp-mode">Storyteller</div><h2 class="pp-title"></h2></div>
-      <div class="pp-clock" aria-hidden="true"></div>
     </header>
     <p class="pp-info" role="status"></p>
     <p class="pp-action-status" role="status" hidden></p>
@@ -52,7 +51,6 @@ HTML = r"""
       <input class="st-input" maxlength="160" placeholder="Write your clue" aria-label="Your clue">
       <button type="submit" class="st-submit">Submit clue</button>
     </form>
-    <div class="pp-seat" hidden><button type="button" class="pp-seat-btn"></button></div>
   </div>
   <div class="pp-rules" hidden>
     <h4>How to play</h4>
@@ -62,6 +60,7 @@ HTML = r"""
         No need to know the anime: a clue about the cover works too.</li>
       <li>Everyone else <strong>plays an anime</strong> from their hand that fits the clue.</li>
       <li>Then everyone <strong>votes</strong> for the storyteller’s anime.</li>
+      <li>You can swap the anime you played, or change your vote, until time’s up.</li>
     </ol>
     <h4>Scoring</h4>
     <ul>
@@ -76,7 +75,6 @@ HTML = r"""
   <div class="st-awards" aria-live="polite"></div>
   <section class="pp-shelf st-hand" hidden><h3>Your hand</h3><div class="st-grid"></div></section>
   <section class="pp-shelf pp-scores" hidden><h3>Standings</h3><ul class="pp-ranks"></ul></section>
-  <details class="pp-shelf pp-manage" hidden><summary><h3>Players</h3></summary><ul class="pp-ranks"></ul></details>
 </section>
 <script>
 (() => {
@@ -87,11 +85,6 @@ HTML = r"""
   const clueSubmit = panel.querySelector('.st-submit');
   const board = panel.querySelector('.st-board');
   const hand = panel.querySelector('.st-hand');
-  const manage = panel.querySelector('.pp-manage');
-  try { manage.open = localStorage.getItem('gta_storyteller_players_open') === '1'; } catch {}
-  manage.addEventListener('toggle', () => {
-    try { localStorage.setItem('gta_storyteller_players_open', manage.open ? '1' : '0'); } catch {}
-  });
   let view = null;
   let clueCard = null;
 
@@ -164,13 +157,15 @@ HTML = r"""
       setText(choice, choice.hidden ? '' : kind === 'board' ? (selected ? 'Voted' : 'Your card') : 'Submitted');
       const pick = art.querySelector('.st-pick');
       pick.hidden = !allowed || art.disabled;
-      setText(pick, kind === 'board' ? (selected ? 'Voted' : 'Vote') : privatePick ? (card.id === clueCard ? 'Selected' : 'Select') : 'Play');
+      setText(pick, kind === 'board' ? (selected ? 'Voted' : view.own_vote ? 'Change vote' : 'Vote')
+        : privatePick ? (card.id === clueCard ? 'Selected' : 'Select') : own ? 'Played' : view.own_card ? 'Swap in' : 'Play');
       art.onclick = () => {
         if (art.disabled || (selected && !privatePick)) return;
         if (privatePick) {
           clueCard = clueCard === card.id ? null : card.id;
           renderCards(hand, view.hand, 'hand');
           updateSubmit();
+          Party.focusTyping();        // back to the clue box
         } else {
           sendCard(card.id);
         }
@@ -181,7 +176,10 @@ HTML = r"""
 
   function render(snapshot, fresh) {
     view = snapshot;
-    if (fresh) clue.value = '';
+    if (fresh) {
+      clue.value = '';
+      clueCard = null;
+    }
     if (!view.hand.some(card => card.id === clueCard)) clueCard = null;
     const title = { lobby: 'Get ready', waiting: 'Waiting for players',
       clue: view.can_clue ? 'Give the clue' : view.storyteller + ' is choosing a clue',
@@ -200,7 +198,11 @@ HTML = r"""
       : view.status || (view.phase === 'waiting' ? needMore || 'The next turn starts soon.'
       : view.phase === 'decoy' ? view.cards_ready + ' cards ready' + (view.remaining === null ? ' · the timer starts at 3' : '')
       : view.phase === 'vote' ? view.votes_ready + ' votes' + (view.remaining === null ? ' · the timer starts at 2' : '') : '');
-    setText(panel.querySelector('.pp-info'), view.seated ? (storyteller + info + waitingText).trim()
+    // Played a card or voted: say it can still change, and how.
+    const change = view.status ? ''
+      : view.can_decoy && view.own_card ? 'Your card is in: tap another in your hand to swap it until time’s up. '
+      : view.can_vote && view.own_vote ? 'Your vote is in: tap another card to change it until time’s up. ' : '';
+    setText(panel.querySelector('.pp-info'), view.seated ? (storyteller + change + info + waitingText).trim()
       : 'Watching · the game is full, so there’s no hand left for you.');
     setText(hand.querySelector('h3'), view.phase === 'clue' && view.can_clue
       ? 'Select a card from your hand · keep it secret' : 'Your hand · keep it secret');
@@ -238,6 +240,7 @@ HTML = r"""
     panel, render, title: 'Storyteller',
     reset: () => { clueCard = null; },
     acting: v => v.can_clue || (v.can_decoy && !v.own_card) || (v.can_vote && !v.own_vote),
+    typing: v => v.can_clue ? clue : null,
     sitOutNote: (v, name, you) => (you ? v.can_clue : v.phase === 'clue' && v.storyteller === name)
       ? (you ? ' Your' : ' Their') + ' turn as storyteller is skipped.' : '',
     sittingOut: 'You’re sitting out. Your hand and score are kept for when you come back.',

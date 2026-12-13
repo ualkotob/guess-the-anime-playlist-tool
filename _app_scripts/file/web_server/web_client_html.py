@@ -1083,6 +1083,7 @@ HTML = r"""<!DOCTYPE html>
       flex: 0 0 auto; margin-right: 6px;
     }
     #timer-display.timer-warning { color: #ff4444; }
+    #timer-display.timer-paused { font-size: 1.2em; margin-right: 0; }
     #timer-player {
       display: none; max-width: 44vw; overflow: hidden; text-overflow: ellipsis;
       font-size: 1.05em; color: #c9d5ff; font-weight: 700;
@@ -1179,6 +1180,14 @@ HTML = r"""<!DOCTYPE html>
       font-size: 1.1em; padding: 0 2px; line-height: 1;
     }
     #ctrl-list-popup-close:hover { color: #aaa; }
+    #ctrl-list-popup-tools { display: flex; align-items: center; gap: 10px; }
+    #ctrl-list-popup-project {
+      background: #141428; border: 1px solid #334; border-radius: 999px; color: #99b;
+      font-size: 0.74em; font-weight: 600; letter-spacing: .03em; padding: 3px 10px; cursor: pointer;
+    }
+    #ctrl-list-popup-project:hover { color: #ccd; border-color: #557; }
+    #ctrl-list-popup-project.on { background: #1d3a26; border-color: #3c7a4c; color: #b6f0c4; }
+    #ctrl-list-popup-project[hidden] { display: none; }
     #ctrl-list-popup-search-row {
       display: none; gap: 6px;
     }
@@ -3077,7 +3086,11 @@ HTML = r"""<!DOCTYPE html>
     <div id="ctrl-list-popup-box">
       <div id="ctrl-list-popup-header">
         <span id="ctrl-list-popup-title"></span>
-        <button id="ctrl-list-popup-close" onclick="_ctrlListPopupClose()">&#x2715;</button>
+        <span id="ctrl-list-popup-tools">
+          <button type="button" id="ctrl-list-popup-project" hidden aria-pressed="false"
+                  onclick="_ctrlProjectToggle()">Show on screen</button>
+          <button id="ctrl-list-popup-close" onclick="_ctrlListPopupClose()">&#x2715;</button>
+        </span>
       </div>
       <div id="ctrl-list-popup-search-row">
         <input type="text" id="ctrl-list-popup-search-input" placeholder="Search themes..."
@@ -3085,7 +3098,8 @@ HTML = r"""<!DOCTYPE html>
                oninput="_ctrlListPopupSearchDebounce()">
         <button id="ctrl-list-popup-search-submit" onclick="_ctrlListPopupDoSearch()">&#x1F50D;</button>
       </div>
-      <div id="ctrl-list-popup-list"></div>
+      <div id="ctrl-list-popup-list" onscroll="_ctrlProjectOnScroll()" onpointerover="_ctrlProjectHover(event)"
+           onpointerleave="_ctrlProjectHover(event)"></div>
     </div>
   </div>
   <div id="ctrl-filter-editor-overlay" onclick="if(event.target===this)_ctrlFilterEditorClose()">
@@ -3293,6 +3307,7 @@ HTML = r"""<!DOCTYPE html>
         <button class="ctrl-bonus-btn ctrl-toggle-btn ctrl-sect-toggle" id="ctrl-tgl-info-start" data-extra-id="tgl_info_start" onclick="_ctrlExtraClick('tgl_info_start')" title="Toggle auto-show info at start">Info Start</button>
         <button class="ctrl-bonus-btn ctrl-toggle-btn ctrl-sect-toggle" id="ctrl-tgl-info-end" data-extra-id="tgl_info_end" onclick="_ctrlExtraClick('tgl_info_end')" title="Toggle auto-show info at end">Info End</button>
         <button class="ctrl-bonus-btn ctrl-toggle-btn ctrl-sect-toggle" id="ctrl-tgl-vote-skip" data-extra-id="tgl_vote_skip" onclick="_ctrlExtraClick('tgl_vote_skip')" title="Allow web players to vote to skip after full information is revealed">Vote Skip</button>
+        <button class="ctrl-bonus-btn ctrl-toggle-btn ctrl-sect-toggle" data-extra-id="tgl_queue_screen" onclick="_ctrlExtraClick('tgl_queue_screen')" title="Show the Lightning, YouTube, Fixed and Party lists on the screen as you open them">Queue On Screen</button>
       </div>
       <div class="ctrl-extras-sect-row">
         <span class="ctrl-extras-sect-label">Info Reveal &amp; Marks</span>
@@ -3556,13 +3571,18 @@ HTML = r"""<!DOCTYPE html>
     })();
   </script>
   <script>
-    const socket = io();
+    const socket = io({ transports: ['websocket', 'polling'], timeout: 2500 });
+    socket.once('connect_error', () => {
+      // Retry with polling first when a network refuses or stalls the WebSocket handshake.
+      socket.io.opts.transports = ['polling', 'websocket'];
+      socket.io.timeout(20000);
+    });
     let selectedChoice = null;   // multiple-choice selection
     let playerName = sessionStorage.getItem('gta_tab_name') || localStorage.getItem('gta_name') || '';
     socket.on('connect', () => {
       if (playerName) socket.emit('set_name', { name: playerName });
       const storedPw = localStorage.getItem('gta_host_pw');
-      if (storedPw) { _lastClaimPw = storedPw; socket.emit('claim_host', { password: storedPw }); }
+      if (storedPw) _claimHost(storedPw);
       const buzzCookie = document.cookie.split(';').map(c=>c.trim()).find(c=>c.startsWith('buzz_preset_index='));
       if (buzzCookie) { const idx = parseInt(buzzCookie.split('=')[1]); if (!isNaN(idx)) socket.emit('host_action', {action:'set_buzz_preset', index:idx, silent:true}); }
     });
@@ -3672,12 +3692,6 @@ HTML = r"""<!DOCTYPE html>
       _initHostMsgPopups();
       _initChimeVolume();
     });
-    /* ── Timer state ── */
-    let _timerSeconds  = 0;
-    let _timerPaused   = false;
-    let _timerRunning  = false;
-    let _timerRafId    = null;
-    let _timerLastTs   = null;
     if (playerName) showQuestionBox();
 
     socket.on('player_names', names => {
@@ -3710,12 +3724,9 @@ HTML = r"""<!DOCTYPE html>
       const pw = document.getElementById('host-pw-input').value.trim();
       if (pw) {
         localStorage.setItem('gta_host_pw', pw);
-        _lastClaimPw = pw;
-        socket.emit('claim_host', { password: pw });
+        _claimHost(pw);
       } else if (localStorage.getItem('gta_host_pw')) {
-        const sp = localStorage.getItem('gta_host_pw');
-        _lastClaimPw = sp;
-        socket.emit('claim_host', { password: sp });
+        _claimHost(localStorage.getItem('gta_host_pw'));
       }
       showQuestionBox();
     }
@@ -4555,13 +4566,19 @@ HTML = r"""<!DOCTYPE html>
 
     /* ── Anime title autocomplete ── */
     let _cachedTitles = null;
+    let _titlesRequest = null;
     let _acActiveIdx = -1;
     function _loadAnimeTitles(cb) {
       if (_cachedTitles !== null) { cb(); return; }
-      fetch('/titles').then(r => r.json()).then(titles => {
-        _cachedTitles = titles;
-        cb();
-      }).catch(() => { _cachedTitles = []; cb(); });
+      if (!_titlesRequest) {
+        _titlesRequest = fetch('/titles').then(response => {
+          if (!response.ok) throw new Error('Could not load anime titles');
+          return response.json();
+        }).then(titles => { _cachedTitles = titles; })
+          .catch(() => {})
+          .finally(() => { _titlesRequest = null; });
+      }
+      _titlesRequest.then(cb);
     }
     function _acInput()  { return document.getElementById('anime-ac-input'); }
     function _acDrop()   { return document.getElementById('anime-ac-drop'); }
@@ -4894,6 +4911,7 @@ HTML = r"""<!DOCTYPE html>
       document.getElementById('peer-answers-list').innerHTML = '';
       _peerAnswersOpen = false;
       _autoOpenSidePanels(true);
+      _syncPlaybackWatch();
       if (_metadataOpen && _metadataTab === 'themes') {
         _renderSeriesThemes(_metaViewData());
       }
@@ -5006,19 +5024,25 @@ HTML = r"""<!DOCTYPE html>
     });
 
     /* ── Timer ── */
+    let _timerSeconds = 0;
+    let _timerPaused = false;
+    let _timerRunning = false;
+    let _timerRafId = null;
+    let _timerLastTs = null;
+    let _timerPlayerLabel = '';
+    let _partyTimer = null;
+    const _timerDisplay = document.getElementById('timer-display');
+    const _timerPlayer = document.getElementById('timer-player');
+    const _timerTitle = document.getElementById('timer-title');
+
     socket.on('timer_update', data => {
       _timerSeconds = parseFloat(data.seconds) || 0;
       _timerPaused  = !!data.paused;
       _timerRunning = true;
       _timerLastTs  = null;
-      document.getElementById('timer-bar').style.visibility = 'visible';
-      document.getElementById('timer-display').style.display = '';
-      const timerPlayer = document.getElementById('timer-player');
       const timerName = String((data && data.player) || '');
       const timerRank = Number(data && data.rank);
-      timerPlayer.textContent = timerName ? ((timerRank > 0 ? '#' + timerRank + '  ' : '') + timerName) : '';
-      timerPlayer.style.display = timerName ? '' : 'none';
-      document.getElementById('timer-title').style.display = 'none';
+      _timerPlayerLabel = timerName ? ((timerRank > 0 ? '#' + timerRank + '  ' : '') + timerName) : '';
       _renderTimer();
       if (_timerRafId) { cancelAnimationFrame(_timerRafId); _timerRafId = null; }
       if (!_timerPaused && _timerSeconds > 0) _timerRafId = requestAnimationFrame(_timerRaf);
@@ -5027,10 +5051,7 @@ HTML = r"""<!DOCTYPE html>
       _timerRunning = false;
       _timerLastTs  = null;
       if (_timerRafId) { cancelAnimationFrame(_timerRafId); _timerRafId = null; }
-      document.getElementById('timer-bar').style.visibility = 'visible';
-      document.getElementById('timer-display').style.display = 'none';
-      document.getElementById('timer-player').style.display = 'none';
-      document.getElementById('timer-title').style.display = '';
+      _renderTimer();
     });
     function _timerRaf(ts) {
       if (!_timerRunning || _timerPaused) { _timerRafId = null; return; }
@@ -5041,40 +5062,57 @@ HTML = r"""<!DOCTYPE html>
       _renderTimer();
       _timerRafId = _timerSeconds > 0 ? requestAnimationFrame(_timerRaf) : null;
     }
+    function _setPartyTimer(timer) {
+      _partyTimer = timer;
+      _renderTimer();
+    }
     function _renderTimer() {
-      const disp  = document.getElementById('timer-display');
-      const total = Math.max(0, Math.ceil(_timerSeconds));
-      disp.textContent = String(total);
-      disp.className   = total <= 5 ? 'timer-warning' : '';
+      // A party game owns the display even during phases with no countdown.
+      const seconds = _partyTimer ? _partyTimer.seconds : _timerRunning ? Math.max(0, Math.ceil(_timerSeconds)) : null;
+      const paused = Boolean(_partyTimer?.paused);
+      const warning = _partyTimer ? _partyTimer.warning : seconds !== null && seconds <= 5;
+      const text = paused ? 'Paused' : seconds === null ? '' : String(seconds);
+      const player = !_partyTimer && _timerRunning ? _timerPlayerLabel : '';
+      if (_timerDisplay.textContent !== text) _timerDisplay.textContent = text;
+      if (_timerPlayer.textContent !== player) _timerPlayer.textContent = player;
+      _timerDisplay.style.display = text ? '' : 'none';
+      _timerDisplay.classList.toggle('timer-warning', warning);
+      _timerDisplay.classList.toggle('timer-paused', paused);
+      _timerPlayer.style.display = player ? '' : 'none';
+      _timerTitle.style.display = text ? 'none' : '';
     }
 
     /* ── History modal ── */
-    let _historyText = '';
-    function _openHistory() {
+    let _historyRequest = null;
+    async function _openHistory() {
+      if (_historyRequest) _historyRequest.abort();
+      const request = new AbortController();
+      _historyRequest = request;
       const zoom = parseFloat(document.documentElement.style.zoom) || 1;
       document.getElementById('history-box').style.maxHeight = Math.floor(window.innerHeight / zoom * 0.80) + 'px';
-      document.getElementById('history-text-area').textContent = _historyText || 'No history yet.';
+      const historyText = document.getElementById('history-text-area');
+      historyText.textContent = 'Loading session history…';
       document.getElementById('history-overlay').classList.add('active');
-      // ensure the text area scrolls to the bottom after it's rendered
-      requestAnimationFrame(() => {
-        try {
-          const el = document.getElementById('history-text-area');
-          if (el) el.scrollTop = el.scrollHeight;
-        } catch (e) {}
-      });
+      try {
+        const response = await fetch('/history/download', { signal: request.signal });
+        if (!response.ok) throw new Error('Could not load session history');
+        const text = await response.text();
+        if (request.signal.aborted) return;
+        historyText.textContent = text;
+        historyText.scrollTop = historyText.scrollHeight;
+      } catch (error) {
+        if (!request.signal.aborted) historyText.textContent = 'Could not load session history. Close and reopen to retry.';
+      } finally {
+        if (_historyRequest === request) _historyRequest = null;
+      }
     }
     function _closeHistory() {
+      if (_historyRequest) _historyRequest.abort();
       document.getElementById('history-overlay').classList.remove('active');
     }
     document.getElementById('history-overlay').addEventListener('click', e => {
       if (e.target === document.getElementById('history-overlay')) _closeHistory();
     });
-    socket.on('session_history', data => {
-      _historyText = data.text || '';
-      const dl = document.getElementById('history-dl-btn');
-      if (dl && data.filename) dl.setAttribute('download', data.filename);
-    });
-
     /* ── Previous question display ── */
     function _pqPointsBadge(body) {
       // Append a points badge if we have score data for the current player.
@@ -5555,7 +5593,7 @@ HTML = r"""<!DOCTYPE html>
         if (/\s/.test(newName)) { alert('Name cannot contain spaces.'); return; }
         if (newName.length > 30) { alert('Name is too long (max 30).'); return; }
         _kickCancel();
-        socket.emit('rename_player', { old_name: name, new_name: newName });
+        socket.emit('rename_player', { sid: sid || undefined, old_name: name, new_name: newName });
       };
       document.getElementById('kick-rename-confirm').onclick = _doKickRename;
       document.getElementById('kick-rename-input').onkeydown = e => {
@@ -6245,11 +6283,11 @@ HTML = r"""<!DOCTYPE html>
           btn.style.marginLeft = 'auto';
           if (p.kicked) {
             btn.className = 'pl-remove pl-unban';
-            btn.title = 'Unban player';
+            btn.title = p.ban_id ? 'Unban IP for ' + name.textContent : 'Unban player';
             btn.textContent = '\u21a9';
-            btn.onclick = () => socket.emit('unban_player', { name: p.name });
+            btn.onclick = () => socket.emit('unban_player', p.ban_id ? { ban_id: p.ban_id } : { name: p.name });
             div.appendChild(btn);
-          } else if (!p.host && p.name !== playerName) {
+          } else if (!p.host && (p.sid || p.name !== playerName)) {
             btn.className = 'pl-remove';
             btn.title = 'Manage player';
             btn.textContent = '\u22EE';
@@ -6656,6 +6694,7 @@ HTML = r"""<!DOCTYPE html>
 
     /* ── Playback controller ── */
     let _controllerOpen  = false;
+    let _watchingPlayback = false;
     // Default sub-panels open for fresh browsers (saved prefs still override)
     let _ctrlControlsVisible = true;
     let _ctrlInfoTextVisible = true;
@@ -6789,8 +6828,168 @@ HTML = r"""<!DOCTYPE html>
       _ctrlListPopupClose();
     }
 
+    // "Show on screen": the party game, fixed round, YouTube and lightning round lists can be shown on the main
+    // screen (a TV, or a stream) while they're open, so everyone can choose together; with Show Queue On Screen on,
+    // they start shown. The page sends the entries'
+    // keys in its order, how far down the list is scrolled and which entry the mouse is over; the screen draws the
+    // rest from the PC's own data. Closing or changing the list stops it.
+    const _CTRL_PROJECT_KINDS = {party: 'party', fl: 'fixed', yt: 'youtube', lt: 'lightning'};
+    let _ctrlProjecting = false;
+    let _ctrlProjectKeys = null;      // the open list's keys in order, once it has drawn
+    let _ctrlProjectScrollTimer = null;
+    let _ctrlProjectLastFraction = null;
+    let _ctrlProjectHoverKey = null;      // the hovered entry the screen was last told about...
+    let _ctrlProjectHoverWant = null;     // ...and the one under the mouse now
+    let _ctrlProjectHoverTimer = null;
+    let _ctrlProjectScreenRows = null;    // how many entries the screen fits at once, as the PC last said
+    // Hosting by touch or pen: nothing hovers, so the list is cut to scroll (_ctrlProjectFit). It starts from what
+    // the device mostly uses, then follows what the host last touched the page or moved the mouse with.
+    let _ctrlProjectTouch = !!(window.matchMedia && window.matchMedia('(hover: none)').matches);
+    let _ctrlProjectFitTimer = null;
+
+    function _ctrlProjectFraction() {
+      const list = document.getElementById('ctrl-list-popup-list');
+      const room = list ? list.scrollHeight - list.clientHeight : 0;
+      return room > 0 ? Math.min(1, Math.max(0, list.scrollTop / room)) : 0;
+    }
+
+    function _ctrlProjectSend() {
+      const kind = _CTRL_PROJECT_KINDS[_ctrlListPopupMode];
+      if (!_ctrlProjecting || !kind || !_ctrlProjectKeys) return;
+      _ctrlProjectLastFraction = Math.round(_ctrlProjectFraction() * 1000) / 1000;
+      socket.emit('host_action', {action: 'project_list', on: true, kind: kind, keys: _ctrlProjectKeys,
+                                  fraction: _ctrlProjectLastFraction});
+    }
+
+    // Each list calls this whenever it draws its entries; the TV only needs them again if they changed (it keeps
+    // the QUEUED and PLAYING marks up to date itself).
+    function _ctrlProjectSetKeys(mode, keys) {
+      if (_ctrlListPopupMode !== mode) return;
+      const same = _ctrlProjectKeys && JSON.stringify(_ctrlProjectKeys) === JSON.stringify(keys);
+      _ctrlProjectKeys = keys;
+      if (!same) _ctrlProjectSend();
+      _ctrlProjectFit();
+    }
+
+    // With a mouse, hovering an entry brings it into view on the screen. Touch can't hover, so only scrolling moves
+    // the screen, and a list showing more entries here than the screen does reaches the screen's last ones with a
+    // flick, or not at all if it fits. So on touch, while it's on the screen, the list is cut to about as many
+    // entries as the screen shows: the two show the same stretch, and scrolling here scrolls there alike.
+    function _ctrlProjectFit() {
+      const list = document.getElementById('ctrl-list-popup-list');
+      if (!list) return;
+      const scrolled = list.scrollTop;
+      list.style.maxHeight = '';
+      const rows = _ctrlProjectScreenRows;
+      const whole = Math.max(1, Math.floor(rows || 0));
+      const next = list.querySelectorAll('.ctrl-popup-item')[whole];
+      if (_ctrlProjecting && _ctrlProjectTouch && rows && next && list.clientHeight > 0) {
+        const top = next.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop;
+        const cut = Math.round(top + Math.max(0, rows - whole) * next.offsetHeight);
+        if (cut < list.clientHeight) list.style.maxHeight = cut + 'px';
+      }
+      list.scrollTop = scrolled;
+    }
+
+    function _ctrlProjectPointer(event) {
+      const touch = event.pointerType === 'touch' || event.pointerType === 'pen';
+      if ((!touch && event.pointerType !== 'mouse') || touch === _ctrlProjectTouch) return;
+      _ctrlProjectTouch = touch;
+      // After a tap has had time to land: changing the list's size under a finger would move what it's tapping.
+      clearTimeout(_ctrlProjectFitTimer);
+      _ctrlProjectFitTimer = setTimeout(_ctrlProjectFit, touch ? 700 : 0);
+    }
+    document.addEventListener('pointerdown', _ctrlProjectPointer, true);
+    document.addEventListener('pointermove', _ctrlProjectPointer, true);
+    window.addEventListener('resize', () => { if (_ctrlProjecting) _ctrlProjectFit(); });
+    socket.on('projected_list_rows', data => {
+      const rows = Number(data && data.rows);
+      _ctrlProjectScreenRows = rows > 0 ? rows : null;
+      _ctrlProjectFit();
+    });
+
+    function _ctrlProjectToggle() {
+      if (!_CTRL_PROJECT_KINDS[_ctrlListPopupMode]) return;
+      _ctrlProjecting = !_ctrlProjecting;
+      if (_ctrlProjecting) _ctrlProjectSend();
+      else socket.emit('host_action', {action: 'project_list', on: false});
+      _ctrlProjectRenderButton();
+      _ctrlProjectFit();
+    }
+
+    function _ctrlProjectStop() {
+      if (_ctrlProjecting) socket.emit('host_action', {action: 'project_list', on: false});
+      _ctrlProjecting = false;
+      _ctrlProjectKeys = null;
+      _ctrlProjectLastFraction = null;
+      clearTimeout(_ctrlProjectScrollTimer);
+      _ctrlProjectScrollTimer = null;
+      clearTimeout(_ctrlProjectHoverTimer);
+      _ctrlProjectHoverTimer = null;
+      _ctrlProjectHoverKey = _ctrlProjectHoverWant = null;
+      _ctrlProjectScreenRows = null;
+      _ctrlProjectFit();
+    }
+
+    function _ctrlProjectRenderButton() {
+      const button = document.getElementById('ctrl-list-popup-project');
+      if (!button) return;
+      button.hidden = !_CTRL_PROJECT_KINDS[_ctrlListPopupMode];
+      button.classList.toggle('on', _ctrlProjecting);
+      button.setAttribute('aria-pressed', _ctrlProjecting ? 'true' : 'false');
+      button.textContent = _ctrlProjecting ? 'Hide from screen' : 'Show on screen';
+      button.title = _ctrlProjecting ? 'Stop showing this list on screen' : 'Show this list on screen for everyone';
+    }
+
+    // The screen follows the scrolling, at most every 120 ms (the last position always goes).
+    function _ctrlProjectOnScroll() {
+      if (!_ctrlProjecting || _ctrlProjectScrollTimer) return;
+      _ctrlProjectScrollTimer = setTimeout(() => {
+        _ctrlProjectScrollTimer = null;
+        if (!_ctrlProjecting) return;
+        const fraction = Math.round(_ctrlProjectFraction() * 1000) / 1000;
+        if (fraction === _ctrlProjectLastFraction) return;
+        _ctrlProjectLastFraction = fraction;
+        socket.emit('host_action', {action: 'project_list_scroll', fraction: fraction});
+      }, 120);
+    }
+
+    // Hovering an entry marks it on the screen, which scrolls to keep it in view: so a list short enough to fit
+    // here can still be shown in full there. At most every 100 ms; moving between entries sends no gap.
+    function _ctrlProjectHover(event) {
+      if (!_ctrlProjecting || event.pointerType !== 'mouse') return;
+      const item = event.type === 'pointerleave' ? null : event.target.closest('.ctrl-popup-item');
+      const items = Array.from(document.querySelectorAll('#ctrl-list-popup-list .ctrl-popup-item'));
+      const index = item ? items.indexOf(item) : -1;
+      _ctrlProjectHoverWant = _ctrlProjectKeys && index >= 0 && index < _ctrlProjectKeys.length
+        ? _ctrlProjectKeys[index] : null;
+      if (_ctrlProjectHoverTimer) return;
+      _ctrlProjectHoverTimer = setTimeout(() => {
+        _ctrlProjectHoverTimer = null;
+        if (!_ctrlProjecting || _ctrlProjectHoverWant === _ctrlProjectHoverKey) return;
+        _ctrlProjectHoverKey = _ctrlProjectHoverWant;
+        socket.emit('host_action', {action: 'project_list_hover', key: _ctrlProjectHoverKey});
+      }, 100);
+    }
+
+    // The screen marks the entry the host tapped (a fixed round, while they choose how to play it).
+    function _ctrlProjectPoint(key) {
+      if (_ctrlProjecting) socket.emit('host_action', {action: 'project_list_point', key: key});
+    }
+
+    // A dropped connection ends it on the screen (the PC sees the page go), so show it as off here too.
+    socket.on('disconnect', () => {
+      _ctrlProjecting = false;
+      _ctrlProjectRenderButton();
+      _ctrlProjectFit();
+    });
+
     function _ctrlListPopupOpen(title, mode) {
+      _ctrlProjectStop();
       _ctrlListPopupMode = mode;
+      // Show Queue On Screen: the list goes up as soon as its entries are in (_ctrlProjectSetKeys sends them).
+      _ctrlProjecting = !!(_CTRL_PROJECT_KINDS[mode] && _ctrlCurrentToggles.queue_on_screen);
+      _ctrlProjectRenderButton();
       const overlay = document.getElementById('ctrl-list-popup-overlay');
       const titleEl = document.getElementById('ctrl-list-popup-title');
       const searchRow = document.getElementById('ctrl-list-popup-search-row');
@@ -6804,7 +7003,9 @@ HTML = r"""<!DOCTYPE html>
     }
 
     function _ctrlListPopupClose() {
+      _ctrlProjectStop();
       _ctrlListPopupMode = null;
+      _ctrlProjectRenderButton();
       _ctrlListPopupDownInsideBox = false;
       _ctrlLtListOpen = false;
       _ctrlPartyListOpen = false;
@@ -6987,18 +7188,36 @@ HTML = r"""<!DOCTYPE html>
       }
     });
 
+    function _playbackControlsVisible() {
+      return _controllerOpen && _ctrlControlsVisible && !document.hidden;
+    }
+
+    function _claimHost(password) {
+      _lastClaimPw = password;
+      _watchingPlayback = _playbackControlsVisible();
+      socket.emit('claim_host', { password, watch_playback: _watchingPlayback });
+    }
+
+    function _syncPlaybackWatch() {
+      if (!_isHost || !socket.connected) return;
+      const watching = _playbackControlsVisible();
+      if (watching === _watchingPlayback) return;
+      _watchingPlayback = watching;
+      socket.emit('watch_playback', watching);
+    }
+    document.addEventListener('visibilitychange', _syncPlaybackWatch);
+
     function _toggleController() {
       _controllerOpen = !_controllerOpen;
       document.getElementById('controller-overlay').classList.toggle('active', _controllerOpen);
       document.body.classList.toggle('ctrl-open', _controllerOpen);
       if (_controllerOpen) {
         _ctrlRenderInfo(_currentMetadata);
-        if (_ctrlLengthMs === 0)
-          socket.emit('host_action', { action: 'request_state' });
       } else {
         // Close any open sub-panels when dismissing controller
         if (_ctrlVolOpen) _ctrlToggleVolume();
       }
+      _syncPlaybackWatch();
       _saveSidePanels();
     }
 
@@ -7031,6 +7250,7 @@ HTML = r"""<!DOCTYPE html>
 
       if (_ctrlPlaylistVisible) _plOpen();
       _ctrlSyncSectionArrows();
+      _syncPlaybackWatch();
       requestAnimationFrame(_plTruncateSideways);
     }
 
@@ -7096,6 +7316,7 @@ HTML = r"""<!DOCTYPE html>
       const panel = document.getElementById('ctrl-controls-panel');
       if (panel) panel.style.display = _ctrlControlsVisible ? 'flex' : 'none';
       _ctrlSyncSectionArrows();
+      _syncPlaybackWatch();
       _ctrlSavePanels();
     }
     function _ctrlToggleInfoText() {
@@ -7274,7 +7495,7 @@ HTML = r"""<!DOCTYPE html>
 
     function _scOptimisticPromote(name, delta) {
       const op = _scPlayers.find(p => p.name === name);
-      _scOptimisticUntil = Date.now() + 5000;
+      _scBeginOptimisticUpdate();
       if (op) {
         // Existing player: update score and patch span in-place
         op.score = (op.score || 0) + delta;
@@ -7850,10 +8071,10 @@ HTML = r"""<!DOCTYPE html>
         // Name span (editable for host)
         const nameSpan = document.createElement('span');
         nameSpan.className = 'sc-name-cell';
-        nameSpan.textContent = p.name;
+        nameSpan.textContent = p.name + (gp.dup_index > 1 ? ' (' + gp.dup_index + ')' : '');
         nameSpan.title = p.name + ' (not on scoreboard yet)';
 
-        if (_isHost) {
+        if (!gp.host) {
           const nameInput = document.createElement('input');
           nameInput.className = 'sc-name-input';
           nameInput.style.display = 'none';
@@ -7870,7 +8091,7 @@ HTML = r"""<!DOCTYPE html>
             const v = nameInput.value.trim();
             if (v && v !== p.name) {
               // Ask server to rename the player in the web player list (not the scoreboard sheet)
-              socket.emit('rename_player', { old_name: p.name, new_name: v });
+              socket.emit('rename_player', { sid: gp.sid, old_name: p.name, new_name: v });
               // Optimistic local update for the ghost row only
               try {
                 row.dataset.name = v;
@@ -7916,6 +8137,16 @@ HTML = r"""<!DOCTYPE html>
         row.appendChild(buzzerLockBtn);
         container.appendChild(row);
       });
+    }
+
+    function _scBeginOptimisticUpdate() {
+      _scOptimisticUntil = Date.now() + 5000;
+      clearTimeout(_scScoreSyncTimer);
+      _scScoreSyncTimer = setTimeout(() => {
+        if (_scDeferredScores) _scApplyDeferredScores();
+        else if (_scOptimisticPlayers && socket.connected)
+          socket.emit('host_action', { action: 'get_scores' });
+      }, 5000);
     }
 
     function _scApplyDeferredScores() {
@@ -8014,7 +8245,7 @@ HTML = r"""<!DOCTYPE html>
         menuItem('\u274C  Remove team', '#cc9966', () => _scSetTeamInline(displayName, ''));
       }
       // Player actions (kick/ban/etc.) — only if player is currently connected
-      const _menuConnected = _lastPlayerList.find(lp => !lp.host && lp.name === displayName);
+      const _menuConnected = _lastPlayerList.find(lp => !lp.host && !lp.kicked && lp.name === displayName);
       if (_menuConnected) {
         menuItem('\u26A1  Player actions\u2026', '#ffcc88', () => _kickOptions(_menuConnected));
       }
@@ -8046,7 +8277,7 @@ HTML = r"""<!DOCTYPE html>
       });
       _scRememberTeamName(clean);
       if (_scLastData) _scLastData.players = _scPlayers.map(p => Object.assign({}, p));
-      _scOptimisticUntil = Date.now() + 5000;
+      _scBeginOptimisticUpdate();
       _scOptimisticPlayers = _scPlayers.map(p => Object.assign({}, p));
       _scRender(_scLastData || { players: _scPlayers, delta_buttons: _scDeltaBtns.map(d => d.label).join(',') }, true);
     }
@@ -8132,7 +8363,7 @@ HTML = r"""<!DOCTYPE html>
         op.score = score;
         if (_scLastData) _scLastData.players = _scPlayers.map(p => Object.assign({}, p));
         // No long lock needed — DOM is already correct; let server confirm normally
-        _scOptimisticUntil = Date.now() + 5000;
+        _scBeginOptimisticUpdate();
         _scOptimisticPlayers = _scPlayers.map(p => Object.assign({}, p));
         const container = document.getElementById('sc-players');
         if (container) {
@@ -8147,7 +8378,7 @@ HTML = r"""<!DOCTYPE html>
     function _scRenameInline(oldName, newName) {
       socket.emit('host_action', { action: 'player_rename', old_name: oldName, new_name: newName });
       // Optimistic: update name in DOM immediately
-      _scOptimisticUntil = Date.now() + 5000;
+      _scBeginOptimisticUpdate();
       const op = _scPlayers.find(p => p.name === oldName);
       if (op) {
         op.name = newName;
@@ -8167,7 +8398,7 @@ HTML = r"""<!DOCTYPE html>
     function _scRemove(name) {
       socket.emit('host_action', { action: 'player_remove', name });
       // Optimistic: remove row immediately
-      _scOptimisticUntil = Date.now() + 5000;
+      _scBeginOptimisticUpdate();
       _scPlayers = _scPlayers.filter(p => p.name !== name);
       if (_scLastData) _scLastData.players = _scPlayers.map(p => Object.assign({}, p));
       _scOptimisticPlayers = _scPlayers.map(p => Object.assign({}, p));
@@ -8186,7 +8417,7 @@ HTML = r"""<!DOCTYPE html>
       inp.value = '';
       // Optimistic: immediately add the row
       if (!_scPlayers.find(p => p.name === name)) {
-        _scOptimisticUntil = Date.now() + 5000;
+        _scBeginOptimisticUpdate();
         // Save old _scPlayers so _scRender's sameNames check detects a structural change
         const prevPlayers = _scPlayers.slice();
         _scPlayers.push({ name, score: 0 });
@@ -8204,7 +8435,7 @@ HTML = r"""<!DOCTYPE html>
       // Optimistic: clear immediately without waiting for server round-trip
       _scPlayers = [];
       if (_scLastData) _scLastData.players = [];
-      _scOptimisticUntil = Date.now() + 5000;
+      _scBeginOptimisticUpdate();
       _scOptimisticPlayers = [];
       // Directly wipe DOM — _scRender would no-op (sameNames = both empty)
       const container = document.getElementById('sc-players');
@@ -8298,14 +8529,6 @@ HTML = r"""<!DOCTYPE html>
         socket.emit('host_action', { action: 'get_scores' });
         socket.emit('host_action', { action: 'get_teams' });
       }
-      // Periodic refresh: re-request scores every 2s while scoreboard is open,
-      // but skip if the user has focus inside the scoreboard (editing a field)
-      setInterval(() => {
-        if (!_scViewOpen) return;
-        const sc = document.getElementById('sc-players');
-        if (sc && sc.contains(document.activeElement)) return;
-        socket.emit('host_action', { action: 'get_scores' });
-      }, 2000);
     }
 
     // ── Score history modal ──────────────────────────────────────────────
@@ -8401,6 +8624,7 @@ HTML = r"""<!DOCTYPE html>
       list.innerHTML = '';
       if (!data.videos || !data.videos.length) {
         list.innerHTML = '<div style="padding:8px;color:#556;font-size:0.85em">No videos available</div>';
+        _ctrlProjectSetKeys('yt', []);
         return;
       }
       data.videos.forEach(v => {
@@ -8414,6 +8638,7 @@ HTML = r"""<!DOCTYPE html>
         };
         list.appendChild(el);
       });
+      _ctrlProjectSetKeys('yt', data.videos.map(v => v.id));
     });
 
     function _ctrlEscapeHtml(s) {
@@ -8491,17 +8716,22 @@ HTML = r"""<!DOCTYPE html>
         el.onclick = () => { socket.emit('host_action', {action: 'invoke', id: t.id}); _ctrlListPopupClose(); };
         list.appendChild(el);
       });
+      _ctrlProjectSetKeys('lt', _ctrlLtTypes.map(t => t.mode));
     }
 
     // The party games, alphabetical: tap one to queue it (or, if it's the queued one, to unqueue it).
     const _CTRL_PARTY_GAMES = [
       { key: 'crossover',    label: 'Crossover' },
       { key: 'fake_title',   label: 'Fake Title' },
+      { key: 'fan_art',      label: 'Fan Art' },
+      { key: 'hot_takes',    label: 'Hot Takes' },
       { key: 'higher_lower', label: 'Higher or Lower' },
       { key: 'imposter',     label: 'Imposter' },
       { key: 'majority',     label: 'Majority' },
+      { key: 'safe_bet',     label: 'Safe Bet' },
       { key: 'storyteller',  label: 'Storyteller' },
       { key: 'timeline',     label: 'Timeline' },
+      { key: 'whod_win',     label: 'Who\'d Win?' },
     ];
 
     function _ctrlTogglePartyList() {
@@ -8526,6 +8756,7 @@ HTML = r"""<!DOCTYPE html>
         el.onclick = () => { socket.emit('host_action', {action: 'toggle_' + game.key}); _ctrlListPopupClose(); };
         list.appendChild(el);
       });
+      _ctrlProjectSetKeys('party', _CTRL_PARTY_GAMES.map(game => game.key));
     }
 
     function _ctrlToggleFlList() {
@@ -8546,6 +8777,7 @@ HTML = r"""<!DOCTYPE html>
       list.innerHTML = '';
       if (!data.rounds || !data.rounds.length) {
         list.innerHTML = '<div style="padding:8px;color:#556;font-size:0.85em">No fixed rounds available</div>';
+        _ctrlProjectSetKeys('fl', []);
         return;
       }
       data.rounds.forEach(r => {
@@ -8556,6 +8788,7 @@ HTML = r"""<!DOCTYPE html>
         el.onclick = () => _openFlActionPrompt(r.index, r.name);
         list.appendChild(el);
       });
+      _ctrlProjectSetKeys('fl', data.rounds.map(r => r.index));
     });
 
     function _ctrlToggleSearchRow() {
@@ -10045,16 +10278,20 @@ HTML = r"""<!DOCTYPE html>
         'tgl_vote_skip': !!data.vote_skip,
         'tgl_fullscreen': !!data.autoplay_fullscreen,
         'tgl_always_on_top': !!data.always_on_top,
+        'tgl_queue_screen': !!data.queue_on_screen,
         'lt':      !!data.light_mode,
         'lt_stop': !!(data.light_mode || data.yt_queued || data.fl_queued || data.search_queued || data.fl_active ||
                       data.storyteller_queued || data.storyteller_active || data.timeline_queued || data.timeline_active ||
                       data.imposter_queued || data.imposter_active || data.crossover_queued || data.crossover_active ||
                       data.higher_lower_queued || data.higher_lower_active || data.majority_queued || data.majority_active ||
-                      data.fake_title_queued || data.fake_title_active),
+                      data.fake_title_queued || data.fake_title_active || data.fan_art_queued || data.fan_art_active ||
+                      data.hot_takes_queued || data.hot_takes_active || data.whod_win_queued || data.whod_win_active ||
+                      data.safe_bet_queued || data.safe_bet_active),
         'lt_dice': data.light_mode === 'variety',
         'yt':      !!data.yt_queued,
         'fl':      !!data.fl_queued,
-        'party': ['crossover', 'fake_title', 'higher_lower', 'imposter', 'majority', 'storyteller', 'timeline'].some(
+        'party': ['crossover', 'fake_title', 'fan_art', 'higher_lower', 'hot_takes', 'imposter', 'majority', 'safe_bet',
+                  'storyteller', 'timeline', 'whod_win'].some(
           key => data[key + '_queued'] || data[key + '_active']),
         'storyteller': !!data.storyteller_queued,
         'timeline': !!data.timeline_queued,
@@ -10277,6 +10514,7 @@ HTML = r"""<!DOCTYPE html>
       'difficulty':   { classes: 'ctrl-sect-toggle',                          html: 'Difficulty', title: 'Set playlist difficulty filter' },
       'tgl_fullscreen':{ classes: 'ctrl-toggle-btn ctrl-sect-toggle',          html: 'Fullscreen', title: 'Toggle autoplay fullscreen' },
       'tgl_always_on_top':{ classes: 'ctrl-toggle-btn ctrl-sect-toggle',       html: 'On Top',    title: 'Keep the player window on top of all other windows' },
+      'tgl_queue_screen':{ classes: 'ctrl-toggle-btn ctrl-sect-toggle',        html: 'Queue On Screen', title: 'Show the Lightning, YouTube, Fixed and Party lists on the screen as you open them' },
       'tgl_blind':    { classes: 'ctrl-toggle-btn ctrl-sect-toggle',          html: 'Blind',     title: 'Toggle blind mode' },
       'tgl_peek':     { classes: 'ctrl-toggle-btn ctrl-sect-toggle',          html: 'Reveal',    title: 'Toggle reveal (partial reveal)' },
       'tgl_narrow':   { classes: 'ctrl-toggle-btn ctrl-sect-toggle',          html: '&#x25C0;',  title: 'Reveal less' },
@@ -10399,6 +10637,7 @@ HTML = r"""<!DOCTYPE html>
       'difficulty':   () => { _ctrlCloseExtrasPopup(); _ctrlToggleDiffList(); },
       'tgl_fullscreen':() => socket.emit('host_action',{action:'invoke',id:'fullscreen'}),
       'tgl_always_on_top':() => socket.emit('host_action',{action:'invoke',id:'always_on_top'}),
+      'tgl_queue_screen':() => socket.emit('host_action',{action:'invoke',id:'show_queue_on_screen'}),
       'auto_bonus':   () => { _ctrlCloseExtrasPopup(); _ctrlToggleAutoBonusList(); },
       'auto_reveal':  () => { _ctrlCloseExtrasPopup(); _ctrlOpenAutoRevealModal(); },
     };
@@ -11827,8 +12066,10 @@ HTML = r"""<!DOCTYPE html>
       if (title) title.textContent = name || 'Fixed Lightning Round';
       const overlay = document.getElementById('fl-action-overlay');
       if (overlay) overlay.classList.add('active');
+      _ctrlProjectPoint(index);
     }
     function _closeFlActionPrompt() {
+      if (_flActionIndex !== null) _ctrlProjectPoint(null);
       _flActionIndex = null;
       const overlay = document.getElementById('fl-action-overlay');
       if (overlay) overlay.classList.remove('active');

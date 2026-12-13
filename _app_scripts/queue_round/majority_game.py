@@ -2,7 +2,11 @@
 scores. Each round one player (or the host, every time) picks the prompt from three, or writes one.
 
 With the banned answer on, another player secretly bans an anime instead of answering. Anyone who names it
-scores nothing, and the banner scores for each of them (up to a limit).
+scores nothing, and the banner scores for each of them (up to a limit). The ban gets a moment of its own at the
+end of the reveal, once every group is out.
+
+A round with fewer than two answers is skipped, uncounted: there's no group to win. A picker who lets the clock run
+out gets a prompt picked for them at random, since everyone else can still play it.
 """
 
 from collections import Counter
@@ -17,9 +21,17 @@ BAN_MINIMUM = 5         # players a round needs for the banned answer: the banne
 OFFERS = 3              # prompts the picker chooses from
 PROMPT_LENGTH = 90      # characters in a prompt someone writes
 REVEAL_LEAD = 0.6       # seconds before the first group shows
-REVEAL_STEP = 1.1       # ...then one group after another, smallest first
-REVEAL_MOST = 9.0       # however many groups there are, they've all shown by then
-BAN_STAMP = 1.8         # the red X on the banned anime
+REVEAL_STEP = 2.0       # ...then one group after another, smallest first: each zooms up, then goes into the grid
+REVEAL_MOST = 18.0      # past this many groups, they share this long
+REVEAL_SETTLE = 0.6     # the last one in place, before the ban (or the biggest group lighting up)
+BAN_ASK = 1.2           # the ban: the board dims, "WHAT DID AIKO BAN?"...
+BAN_RISE = 0.45         # ...the banned anime comes up in the middle (out of the grid, if someone named it)...
+BAN_SLAM = 0.4          # ...its red X slams down...
+BAN_CAUGHT = 0.5        # ...then whoever named it is caught, and the banner's points show...
+BAN_HOLD = 1.3
+BAN_BACK = 0.5          # ...and it goes back into the grid, X and all
+BAN_REST = 0.4          # before the biggest group lights up
+BAN_TIME = BAN_ASK + BAN_RISE + BAN_SLAM + BAN_CAUGHT + BAN_HOLD + BAN_BACK + BAN_REST
 RECAP_SECONDS = 6
 
 
@@ -29,7 +41,7 @@ class Settings:
     answer: int = 60        # seconds to name an anime
     result: int = 8         # seconds on the biggest group, with its theme
     host_picks: bool = False    # the host picks every prompt (and still answers, if they're playing)
-    ban: bool = False       # another player secretly bans an anime each round (with 5 or more playing)
+    ban: bool = True        # another player secretly bans an anime each round (with 5 or more playing)
     rounds: int = 0         # the game ends after this many rounds; 0 for no limit
     target: int = 0         # ...or once someone reaches this score; 0 for none
     tiebreak: bool = False  # a tie for the lead at the end plays on, a round at a time, until someone's ahead
@@ -39,14 +51,13 @@ class Settings:
 
 
 def reveal_time(groups, banned):
-    """Seconds the groups take to show, smallest first, and the ban's X after them."""
-    steps = REVEAL_LEAD + min(REVEAL_MOST, REVEAL_STEP * max(0, groups - 1))
-    return steps + REVEAL_STEP + (BAN_STAMP if banned else 0.0)
+    """Seconds the groups take to show, smallest first, and the ban's own moment after them."""
+    return REVEAL_LEAD + groups * group_step(groups) + REVEAL_SETTLE + (BAN_TIME if banned else 0.0)
 
 
 def group_step(groups):
-    """Seconds between one group showing and the next."""
-    return min(REVEAL_STEP, REVEAL_MOST / max(1, groups - 1))
+    """Seconds each group takes: zooming up in the middle of the board, then going into the grid."""
+    return min(REVEAL_STEP, REVEAL_MOST / max(1, groups))
 
 
 def clean_prompt(text):
@@ -60,6 +71,8 @@ def clean_prompt(text):
 class Game(PartyGame):
     MIN_PLAYERS = MIN_PLAYERS
     ROUND_PHASES = ("waiting", "pick", "answer")
+    OPENING_PHASES = ("pick",)
+    TURN_ROLE = ("pick", "picker", "Prompt Picker")
 
     def __init__(self, pool, settings, catalog, *, rng=None):
         super().__init__(settings, rng=rng)
@@ -117,7 +130,7 @@ class Game(PartyGame):
             self.banner = (self._next_after(self.banner, eligible, skip=self.hosts)
                            if self.ban_round(eligible) else None)
         else:
-            self.picker = self._next_after(self.picker, eligible)
+            self.picker = self._scheduled_turn_player = self._next_after(self._scheduled_turn_player, eligible)
             self.banner = self._next_after(self.picker, eligible) if self.ban_round(eligible) else None
         self.offers = self.pool.offer(OFFERS)
         self.prompt, self.written = "", False
@@ -125,7 +138,15 @@ class Game(PartyGame):
         self.caught, self.winners, self.results, self.scored = set(), set(), {}, False
         self.turn += 1
         self._mark_played(eligible)
-        self._set_phase("pick", now, self.settings.pick)
+        self._set_phase("pick", now, setting="pick")
+
+    def _turn_role_players(self):
+        return self.round_players
+
+    def _on_turn_assigned(self, previous):
+        if self.picker == self.banner:
+            eligible = self._active().intersection(self.round_players)
+            self.banner = previous if previous in eligible else self._next_after(self.picker, eligible, skip=(self.picker,))
 
     def answerers(self):
         """Everyone dealt into the round but the banner, in turn order."""
@@ -140,7 +161,7 @@ class Game(PartyGame):
             self.pool.played(prompt)
             self.played_prompts.append(prompt)
         self.status = status
-        self._set_phase("answer", now, self.settings.answer)
+        self._set_phase("answer", now, setting="answer")
 
     def _choose_for_them(self, now, status):
         if self.offers:
@@ -176,7 +197,7 @@ class Game(PartyGame):
             return False
         if self.phase == "pick":
             picking = event.get("host") if self.settings.host_picks else key == self.picker and key in self._active()
-            if not picking:
+            if not picking or event.get("role_revision", self.role_revision) != self.role_revision:
                 return False
             choice = event.get("choice")
             if choice is not None:
@@ -220,7 +241,7 @@ class Game(PartyGame):
             self._reveal(now)
         elif self.phase == "reveal":
             self._score()
-            self._set_phase("result", now, self.settings.result)
+            self._set_phase("result", now, setting="result")
         elif self.phase == "result":
             self._set_phase("recap", now, RECAP_SECONDS)
         elif self.phase == "recap":
@@ -231,8 +252,9 @@ class Game(PartyGame):
 
     def _reveal(self, now):
         """Show the answers grouped by franchise, from the smallest group up."""
-        if not self.answers:
-            self._next_turn(now, "Nobody answered, so on to the next round.")
+        if len(self.answers) < 2:      # no group can form (a ban alone isn't a round)
+            self._skip_turn(now, "Round skipped: nobody answered." if not self.answers
+                            else "Round skipped: only one answer.")
             return
         self._group()
         self.rounds += 1
@@ -276,12 +298,6 @@ class Game(PartyGame):
             if key in self.seats:
                 self._give(key, points)
         self.scored = True
-
-    def _next_turn(self, now, status=""):
-        self.status = status
-        self._set_phase("waiting", now)
-        if not self.paused:     # a paused game deals the next turn once it carries on
-            self._start_turn(now)
 
     def finish(self, now):
         if self.phase == "finished":
@@ -371,7 +387,7 @@ class Game(PartyGame):
                    for player in self.round_players] if playing else []
         answering = [player for player in self.round_players if player in active]
         own = self.answers.get(key)
-        return {
+        view = {
             **self._base_view(now, key),
             "prompt": self.prompt or None,
             "written": self.written,
@@ -410,3 +426,6 @@ class Game(PartyGame):
                       if player in active and phase == "lobby"],
             "standings": self._standings_view(key, Counter(self.results) if phase in ("result", "recap") else None),
         }
+        if phase == "reveal":       # no clock over the reveal: how long it runs would tell how many groups there are
+            view["remaining"] = view["timer_duration"] = None
+        return view

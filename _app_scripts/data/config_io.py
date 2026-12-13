@@ -27,7 +27,8 @@ import _app_scripts.playlists.infinite as infinite
 import _app_scripts.bonus.bonus as bonus
 import _app_scripts.queue_round.lightning_rounds.lightning_settings as lightning_settings
 import _app_scripts.queue_round.lightning_rounds.trivia_round as trivia_round
-from _app_scripts.queue_round import crossover, fake_title, higher_lower, imposter, majority, storyteller, timeline
+from _app_scripts.queue_round import (crossover, fake_title, fan_art, higher_lower, hot_takes, imposter, majority,
+                                      safe_bet, storyteller, timeline, whod_win)
 from core.app_logging import log_exception
 from core.game_state import state
 from core.paths import (
@@ -297,6 +298,10 @@ def save_config():
         "higher_lower_settings": higher_lower.settings_config(),
         "majority_settings": majority.settings_config(),
         "fake_title_settings": fake_title.settings_config(),
+        "fan_art_settings": fan_art.settings_config(),
+        "hot_takes_settings": hot_takes.settings_config(),
+        "whod_win_settings": whod_win.settings_config(),
+        "safe_bet_settings": safe_bet.settings_config(),
         "popout_layout": state.popout.layout if state.popout.layout is not None else [],
         "metadata_last_updated": state.update_timestamps.metadata_last_updated,
         "censors_last_updated": state.update_timestamps.censors_last_updated,
@@ -312,6 +317,7 @@ def save_config():
             "auto_info_start": state.controls.auto_info_start,
             "auto_info_end": state.controls.auto_info_end,
             "vote_skip_enabled": state.controls.vote_skip_enabled,
+            "show_queue_on_screen": state.controls.show_queue_on_screen,
             "auto_refresh_toggle": state.controls.auto_refresh_toggle,
             "disable_shortcuts": state.controls.disable_shortcuts,
             "progress_bar_enabled": state.controls.progress_bar_enabled,
@@ -366,6 +372,10 @@ def load_config():
             higher_lower.load_settings(config.get("higher_lower_settings"))
             majority.load_settings(config.get("majority_settings"))
             fake_title.load_settings(config.get("fake_title_settings"))
+            fan_art.load_settings(config.get("fan_art_settings"))
+            hot_takes.load_settings(config.get("hot_takes_settings"))
+            whod_win.load_settings(config.get("whod_win_settings"))
+            safe_bet.load_settings(config.get("safe_bet_settings"))
             _loaded_playlist = copy.deepcopy(playlist_ops.BLANK_PLAYLIST)
             _saved_playlist = config.get("playlist")
             if isinstance(_saved_playlist, dict):
@@ -470,6 +480,8 @@ def load_config():
                     state.controls.auto_info_end = bool(_t["auto_info_end"])
                 if "vote_skip_enabled" in _t:
                     state.controls.vote_skip_enabled = bool(_t["vote_skip_enabled"])
+                if "show_queue_on_screen" in _t:
+                    state.controls.show_queue_on_screen = bool(_t["show_queue_on_screen"])
                 if "auto_refresh_toggle" in _t:
                     state.controls.auto_refresh_toggle = bool(_t["auto_refresh_toggle"])
                 if "disable_shortcuts" in _t:

@@ -1,7 +1,7 @@
 """The TV board shared by the party games (Storyteller, Timeline), drawn in the lightning-round style.
 
 Text uses the shared osd_text label slots: the header at top centre, the
-countdown at top right, progress at bottom centre and the round number at
+countdown at top right, status at bottom centre and the round number at
 bottom right. Cards are one image overlay at the native OSD size, styled like
 the Characters round (black tiles, white borders, caption strips, Arial Bold).
 The backdrop is a solid ASS fill like the blind screen, one colour per turn.
@@ -16,12 +16,12 @@ import random
 import re
 import time
 
-from PIL import Image, ImageColor, ImageDraw, ImageOps
+from PIL import Image, ImageColor, ImageDraw, ImageFont, ImageOps
 import requests
 
 from core.game_state import state
 from _app_scripts.file import player_colors
-from _app_scripts.playback import osd_text
+from _app_scripts.playback import image_overlay, osd_text, progress_bar
 from _app_scripts.queue_round.party_game import TOKEN_MOVE_TIME, TOKEN_WAIT, token_flight, token_step
 
 
@@ -50,9 +50,14 @@ CAPTION_FILL = (0, 0, 0, 205)
 WHITE = (255, 255, 255, 255)
 MUTED = (255, 255, 255, 150)
 TICK_GREEN = (60, 200, 90, 255)
+LABEL_INK = (255, 255, 255, 190)    # "BY", "VOTES" and the like before name chips
 PANEL_ALPHA = 204         # 80% opaque, like the coming-up and info popups
 IMAGE_ASPECT = 0.7        # cover width / height
 CAPTION_RATIO = 0.2       # caption band height / card width
+# Fonts for text Arial can't draw, like a player's name in Japanese: the first that has every character Arial
+# lacks draws the whole text, at the same size.
+FALLBACK_FONTS = ("C:/Windows/Fonts/YuGothB.ttc", "C:/Windows/Fonts/malgunbd.ttf", "C:/Windows/Fonts/msyhbd.ttc",
+                  "C:/Windows/Fonts/Nirmala.ttc", "C:/Windows/Fonts/seguisym.ttf")
 CARD_ASPECT = 1 / (1 / IMAGE_ASPECT + CAPTION_RATIO)
 
 
@@ -81,11 +86,58 @@ def _fetch_cover(url):
         return None
 
 
-def _font(px):
-    return osd_text._get_ass_font(max(8, int(px)), bold=True)
+_font_files = {}          # (path, px) -> font, or None if the file won't load
+_missing_glyph = {}       # path -> how a character the font hasn't got draws
+_has_glyph = {}           # (path, character) -> whether the font draws it
+
+
+def _font_file(path, px):
+    key = (path, px)
+    if key not in _font_files:
+        try:
+            _font_files[key] = ImageFont.truetype(path, px)
+        except OSError:
+            _font_files[key] = None
+    return _font_files[key]
+
+
+def _glyph(font, char):
+    image = Image.new("L", (font.size * 2, font.size * 2))
+    ImageDraw.Draw(image).text((0, 0), char, font=font, fill=255)
+    return image.tobytes()
+
+
+def _draws(path, char):
+    """Whether the font file has char: a character it hasn't got draws as its missing-glyph box."""
+    key = (path, char)
+    if key not in _has_glyph:
+        font = _font_file(path, 32)
+        if font is not None and path not in _missing_glyph:
+            _missing_glyph[path] = _glyph(font, "\uffff")
+        _has_glyph[key] = font is not None and (char.isspace() or _glyph(font, char) != _missing_glyph[path])
+    return _has_glyph[key]
+
+
+def _for_text(font, text):
+    """font, or the same size of a fallback font when it can't draw all of text."""
+    text = str(text)
+    if font is None or text.isascii() or not getattr(font, "path", None):
+        return font
+    missing = {char for char in text if not _draws(font.path, char)}
+    if not missing:
+        return font
+    for path in FALLBACK_FONTS:
+        if all(_draws(path, char) for char in missing):
+            return _font_file(path, font.size) or font
+    return font
+
+
+def _font(px, text=""):
+    return _for_text(osd_text._get_ass_font(max(8, int(px)), bold=True), text)
 
 
 def _width(font, text):
+    font = _for_text(font, text)
     return font.getlength(text) if font else len(text) * 8
 
 
@@ -105,10 +157,10 @@ def _fit(text, px, min_px, width):
     """Shrink, then ellipsize, so text fits in width; return (font, text)."""
     text = _drawable(text)
     px = int(px)
-    font = _font(px)
+    font = _font(px, text)
     while px > min_px and _width(font, text) > width:
         px -= max(1, px // 12)
-        font = _font(px)
+        font = _font(px, text)
     if _width(font, text) <= width:
         return font, text
     while text and _width(font, text + "…") > width:
@@ -179,6 +231,15 @@ def _panel_colors(inverse=False):
         bg = _rgb(colors.OVERLAY_BACKGROUND_COLOR, (0, 0, 0))
         fg = _rgb(colors.OVERLAY_TEXT_COLOR, (255, 255, 255))
     return (*bg, PANEL_ALPHA), (*fg, 255)
+
+
+def _mid_ink():
+    """The settings' middle colour, between the panels' background and their text: for quieter things on a panel
+    (an empty star, a rule, a line still to come), so they show up whatever colours are set."""
+    background, ink = _panel_colors()
+    blend = tuple(round(back + (front - back) * .6) for back, front in zip(background[:3], ink[:3]))
+    color = getattr(state.colors, "MIDDLE_OVERLAY_BACKGROUND_COLOR", None)
+    return (*(_rgb(color, blend) if color else blend), 255)
 
 
 def _smooth(t):
@@ -267,6 +328,7 @@ class PartyStage:
         option = player._p.force_window
         self.force_window = "yes" if option is True else option or "no"
         player._p.command("set", "force-window", "immediate")
+        progress_bar.clear_progress_bar()
 
     def provide(self, key, image):
         """Hand the board an image made in memory (a censored cover, say) under a "memory:" key, as cards'
@@ -316,6 +378,7 @@ class PartyStage:
 
     def close(self):
         osd_text.set_countdown()
+        progress_bar.clear_progress_bar()
         for name in (self.HEADER, self.INFO, self.TURN):
             osd_text.set_floating_text(name, None)
         osd_text.osd_command("osd-overlay", BACKDROP_OSD_ID, "none", "", 0, 0, 0, "no")
@@ -339,8 +402,8 @@ class PartyStage:
         return False
 
     def _card(self, canvas, x, y, w, h, *, card=None, caption=None, caption_inverse=False, caption_colors=None,
-              subcaption=None, number=None, tag=None, plate=None, plate_colors=None,
-              face_down=False, empty=False, thick=False, fast=False, wrap=0):
+              number=None, tag=None, plate=None, plate_colors=None,
+              face_down=False, empty=False, thick=False, fast=False, wrap=2):
         """A card tile; wrap lets a title too long for one readable line take up to that many lines."""
         draw = ImageDraw.Draw(canvas)
         border = self.border * (2 if thick else 1)
@@ -383,7 +446,7 @@ class PartyStage:
             top = y + h - border - caption_h
             fill, ink = caption_colors or (((255, 255, 255, 235), (0, 0, 0, 255)) if caption_inverse else (CAPTION_FILL, WHITE))
             width = iw - 2 * max(4, border)
-            lines = self._caption_lines(caption, caption_h, width, wrap) if wrap and not subcaption else None
+            lines = self._caption_lines(caption, caption_h, width, wrap) if wrap > 1 else None
             if lines:       # a long title on more lines: the band grows up over the bottom of the cover
                 px, rows = lines
                 line_h = round(px * 1.12)
@@ -392,19 +455,23 @@ class PartyStage:
                 draw.rectangle((x + border, top, x + w - border - 1, y + h - border - 1), fill=fill)
                 first = top + (band - len(rows) * line_h) / 2 + line_h / 2
                 for index, row in enumerate(rows):
-                    draw.text((x + w / 2, first + index * line_h), row, font=_font(px), fill=ink, anchor="mm")
+                    draw.text((x + w / 2, first + index * line_h), row, font=_font(px, row), fill=ink, anchor="mm")
                 draw.rectangle((x, y, x + w - 1, y + h - 1), outline=EMPTY_EDGE if empty else TILE_EDGE, width=border)
                 return
             draw.rectangle((x + border, top, x + w - border - 1, y + h - border - 1), fill=fill)
-            if subcaption:      # owner on top, the anime's title underneath
-                font, text = _fit(caption, caption_h * .42, max(9, caption_h * .26), width)
-                small, sub = _fit(subcaption, caption_h * .28, 8, width)
-                draw.text((x + w / 2, top + caption_h * .36), text, font=font, fill=ink, anchor="mm")
-                draw.text((x + w / 2, top + caption_h * .76), sub, font=small, fill=(*ink[:3], 190), anchor="mm")
-            else:
-                font, text = _fit(caption, caption_h * .5, max(9, caption_h * .28), width)
-                draw.text((x + w / 2, top + caption_h / 2), text, font=font, fill=ink, anchor="mm")
+            font, text = _fit(caption, caption_h * .5, max(9, caption_h * .28), width)
+            draw.text((x + w / 2, top + caption_h / 2), text, font=font, fill=ink, anchor="mm")
         draw.rectangle((x, y, x + w - 1, y + h - 1), outline=EMPTY_EDGE if empty else TILE_EDGE, width=border)
+
+    @staticmethod
+    def _caption_rows(text, px, width, most=2):
+        """(font size, lines) for a line of a caption meant to be px tall: one line if it only has to shrink a little,
+        otherwise up to `most` larger lines (shortened if even that can't fit it)."""
+        lines = PartyStage._caption_lines(text, px * 2, width, most)
+        if lines is not None:
+            return lines
+        font, fitted = _fit(text, px, max(9, px * .56), width)
+        return font.size, [fitted]
 
     @staticmethod
     def _caption_lines(caption, caption_h, width, most=2):
@@ -553,7 +620,7 @@ class PartyStage:
         draw.text(((x0 + x1) / 2, (y0 + y1) / 2), text, font=font, fill=MUTED, anchor="mm")
 
     def _draw_ballots(self, canvas, ballots):
-        """Voting: a token per voter under the cards, coloured once they've voted (not showing what for)."""
+        """Draw one token per player, filled with their colour once they've submitted."""
         draw = ImageDraw.Draw(canvas)
         for name, voted, rect in self._ballot_layout(ballots):
             if voted:
@@ -601,11 +668,79 @@ class PartyStage:
         text = label or name
         if width is not None:
             text = _fit(text, font.size, font.size, width - 2 * pad)[1]
+        font = _for_text(font, text)
         chip_w = round(_width(font, text)) + 2 * pad
         half = round(font.size * .62)
         draw.rectangle((x, round(mid - half), x + chip_w, round(mid + half)), fill=background)
         draw.text((x + pad, mid), text, font=font, fill=text_color, anchor="lm")
         return chip_w
+
+    def _tag(self, draw, text, box, fill):
+        """A label on a colour of its own at the left of the box (drawn unless draw is None); returns its width."""
+        x0, y0, x1, y1 = box
+        chip_h = round((y1 - y0) * .8)
+        font, text = _fit(text, max(8, round(chip_h / 1.5)), 8, x1 - x0)
+        width = round(_width(font, text)) + font.size
+        if draw is not None:
+            mid = (y0 + y1) / 2
+            draw.rectangle((x0, round(mid - chip_h / 2), x0 + width, round(mid + chip_h / 2)), fill=fill)
+            draw.text((x0 + width / 2, mid), text, font=font, fill=(0, 0, 0, 255), anchor="mm")
+        return width
+
+    def _chip_layout(self, label, chips, box):
+        """How a small label and name chips fit on one line in the box. Names squeeze (shortened) to fit; a crowd
+        gets coloured squares with initials, like a crowded card's votes; and past that, "+N" for the rest."""
+        x0, y0, x1, y1 = box
+        chip_h = round((y1 - y0) * .8)
+        px = max(8, round(chip_h / 1.5))
+        gap = max(2, round(px * .35))
+        label_font = _font(max(8, round(px * .8)))
+        if not chips:           # just the label ("NOBODY PICKED IT"), shrunk to fit a narrow box
+            label_font, label = _fit(label, label_font.size, 8, max(1, x1 - x0))
+            label_w = min(x1 - x0, round(_width(label_font, label)))
+            return {"label": label, "label_font": label_font, "label_w": label_w, "shown": [], "gap": gap,
+                    "chip_h": chip_h, "crowded": False, "total": label_w}
+        label_w = round(_width(label_font, label)) + gap * 2
+        font = _font(px)
+        room = x1 - x0 - label_w
+
+        def span(chip_widths):
+            return sum(chip_widths) + gap * max(0, len(chip_widths) - 1)
+
+        widths = [round(_width(font, text)) + px for _name, text in chips]
+        crowded = False
+        if span(widths) > room:
+            each = max(round(px * 2.6), (room - gap * (len(chips) - 1)) // len(chips))
+            widths = [min(chip_w, each) for chip_w in widths]
+        if span(widths) > room:
+            crowded = True
+            chips = [(name, name[:1]) for name, _text in chips]
+            widths = [round(chip_h * .8)] * len(chips)
+            gap = max(2, round(gap * .6))
+        shown = list(zip(chips, widths))
+        if span(widths) > room:
+            for keep in range(len(chips) - 1, -1, -1):
+                extra = f"+{len(chips) - keep}"
+                extra_w = round(_width(font, extra)) + px
+                if span(widths[:keep] + [extra_w]) <= room:
+                    break
+            shown = list(zip(chips[:keep], widths[:keep])) + [((None, extra), extra_w)]
+        return {"label": label, "label_font": label_font, "label_w": label_w, "shown": shown, "gap": gap,
+                "chip_h": chip_h, "crowded": crowded,
+                "total": min(x1 - x0, label_w + span([chip_w for _chip, chip_w in shown]))}
+
+    def _chip_group(self, draw, layout, box, align, label_ink=LABEL_INK):
+        """Draw a _chip_layout in the box, left- or right-aligned; returns the width used."""
+        x0, y0, x1, y1 = box
+        mid = (y0 + y1) / 2
+        chip_h, gap = layout["chip_h"], layout["gap"]
+        x = x0 if align == "left" else max(x0, x1 - layout["total"])
+        draw.text((x, mid), layout["label"], font=layout["label_font"], fill=label_ink, anchor="lm")
+        x += layout["label_w"]
+        for (name, text), chip_w in layout["shown"]:
+            self._token_chip(draw, (x, round(mid - chip_h / 2), x + chip_w, round(mid + chip_h / 2)), name, text)
+            x += chip_w + gap
+        return layout["total"]
 
     def _frame(self, draw, x, y, w, h, color):
         """A coloured frame just outside a card, to pick it out."""
@@ -854,6 +989,7 @@ class PartyStage:
 
     def render(self, view, now, revision):
         w, h = self.player.get_osd_size()
+        progress_bar.update_party_progress_bar(view["remaining"], view.get("timer_duration"), (w, h))
         if w < 200 or h < 150:
             return
         self.modifier = min(w / 2560, h / 1440)
@@ -870,6 +1006,11 @@ class PartyStage:
 
         osd_text.set_countdown(countdown_text(view))
         header, info = self.header_text(view), self.info_text(view)
+        if view["phase"] == "finished" and view.get("up_next"):     # a party game queued after this one
+            info = f"UP NEXT: {view['up_next'].upper()}"
+        elif view.get("skipped") and not view["paused"]:     # why the last round was skipped, as the next one opens
+            note = view["skipped"].rstrip(".").upper()
+            info = f"{note} · {info}" if info else note
         osd_text.set_floating_text(self.HEADER, header, position="top center", size=LABEL_SIZE,
                                    width_max=HEADER_WIDTH, wrap=True)
         osd_text.set_floating_text(self.INFO, info, position="bottom center", size=LABEL_SIZE, width_max=INFO_WIDTH)
@@ -887,6 +1028,8 @@ class PartyStage:
 
         top = osd_text.measure_floating_text(header, LABEL_SIZE, HEADER_WIDTH, True, osd_size=(w, h))
         label = osd_text.measure_floating_text(info or turn, LABEL_SIZE, INFO_WIDTH, osd_size=(w, h))
+        if info or turn:    # a long label shrinks to fit: keep a full line's room, so the board doesn't jump with it
+            label = max(label, osd_text.measure_floating_text("#1", LABEL_SIZE, INFO_WIDTH, osd_size=(w, h)))
         bottom = max(label, self._reserved_bottom(view, h))
         gap = round(h * .035)
         side = round(w * (1 - SAFE_WIDTH) / 2)
@@ -900,7 +1043,7 @@ class PartyStage:
         if self.zoom:
             self._draw_zoom(canvas, w, h)
         if self.overlay is None:
-            self.overlay = self.player._p.create_image_overlay()
+            self.overlay = image_overlay.Overlay(self.player._p)     # premultiplied, so see-through stays see-through
         self.overlay.update(canvas)
 
 

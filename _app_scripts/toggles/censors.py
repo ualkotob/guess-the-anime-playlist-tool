@@ -430,13 +430,13 @@ def get_file_censors(filename):
     filenames = [filename, filename.replace(".mp4", ".webm")]
     for f in filenames:
         file_censors = censor_list.get(f)
-        if not file_censors:
-            for c_list in other_censor_lists:
-                other_file_censors = c_list.get(f)
-                if other_file_censors:
-                    return other_file_censors
-        else:
+        # An empty saved list overrides imported and shared censors for this file.
+        if file_censors is not None:
             return file_censors
+        for c_list in other_censor_lists:
+            other_file_censors = c_list.get(f)
+            if other_file_censors:
+                return other_file_censors
     if censors_across_theme_files:
         return _get_shared_theme_censors(theme_entry)
     return []
@@ -1447,7 +1447,11 @@ def get_censor_sources(exclude_filename=None):
     sources = {}
     for source_list in (censor_list, *other_censor_lists):
         for source_filename, source_censors in source_list.items():
-            if source_filename == exclude_filename or not source_censors:
+            if (
+                source_filename == exclude_filename
+                or not source_censors
+                or censor_list.get(source_filename) == []
+            ):
                 continue
             sources.setdefault(source_filename, source_censors)
     return sources

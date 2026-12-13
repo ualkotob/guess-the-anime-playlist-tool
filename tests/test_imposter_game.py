@@ -78,7 +78,7 @@ def test_the_imposter_is_picked_at_random_every_round():
         picked.append(game.imposter)
         assert not game.clues
         game.advance(now)                 # no clues: skip to a new grid
-        assert game.status == "Skipped to a new grid."
+        assert game.view(now)["skipped"] == "Round skipped: nobody gave a clue."
     counts = Counter(picked)
     assert set(counts) == set(names)
     assert any(a == b for a, b in zip(picked, picked[1:]))      # nothing stops the same player twice in a row
@@ -204,5 +204,111 @@ def test_next_with_clues_in_moves_on_rather_than_skipping():
     game, _names = make_game()
     turn = game.turn
     assert act(game, game.round_players[0], 1, clue="Sunset")
+    assert act(game, game.round_players[1], 1, clue="Ocean")
     game.advance(2)
     assert game.phase == "reveal" and game.turn == turn
+
+
+def test_a_round_with_one_clue_or_one_vote_is_skipped():
+    game, _names = make_game()
+    turn = game.turn
+    assert act(game, game.round_players[0], 1, clue="Sunset")
+    game.advance(2)                       # nothing to compare one clue with
+    assert game.phase == "clue" and game.turn == turn + 1 and game.rounds == 0
+    assert game.view(2)["skipped"] == "Round skipped: only one clue."
+    to_vote(game, 3)
+    assert game.view(3)["skipped"] == ""
+    voter, suspect = game.round_players[:2]
+    assert act(game, voter, 4, seat=seat(game, suspect))
+    game.advance(5)                       # one vote can't accuse anyone, or let the imposter slip by unseen
+    assert game.phase == "clue" and game.rounds == 0 and game.results == {}
+    assert game.view(5)["skipped"] == "Round skipped: only one vote."
+    to_vote(game, 6)
+    game.advance(7)
+    assert game.view(7)["skipped"] == "Round skipped: nobody voted."
+
+
+# ── the board ────────────────────────────────────────────────────────────
+def make_stage(monkeypatch, size=(1920, 1080)):
+    from types import SimpleNamespace
+    from PIL import Image
+    from _app_scripts.playback import osd_text
+    from _app_scripts.queue_round import party_stage
+    from _app_scripts.queue_round.imposter_stage import Stage
+
+    labels = {}
+    monkeypatch.setattr(osd_text, "set_countdown", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(osd_text, "set_floating_text", lambda name, value, **_kwargs: labels.__setitem__(name, value))
+    monkeypatch.setattr(osd_text, "osd_command", lambda *_args: None)
+    monkeypatch.setattr(party_stage, "_fetch_cover", lambda _url: party_stage.Art(Image.new("RGBA", (70, 100), "red")))
+    frames = []
+    from mpv_fake import Player as FakeMpv
+    backend = FakeMpv(frames)
+    return Stage(SimpleNamespace(_p=backend, get_osd_size=lambda: size)), frames, labels
+
+
+def to_verdict(game):
+    """Everyone but the Imposter votes for them; the Imposter votes for someone else. Returns at the verdict."""
+    to_vote(game, 1)
+    other = next(key for key in game.round_players if key != game.imposter)
+    for key in game.round_players:
+        assert act(game, key, 2, seat=seat(game, other if key == game.imposter else game.imposter))
+    game.advance(game.deadline)
+    assert game.phase == "verdict"
+
+
+def panels_while_pumped(monkeypatch, stage, game, start, seconds):
+    """Pump the board like the session (every 65 ms) once its covers are in; every centre message painted, as
+    (how far it had grown in, its lines)."""
+    stage.render(game.view(start), start, 1)
+    for job in list(stage.art.values()):
+        job.result()
+    painted = []
+    monkeypatch.setattr(stage, "_center_panel",
+                        lambda _canvas, _view, _layout, lines, appear=1.0: painted.append((appear, lines)))
+    for step in range(round(seconds / .065) + 1):
+        stage.render(game.view(start + step * .065), start + step * .065, 1)
+    return painted
+
+
+def test_the_accusation_paints_again_once_its_words_are_in(monkeypatch):
+    """"Aiko is…" grows in, and its words only show most of the way there: painted once at the start and never
+    again, the TV held an empty dark panel over the grid."""
+    from _app_scripts.queue_round.imposter_game import ACCUSE_SECONDS
+    game, _names = make_game(4)
+    to_verdict(game)
+    game.advance(game.deadline)
+    assert game.verdict_stage == "accuse"
+    stage, _frames, _labels = make_stage(monkeypatch)
+    painted = panels_while_pumped(monkeypatch, stage, game, game.deadline - ACCUSE_SECONDS, 1.0)
+    assert painted and painted[-1][0] >= 1 and painted[0][0] < 1
+
+
+def test_a_caught_imposter_is_told_on_the_tv_they_get_a_last_guess(monkeypatch):
+    from _app_scripts.queue_round.imposter_stage import GUESS_PANEL
+    game, names = make_game(4)
+    to_verdict(game)
+    while game.phase == "verdict":
+        game.advance(game.deadline)
+    assert game.phase == "guess" and game.remaining(game.deadline - Settings().guess) == 30
+    stage, _frames, labels = make_stage(monkeypatch)
+    start = game.deadline - game.settings.guess
+    painted = panels_while_pumped(monkeypatch, stage, game, start, GUESS_PANEL + 1)
+    shown = [lines for appear, lines in painted if appear >= 1]
+    assert shown and shown[0][0] == ("chip", names[game.imposter]) and shown[0][1][0] == "gets one last guess!"
+    assert "player page" in shown[0][2][0] and "+2 PTS" in shown[0][2][0]
+    assert labels[stage.INFO] == f"LAST GUESS: {names[game.imposter]}"
+    painted.clear()
+    stage.render(game.view(start + GUESS_PANEL + 2), start + GUESS_PANEL + 2, 1)
+    assert not painted          # then the grid, for everyone to guess along
+
+
+def test_the_last_guess_gets_30_seconds_and_the_old_default_moves_up():
+    from _app_scripts.queue_round import imposter
+    try:
+        imposter.load_settings({"guess": 20, "version": 1})     # the old default
+        assert imposter.settings_config()["guess"] == 30
+        imposter.load_settings({"guess": 20, "version": 2})     # picked since
+        assert imposter.settings_config()["guess"] == 20
+    finally:
+        imposter.load_settings({})

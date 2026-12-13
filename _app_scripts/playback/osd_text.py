@@ -2,8 +2,9 @@
 
 from core.game_state import state
 
-# name -> allocated osd-overlay ID (60-79); permanent for the app lifetime
+# name -> osd-overlay ID (60-79) while the label is up; clearing a label frees its ID for another name
 _floating_text_osd_alloc = {}
+FLOATING_OSD_IDS = range(60, 80)
 
 # PIL font caches for accurate ASS text-width measurement.
 _ass_font_cache = {}
@@ -172,13 +173,16 @@ def _get_ass_font(fs, bold=True, narrow=False):
 
 
 def _get_floating_osd_id(name):
-    """Return a stable osd-overlay ID for this name, allocating one from 60-79 if needed."""
-    if name not in _floating_text_osd_alloc:
-        next_id = 60 + len(_floating_text_osd_alloc)
-        if next_id > 79:
-            raise RuntimeError("Too many floating text OSD slots (max 20)")
-        _floating_text_osd_alloc[name] = next_id
-    return _floating_text_osd_alloc[name]
+    """The osd-overlay ID (60-79) this label is drawn with, taking the lowest free one if it has none; None if
+    all 20 are taken. Labels give theirs back when cleared, so names that come and go (every party game has
+    its own) don't use them up over a long session."""
+    osd_id = _floating_text_osd_alloc.get(name)
+    if osd_id is None:
+        taken = set(_floating_text_osd_alloc.values())
+        osd_id = next((candidate for candidate in FLOATING_OSD_IDS if candidate not in taken), None)
+        if osd_id is not None:
+            _floating_text_osd_alloc[name] = osd_id
+    return osd_id
 
 
 def _color_str_to_ass_bgr(color_str):
@@ -189,6 +193,11 @@ def _color_str_to_ass_bgr(color_str):
     except Exception:
         r, g, b = 255, 255, 255
     return f"{b:02X}{g:02X}{r:02X}"
+
+
+def _measured(text):
+    """Text as libass lays it out, for measuring with PIL: a hard space (\\h) is a space."""
+    return text.replace("\\h", " ")
 
 
 def _ass_wrap_text(text, fs, max_w, bold=True):
@@ -204,9 +213,9 @@ def _ass_wrap_text(text, fs, max_w, bold=True):
         sp_w = fnt.getsize(" ")[0] if fnt else round(fs * 0.25)
     for word in words:
         try:
-            word_w = round(fnt.getlength(word)) if fnt else round(len(word) * fs * 0.52)
+            word_w = round(fnt.getlength(_measured(word))) if fnt else round(len(_measured(word)) * fs * 0.52)
         except AttributeError:
-            word_w = fnt.getsize(word)[0] if fnt else round(len(word) * fs * 0.52)
+            word_w = fnt.getsize(_measured(word))[0] if fnt else round(len(_measured(word)) * fs * 0.52)
         gap = sp_w if current_words else 0
         if current_words and current_w + gap + word_w > max_w:
             lines.append(" ".join(current_words))
@@ -240,13 +249,13 @@ def _fit_floating_text(text, osd_w, osd_h, size, width_max, wrap):
             try:
                 widths = []
                 for line in lines:
-                    bbox = font.getbbox(line or " ")
+                    bbox = font.getbbox(_measured(line) or " ")
                     widths.append(bbox[2] - bbox[0])
                 tw = max(widths, default=f)
             except AttributeError:
-                tw = max((font.getsize(line or " ")[0] for line in lines), default=f)
+                tw = max((font.getsize(_measured(line) or " ")[0] for line in lines), default=f)
         else:
-            max_line_len = max(len(line) for line in lines)
+            max_line_len = max(len(_measured(line)) for line in lines)
             tw = round(max_line_len * f * 0.52)
         th = round(len(lines) * f * (1.2 if wrap else 1.0))
         return tw, th, lines
@@ -283,6 +292,7 @@ def set_floating_text(name, value, position="top right", size=80, width_max=0.7,
 
     if is_empty:
         _floating_render_state.pop(name, None)
+        _floating_text_osd_alloc.pop(name, None)
         if name in floating_windows:
             osd_id = floating_windows.pop(name)
             try:
@@ -299,6 +309,11 @@ def set_floating_text(name, value, position="top right", size=80, width_max=0.7,
         return
 
     osd_id = _get_floating_osd_id(name)
+    if osd_id is None:          # every label slot is up: skip this one rather than fail whatever is drawing
+        from core.app_logging import get_logger
+
+        get_logger().warning("No floating text slot free for %r (in use: %s)", name, sorted(_floating_text_osd_alloc))
+        return
     floating_windows[name] = osd_id
 
     text = str(value)

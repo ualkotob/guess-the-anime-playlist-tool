@@ -48,6 +48,23 @@ def to_answer(game, picks, now=5):
     assert game.phase == "answer" and game.answer_stage == "second"
 
 
+def test_host_hands_off_the_clue_and_deals_fresh_pair_offers():
+    game, names = make_game()
+    previous, _, replacement, _ = names
+    original_pairs = game.pairs.copy()
+    game.synchronize_players({**names, "late": "New Player"}, 1)
+    request = {"game": game.id, "turn": game.turn, "phase": "clue", "role_revision": 0, "seat": 2}
+    assert not game.assign_turn({**request, "seat": 4}, 2)
+    assert game.assign_turn(request, 2)
+    assert game.pairs != original_pairs
+    assert not game.view(2, previous)["pairs"]
+    assert game.view(2, replacement)["pairs"] == list(map(list, game.pairs))
+    card = game.pairs[0][0]
+    assert not act(game, replacement, 3, card=card, clue="Linked", role_revision=0)
+    assert act(game, replacement, 3, card=card, clue="Linked", role_revision=1)
+    assert game.turn_assignment(3) is None and game.view(3, previous)["can_guess"]
+
+
 def test_a_turn_deals_a_mostly_well_known_grid_and_offers_the_clue_giver_three_pairs():
     game, names = make_game()
     assert game.phase == "clue" and game.remaining(0) == Settings().clue == 120
@@ -174,8 +191,21 @@ def test_no_clue_moves_on_with_a_new_grid():
     game, _names = make_game()
     before = list(game.grid)
     game.advance(5)                 # time's up (or the host's Next) with no clue
-    assert game.phase == "clue" and game.giver == "seat1" and game.status == "No clue, so a new grid."
+    assert game.phase == "clue" and game.giver == "seat1"
+    assert game.view(5)["skipped"] == "Round skipped: Player 0 didn’t give a clue, so a new grid."
     assert game.grid != before and game.rounds == 0 and game.fresh == set()
+
+
+def test_a_clue_nobody_picks_for_is_skipped_and_the_pair_stays_a_secret():
+    game, _names = make_game()
+    pair = give_clue(game)
+    grid = list(game.grid)
+    game.advance(5)
+    assert game.phase == "clue" and game.giver == "seat1" and game.rounds == 0 and game.results == {}
+    assert game.grid == grid and set(pair) <= set(game.grid)
+    assert game.view(5)["skipped"] == "Round skipped: nobody picked."
+    give_clue(game, now=6)
+    assert game.view(6)["skipped"] == ""
 
 
 def test_a_clue_giver_sitting_out_passes_the_clue_on():
@@ -183,7 +213,7 @@ def test_a_clue_giver_sitting_out_passes_the_clue_on():
     grid = list(game.grid)
     game.sit_out("seat0", True, 2)
     assert game.phase == "clue" and game.giver == "seat1" and game.grid == grid
-    assert game.status == "The Clue Giver sat out."
+    assert game.skip_note == "Round skipped: the Clue Giver sat out."
 
 
 def test_two_players_can_play_and_a_paused_clue_keeps_the_full_guess_clock():

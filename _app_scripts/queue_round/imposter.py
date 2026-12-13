@@ -120,7 +120,8 @@ class Session(PartySession):
 
 POINTS = "Points:"
 MODE = PartyMode(
-    key="imposter", title=TITLE, settings=Settings, version=1, old_defaults={},
+    key="imposter", title=TITLE, settings=Settings, version=2,
+    old_defaults={"guess": {1: 20}},    # 2: a caught Imposter's last guess went from 20 seconds to 30
     labels={"clue": "Write a clue (seconds)", "vote": "Discuss and vote (seconds)",
             "guess": "A caught Imposter's last guess (seconds)", "rounds": "Rounds per game (0 for no limit)",
             "target": "Target score (0 for none)", "tiebreak": "Tie for the lead: play on until someone's ahead",

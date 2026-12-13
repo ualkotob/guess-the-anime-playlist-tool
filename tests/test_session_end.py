@@ -1,4 +1,5 @@
 import copy
+from types import SimpleNamespace
 
 import pytest
 
@@ -23,6 +24,34 @@ class _Font:
         del mode
         from PIL import ImageFont
         return ImageFont.load_default().getmask(text)
+
+
+def test_end_screen_holds_standings_when_party_autoplay_already_requested_the_playlist(monkeypatch):
+    from _app_scripts.playlists import infinite
+    from _app_scripts.queue_round import storyteller
+    from _app_scripts.queue_round.party_session import PartyMode
+    from _app_scripts.search import search
+
+    mode = storyteller.MODE
+    session = storyteller.Session.__new__(storyteller.Session)
+    session.next_index = 0
+    session.resuming = False
+    monkeypatch.setattr(PartyMode, "registry", [mode])
+    monkeypatch.setattr(mode, "_session", session)
+    monkeypatch.setattr(mode, "_queued", None)
+    monkeypatch.setattr(search, "search_queue", None)
+    monkeypatch.setattr(session_end.state.playback, "youtube_queue", None)
+    monkeypatch.setattr(session_end.state.lightning, "fixed_lightning_queue", None)
+    monkeypatch.setattr(session_end.state.metadata, "playlist", {"playlist": [], "infinite": True})
+    monkeypatch.setattr(session_end.state.controls, "autoplay_toggle", 0)
+    callbacks = []
+    monkeypatch.setattr(infinite, "_promote_or_generate_next", lambda *, on_ready: callbacks.append(on_ready))
+
+    mode.resume_playback(automatic=True)
+    assert session.resuming
+    monkeypatch.setattr(session_end, "end_message_window", True)
+    callbacks.pop()()
+    assert mode.active() and not session.resuming
 
 
 @pytest.fixture
@@ -139,8 +168,94 @@ def test_end_message_falls_back_when_emoji_font_is_unavailable(monkeypatch, end_
     assert session_end._end_msg_build_canvas(0) is not None
 
 
+@pytest.mark.parametrize("inverted", [False, True])
+def test_party_rows_reflow_as_info_popup_changes(monkeypatch, end_screen, inverted):
+    popup = session_end.information_popup
+    player = session_end.state.widgets.player._p
+    osd_size = (player.osd_width, player.osd_height)
+    callbacks = []
+    frames = []
+    drawn = []
+    now = 0
+
+    monkeypatch.setattr(session_end.state.widgets.root, "after", lambda delay, callback: callbacks.append(callback), raising=False)
+    monkeypatch.setattr(player, "create_image_overlay", lambda: SimpleNamespace(update=frames.append), raising=False)
+    monkeypatch.setattr(session_end, "time", SimpleNamespace(perf_counter=lambda: now, daylight=0, tzname=("EST",)))
+    monkeypatch.setattr(session_end, "end_message_window", True)
+    monkeypatch.setattr(session_end, "_end_msg_img_overlay", None)
+    monkeypatch.setattr(session_end, "_end_msg_anim_after", None)
+    monkeypatch.setattr(session_end.state.config, "inverted_positions", inverted)
+    monkeypatch.setattr(session_end.state.config, "end_session_txt", "THANKS\nFOR\nPLAYING\nWITH\nUS!")
+    monkeypatch.setattr(session_end.osd_text, "_get_ass_font", lambda *args, **kwargs: _Font())
+    monkeypatch.setattr(session_end.ImageDraw.ImageDraw, "text", lambda draw, xy, text, **kwargs: drawn.append(text))
+    monkeypatch.setattr(popup, "_title_popup_layout", None)
+    monkeypatch.setattr(popup, "_osd_command", lambda *args: None)
+    summary = session_end.session_stats.get_session_summary_counts()
+    summary.update(
+        lightning_count=3, fixed_playlist_count=2, youtube_count=1,
+        party_counts={"Storyteller": 1, "Timeline": 3, "Higher or Lower": 2, "Fake Title": 4, "Majority": 0},
+    )
+    monkeypatch.setattr(session_end.session_stats, "get_session_summary_counts", lambda: summary)
+
+    def party_rows():
+        return [text for text in drawn if text.endswith((" ROUND", " ROUNDS")) and "LIGHTNING" not in text]
+
+    detailed_rows = ["1 STORYTELLER ROUND", "3 TIMELINE ROUNDS", "2 HIGHER OR LOWER ROUNDS", "4 FAKE TITLE ROUNDS"]
+    session_end._end_msg_slide_in()
+    assert party_rows() == detailed_rows
+    now = 16
+    callbacks.pop(0)()
+    full_bounds = frames[-1].getbbox()
+
+    # The short title popup fits alongside the card, even with no vertical room to spare.
+    drawn.clear()
+    popup._draw_title_popup_osd("", "Anime title", "", "black", "white")
+    callbacks.pop(0)()
+    assert party_rows() == detailed_rows
+    assert frames[-1].getbbox() == full_bounds
+
+    # Wide, multi-line details leave less room above the popup than the full card needs.
+    drawn.clear()
+    details = "\n".join(["Studio | Source | Genres | " * 4] * 3)
+    popup._draw_title_popup_osd("Track", "Anime title", details, "black", "white")
+    callbacks.pop(0)()
+    assert party_rows() == ["10 PARTY GAME ROUNDS"]
+    assert "1 YOUTUBE VIDEO" in drawn
+    popup_top = popup.get_title_popup_bounds(osd_size)[1]
+    assert frames[-1].getbbox()[3] <= popup_top < full_bounds[3]
+
+    drawn.clear()
+    popup._hide_title_popup_osd()
+    callbacks.pop(0)()
+    assert party_rows() == detailed_rows
+    assert frames[-1].getbbox() == full_bounds
+
+
 def _theme(filename, **extra):
     return {"type": "theme", "filename": filename, **extra}
+
+
+@pytest.mark.parametrize("theme_count", [2, 3])
+def test_most_played_stats_require_three_distinct_themes(monkeypatch, theme_count):
+    stats = session_end.session_stats
+    entries = [
+        _theme(f"OP{index}.webm", id=1, slug=f"OP{index}", title="Example series", timestamp="2026-12-10 20:00:00")
+        for index in range(1, theme_count + 1)
+    ]
+    metadata = {
+        "series": ["Example series"],
+        "songs": [{"slug": entry["slug"], "artist": ["Example artist", "Example artist"]} for entry in entries],
+    }
+    monkeypatch.setattr(stats.metadata_fetch, "get_metadata", lambda filename: metadata)
+    # Replaying a theme contributes no additional distinct themes.
+    entries.extend([entries[0], entries[0]])
+    lines = stats.generate_session_stats(entries)
+    if theme_count == 3:
+        assert "Most Played Series: Example series (3)" in lines
+        assert "Most Played Artist:" in lines
+        assert "Example artist (3)" in lines
+    else:
+        assert not any(line.startswith("Most Played") for line in lines)
 
 
 @pytest.fixture

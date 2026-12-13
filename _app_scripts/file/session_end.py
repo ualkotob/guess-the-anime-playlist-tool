@@ -9,6 +9,7 @@ from functools import lru_cache
 from PIL import Image, ImageDraw, ImageFont
 
 from _app_scripts.file import session_stats
+from _app_scripts.information import information_popup
 from core.app_logging import log_exception
 from core.game_state import state
 import _app_scripts.file.metadata.metadata_display as metadata_display
@@ -73,7 +74,10 @@ def _end_message_text_runs(text, font, size, with_emoji=False):
 # ---------------------------------------------------------------------------
 def end_session():
     if not end_message_window:
+        from _app_scripts.queue_round import party
+
         state.controls.video_stopped = True
+        party.end_after_round()
     else:
         state.controls.video_stopped = False
     toggle_end_message()
@@ -137,19 +141,25 @@ def _get_first_time_plays():
     )
 
 
-def _end_msg_build_canvas(y_top):
-    """Build a full OSD RGBA canvas with the end-session stats box at y_top."""
-    player = state.widgets.player
-    root = state.widgets.root
+def _get_end_msg_layout():
     try:
-        osd_w = int(player._p.osd_width  or 0)
-        osd_h = int(player._p.osd_height or 0)
+        osd_size = osd_text.get_osd_size()
     except Exception:
         return None
-    if not osd_w or not osd_h:
+    if not all(osd_size):
         return None
+    return osd_size, information_popup.get_title_popup_bounds(osd_size), state.config.inverted_positions
 
+
+def _end_msg_build_canvas(y_top, layout=None):
+    """Build a full OSD RGBA canvas with the end-session stats box at y_top."""
+    layout = layout or _get_end_msg_layout()
+    if layout is None:
+        return None
+    (osd_w, osd_h), popup_bounds, inverted_positions = layout
+    root = state.widgets.root
     modifier = min(osd_w / 2560, osd_h / 1440)
+    margin = max(4, round(10 * modifier))
     pad = max(8,  round(25 * modifier))
     vertical_pad = max(6, round(18 * modifier))
     gap = max(1,  round(5  * modifier))
@@ -157,6 +167,9 @@ def _end_msg_build_canvas(y_top):
 
     def _fs(pt):
         return max(8, round(pt * modifier * 1.4))
+
+    def _party_row(name, count):
+        return ("text", f"{count} {name.upper()} ROUND{'S' if count != 1 else ''}", 35, False)
 
     # Gather stats
     summary = session_stats.get_session_summary_counts()
@@ -213,13 +226,10 @@ def _end_msg_build_canvas(y_top):
         rows.append(("text", f"{lightning_count} LIGHTNING ROUND{'S' if lightning_count != 1 else ''}", 35, False))
     if fixed_playlist_count:
         rows.append(("text", f"{fixed_playlist_count} FIXED PLAYLIST{'S' if fixed_playlist_count != 1 else ''}", 35, False))
-    # Party games get one row however many kinds were played: the game's name when it's just one,
-    # a total across them when there are several (the session text file lists each game).
     played = {name: count for name, count in party_counts.items() if count}
-    if played:
-        total = sum(played.values())
-        name = next(iter(played)).upper() if len(played) == 1 else "PARTY GAME"
-        rows.append(("text", f"{total} {name} ROUND{'S' if total != 1 else ''}", 35, False))
+    party_row_start = len(rows)
+    rows.extend(_party_row(name, count) for name, count in played.items())
+    party_row_end = len(rows)
     if youtube_count:
         rows.append(("text", f"{youtube_count} YOUTUBE VIDEO{'S' if youtube_count != 1 else ''}", 35, False))
     if top_series_name:
@@ -239,39 +249,41 @@ def _end_msg_build_canvas(y_top):
             return round(size * 0.82) + gap
         return size + gap
 
-    # Measure widths to determine box width
-    min_box_w  = round(osd_w * 0.28)
-    max_text_w = min_box_w
-    text_rows = {}
-    for index, (kind, text, pt, bold) in enumerate(rows):
-        if kind in ("msg", "text") and text:
+    horizontal_squeeze = 0.95
+
+    def _box_left(width):
+        return margin if inverted_positions else osd_w - width - margin
+
+    def _measure_rows():
+        text_rows = {}
+        max_text_w = round(osd_w * 0.28)
+        total_h = 2 * vertical_pad
+        for index, (kind, text, pt, bold) in enumerate(rows):
             size = _fs(pt)
-            # Use the same regular Arial family on every machine. Arial Narrow
-            # is supplied by some Office installations but absent on others;
-            # selecting it conditionally made the panel much more condensed on
-            # machines where it was installed. The controlled H_SQUEEZE below
-            # provides the intended, consistent horizontal adjustment.
-            fnt  = osd_text._get_ass_font(size, bold=bold, narrow=False)
-            if fnt:
-                runs = _end_message_text_runs(text, fnt, size, with_emoji=kind == "msg")
-                w = round(sum(run[2] for run in runs))
-                text_rows[index] = (fnt, runs, w)
-                max_text_w = max(max_text_w, w)
-    box_w = min(round(osd_w * 0.52), max_text_w + 2 * pad)
+            total_h += _row_advance(index, kind, size)
+            if kind in ("msg", "text") and text:
+                # Use the same Arial family on every machine.
+                font = osd_text._get_ass_font(size, bold=bold, narrow=False)
+                if font:
+                    runs = _end_message_text_runs(text, font, size, with_emoji=kind == "msg")
+                    width = round(sum(run[2] for run in runs))
+                    text_rows[index] = (font, runs, width)
+                    max_text_w = max(max_text_w, width)
 
-    # Horizontal squeeze applied after rendering (like ASS \fscx).
-    # Render sprite at full box_w so font metrics stay accurate, then resize.
-    H_SQUEEZE = 0.95  # 1.0 = no change; 0.80 = 80% width (noticeably condensed)
+        box_w = max(1, min(round(osd_w * 0.52), max_text_w + 2 * pad))
+        squeezed_w = round(box_w * horizontal_squeeze)
+        box_x = _box_left(squeezed_w)
+        bottom = osd_h - margin
+        if popup_bounds:
+            popup_left, popup_top, popup_right, _ = popup_bounds
+            if box_x < popup_right and popup_left < box_x + squeezed_w:
+                bottom = min(bottom, popup_top - gap)
+        return text_rows, box_w, total_h, bottom
 
-    # Measure total height
-    total_h = 2 * vertical_pad
-    for index, (kind, text, pt, bold) in enumerate(rows):
-        size = _fs(pt)
-        total_h += _row_advance(index, kind, size)
-
-    squeezed_w = round(box_w * H_SQUEEZE)
-    inverted_positions = state.config.inverted_positions
-    box_x = max(4, round(10 * modifier)) if inverted_positions else osd_w - squeezed_w - max(4, round(10 * modifier))
+    text_rows, box_w, total_h, bottom = _measure_rows()
+    if len(played) > 1 and margin + total_h > bottom:
+        rows[party_row_start:party_row_end] = [_party_row("Party Game", sum(played.values()))]
+        text_rows, box_w, total_h, bottom = _measure_rows()
 
     # Colours
     try:
@@ -290,57 +302,45 @@ def _end_msg_build_canvas(y_top):
     sdraw.rectangle([0, 0, box_w - 1, total_h - 1], fill=(bg_r, bg_g, bg_b, 210))
 
     cy = vertical_pad
-    for index, (kind, text, pt, bold) in enumerate(rows):
+    for index, (kind, _, pt, _) in enumerate(rows):
         size = _fs(pt)
         if kind == "sep":
             sdraw.rectangle([pad, cy, box_w - pad - 1, cy + size - 1],
                             fill=(fg_r, fg_g, fg_b, 200))
-            cy += _row_advance(index, kind, size)
-        else:
-            if index in text_rows:
-                fnt, runs, tw = text_rows[index]
-                tx = (box_w - tw) // 2
-                for part, run_font, width, colored in runs:
-                    ty = cy
-                    if colored:
-                        # Arial and Segoe UI Emoji have different ascenders.
-                        ty += fnt.getmetrics()[0] - run_font.getmetrics()[0]
-                    sdraw.text((tx, ty), part, font=run_font,
-                               fill=(fg_r, fg_g, fg_b, 255), embedded_color=colored)
-                    tx += width
-            cy += _row_advance(index, kind, size)
+        elif index in text_rows:
+            fnt, runs, tw = text_rows[index]
+            tx = (box_w - tw) // 2
+            for part, run_font, width, colored in runs:
+                ty = cy
+                if colored:
+                    # Arial and Segoe UI Emoji have different ascenders.
+                    ty += fnt.getmetrics()[0] - run_font.getmetrics()[0]
+                sdraw.text((tx, ty), part, font=run_font,
+                           fill=(fg_r, fg_g, fg_b, 255), embedded_color=colored)
+                tx += width
+        cy += _row_advance(index, kind, size)
 
-    # Store sprite on function so _end_msg_composite_canvas can reuse it
-    # Squish horizontally — render was at full box_w for accurate font metrics
-    if H_SQUEEZE != 1.0:
-        sprite = sprite.resize((squeezed_w, total_h), Image.LANCZOS)
-    _end_msg_build_canvas._sprite   = sprite
-    _end_msg_build_canvas._box_x    = box_x
+    # Preserve the full breakdown even if the combined layout is still too tall.
+    fitted_h = max(1, min(total_h, bottom - margin))
+    fitted_w = max(1, round(box_w * horizontal_squeeze * fitted_h / total_h))
+    sprite = sprite.resize((fitted_w, fitted_h), Image.LANCZOS)
+    _end_msg_build_canvas._sprite = sprite
+    _end_msg_build_canvas._box_x = _box_left(fitted_w)
+    _end_msg_build_canvas._bottom = bottom
     _end_msg_build_canvas._osd_size = (osd_w, osd_h)
 
-    canvas = Image.new("RGBA", (osd_w, osd_h), (0, 0, 0, 0))
-    canvas.paste(sprite, (box_x, y_top))
-    return canvas
+    return _end_msg_composite_canvas(y_top)
 
 
 def _end_msg_composite_canvas(y_top):
-    """Fast path: paste pre-rendered box sprite onto a blank canvas at y_top.
-    Falls back to full rebuild if the sprite or OSD size has changed."""
-    player = state.widgets.player
-    try:
-        osd_w = int(player._p.osd_width  or 0)
-        osd_h = int(player._p.osd_height or 0)
-    except Exception:
-        return None
-    if not osd_w or not osd_h:
-        return None
-
-    cached = getattr(_end_msg_build_canvas, '_osd_size', None)
-    if cached != (osd_w, osd_h) or not hasattr(_end_msg_build_canvas, '_sprite'):
-        return _end_msg_build_canvas(y_top)
-
-    canvas = Image.new("RGBA", (osd_w, osd_h), (0, 0, 0, 0))
-    canvas.paste(_end_msg_build_canvas._sprite, (_end_msg_build_canvas._box_x, y_top))
+    """Paste the rendered box within its available space during the slide."""
+    canvas = Image.new("RGBA", _end_msg_build_canvas._osd_size, (0, 0, 0, 0))
+    sprite = _end_msg_build_canvas._sprite
+    visible_h = _end_msg_build_canvas._bottom - y_top
+    if visible_h > 0:
+        if visible_h < sprite.height:
+            sprite = sprite.crop((0, 0, sprite.width, visible_h))
+        canvas.paste(sprite, (_end_msg_build_canvas._box_x, y_top))
     return canvas
 
 
@@ -360,65 +360,42 @@ def _end_msg_slide_in():
     player = state.widgets.player
     root = state.widgets.root
     _end_msg_slide_cancel()
-    try:
-        osd_w = int(player._p.osd_width  or 0)
-        osd_h = int(player._p.osd_height or 0)
-    except Exception:
-        return
-    if not osd_w or not osd_h:
+    if _get_end_msg_layout() is None:
         return
 
-    modifier = min(osd_w / 2560, osd_h / 1440)
-    target_y = max(4, round(10 * modifier))
     duration = 15.0         # seconds — slow credits-style reveal
     t0       = time.perf_counter()
 
     if _end_msg_img_overlay is None:
         _end_msg_img_overlay = player._p.create_image_overlay()
 
-    # Pre-render the box sprite once so the animation loop only does cheap pastes
-    _end_msg_build_canvas(osd_h)   # builds sprite, caches on function object
-
-    _last_size = [0, 0]   # [osd_w, osd_h] at last canvas push; detect resize
+    last_layout = None
+    last_y = None
 
     def _step():
         global _end_msg_anim_after
+        nonlocal last_layout, last_y
         if not end_message_window:
             return
-        t    = min(1.0, (time.perf_counter() - t0) / duration)
-        ease = t                               # linear — constant speed
-        try:
-            cur_w = int(player._p.osd_width  or osd_w)
-            cur_h = int(player._p.osd_height or osd_h)
-        except Exception:
-            cur_w, cur_h = osd_w, osd_h
-
-        size_changed = (cur_w != _last_size[0] or cur_h != _last_size[1])
-
-        # Recompute target_y if OSD resized (also invalidates cached sprite)
-        if size_changed:
-            mod = min(cur_w / 2560, cur_h / 1440)
-            t_y = max(4, round(10 * mod))
-        else:
-            t_y = target_y
-
-        y = round(cur_h + (t_y - cur_h) * ease)
-
-        if t < 1.0 or size_changed:
-            # Fast path: just paste the pre-rendered sprite; full rebuild only on resize
-            c = _end_msg_composite_canvas(y)
-            if c:
+        t = min(1.0, (time.perf_counter() - t0) / duration)
+        layout = _get_end_msg_layout()
+        if layout is not None:
+            (osd_w, osd_h), _, _ = layout
+            margin = max(4, round(10 * min(osd_w / 2560, osd_h / 1440)))
+            y = round(osd_h + (margin - osd_h) * t)
+            if layout != last_layout or y != last_y:
+                canvas = _end_msg_build_canvas(y, layout) if layout != last_layout else _end_msg_composite_canvas(y)
                 try:
-                    _end_msg_img_overlay.update(c)
+                    _end_msg_img_overlay.update(canvas)
                 except Exception:
                     pass
-            _last_size[0] = cur_w
-            _last_size[1] = cur_h
+                else:
+                    last_layout, last_y = layout, y
 
         if t < 1.0:
-            _end_msg_anim_after = root.after(15, _step)     # ~120 fps during animation
+            _end_msg_anim_after = root.after(15, _step)
         else:
-            _end_msg_anim_after = root.after(250, _step)   # slow poll for resize after
+            _end_msg_anim_after = root.after(250, _step)   # check for size and popup changes
 
     _step()
 

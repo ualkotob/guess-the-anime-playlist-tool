@@ -58,6 +58,9 @@ last_tenrai_status = None
 _tenrai_request_lock = threading.Lock()
 _last_tenrai_request = 0.0
 _TENRAI_MIN_REQUEST_INTERVAL = 0.5  # Leave headroom below the public rate limit.
+TENRAI_BATCH_SIZE = 100     # anime per Tenrai request in a bulk refresh: its search, filtered to MAL ids, pages by 100
+ANILIST_BATCH_SIZE = 50     # anime per AniList request in a bulk refresh: its page limit; the full query stays under
+                            # AniList's complexity limit at this size
 
 _MISSING_METADATA_RETRY_DAYS = 30
 _MISSING_METADATA_RETRY_SECONDS = _MISSING_METADATA_RETRY_DAYS * 24 * 60 * 60
@@ -177,17 +180,31 @@ def fetch_animethemes_metadata(filename=None, mal_id=None, split=True, refetch=F
 # Tenrai (MyAnimeList)
 # ---------------------------------------------------------------------------
 
+def _wait_for_tenrai():
+    """Spaces Tenrai requests at least _TENRAI_MIN_REQUEST_INTERVAL apart, across threads."""
+    global _last_tenrai_request
+    with _tenrai_request_lock:
+        wait_seconds = _TENRAI_MIN_REQUEST_INTERVAL - (time.monotonic() - _last_tenrai_request)
+        if wait_seconds > 0:
+            time.sleep(wait_seconds)
+        _last_tenrai_request = time.monotonic()
+
+
+def _retry_after(response, default=60):
+    """Seconds a rate-limited (429) answer asks to wait."""
+    try:
+        return max(1, int(float(response.headers.get("Retry-After", default))))
+    except (TypeError, ValueError):
+        return default
+
+
 def fetch_tenrai_metadata(mal_id):
-    global last_tenrai_error, last_tenrai_status, _last_tenrai_request
+    global last_tenrai_error, last_tenrai_status
     last_tenrai_error = None
     last_tenrai_status = None
     url = f"https://api.tenrai.org/v1/anime/{mal_id}/full"
     try:
-        with _tenrai_request_lock:
-            wait_seconds = _TENRAI_MIN_REQUEST_INTERVAL - (time.monotonic() - _last_tenrai_request)
-            if wait_seconds > 0:
-                time.sleep(wait_seconds)
-            _last_tenrai_request = time.monotonic()
+        _wait_for_tenrai()
         response = requests.get(url, timeout=12)
         if response.status_code == 200:
             data = response.json()
@@ -222,6 +239,29 @@ def fetch_tenrai_metadata(mal_id):
         last_tenrai_error = f"Unexpected Tenrai error for MAL {mal_id}: {e}"
 
     return None
+
+
+def fetch_tenrai_metadata_batch(mal_ids):
+    """Tenrai's records for up to TENRAI_BATCH_SIZE anime in one request: {mal_id: record}.
+
+    Uses Tenrai's anime search filtered to the MAL ids, whose records carry every field a refresh copies (the /full
+    extras, like relations, aren't used). An anime the search leaves out (one Tenrai doesn't know or hasn't approved)
+    is missing from the answer. Raises on a failed request, after one wait when rate-limited."""
+    ids = [str(int(mal_id)) for mal_id in mal_ids]
+    if not ids:
+        return {}
+    if len(ids) > TENRAI_BATCH_SIZE:
+        raise ValueError(f"at most {TENRAI_BATCH_SIZE} MAL ids per Tenrai request")
+    params = {"ids": ",".join(ids), "limit": TENRAI_BATCH_SIZE, "order_by": "mal_id", "sort": "asc"}
+    for attempt in range(2):
+        _wait_for_tenrai()
+        response = requests.get("https://api.tenrai.org/v1/anime", params=params, timeout=30)
+        if response.status_code != 429 or attempt:
+            break
+        time.sleep(_retry_after(response))
+    response.raise_for_status()
+    records = response.json().get("data") or []
+    return {str(record["mal_id"]): record for record in records if isinstance(record, dict) and record.get("mal_id")}
 
 
 # ---------------------------------------------------------------------------
@@ -574,6 +614,143 @@ def fetch_anilist_user_ids(username, watched_only=False):
         return set()
 
 
+# The fields asked of AniList for each anime, shared by the single and batch fetches.
+_ANILIST_MEDIA_FIELDS = '''
+        id
+        idMal
+        title {
+          romaji
+          english
+        }
+        format
+        meanScore
+        popularity
+        genres
+        rankings {
+          rank
+          type
+          format
+          year
+          season
+          allTime
+          context
+        }
+        tags {
+          name
+          category
+          rank
+          isMediaSpoiler
+        }
+        externalLinks {
+          site
+          url
+        }
+        characters(sort: ROLE, perPage: 25) {
+          edges {
+            role
+            node {
+              name {
+                full
+              }
+              gender
+              age
+              description
+              image {
+                large
+                medium
+              }
+            }
+            voiceActors(language: JAPANESE) {
+              name {
+                full
+              }
+            }
+          }
+        }
+'''
+
+
+def _anilist_metadata_from_media(media):
+    """The stored AniList metadata for one anime, from AniList's Media answer."""
+    # Extract and format the metadata in desired order
+    metadata = {
+        "mal_id": media.get("idMal"),
+        "title": (media.get("title") or {}).get("romaji"),
+        "title_english": (media.get("title") or {}).get("english"),
+        "format": media.get("format"),
+        "score": media.get("meanScore"),
+        "popularity": media.get("popularity"),
+        "genres": list(media.get("genres") or []),
+    }
+
+    # Extract rankings - store all-time, yearly, and seasonal rankings
+    for ranking in media.get("rankings") or []:
+        rank_type = ranking.get("type")
+        is_all_time = ranking.get("allTime", False)
+        year = ranking.get("year")
+        season = ranking.get("season")
+        rank_value = ranking.get("rank")
+
+        if rank_type == "RATED":
+            if is_all_time:
+                metadata["score_rank_all"] = rank_value
+            elif season:
+                metadata["score_rank_season"] = rank_value
+            elif year:
+                metadata["score_rank_year"] = rank_value
+
+        elif rank_type == "POPULAR":
+            if is_all_time:
+                metadata["popularity_rank_all"] = rank_value
+            elif season:
+                metadata["popularity_rank_season"] = rank_value
+            elif year:
+                metadata["popularity_rank_year"] = rank_value
+
+    # Now add tags after rankings
+    sorted_tags = sorted(media.get("tags") or [], key=lambda x: x.get("rank", 0), reverse=True)
+    metadata["tags"] = [
+        {
+            "name": tag.get("name"),
+            "category": tag.get("category"),
+            "rank": tag.get("rank"),
+            "spoiler": tag.get("isMediaSpoiler", False)
+        }
+        for tag in sorted_tags
+    ]
+
+    # Extract aniDB ID from externalLinks
+    for link in media.get("externalLinks") or []:
+        if link.get("site") == "AniDB" and link.get("url"):
+            m = re.search(r'anidb\.net/anime/(\d+)', link["url"])
+            if m:
+                metadata["anidb_id"] = m.group(1)
+                break
+
+    # Finally add characters
+    metadata["characters"] = []
+    for edge in (media.get("characters") or {}).get("edges") or []:
+        char_node = edge.get("node") or {}
+        character_data = {
+            "name": (char_node.get("name") or {}).get("full"),
+            "role": edge.get("role"),
+            "gender": char_node.get("gender"),
+            "age": char_node.get("age"),
+            "description": char_node.get("description"),
+            "image": (char_node.get("image") or {}).get("large")
+        }
+
+        voice_actors = edge.get("voiceActors", [])
+        if voice_actors:
+            character_data["voice_actors"] = [
+                va.get("name", {}).get("full") for va in voice_actors
+            ]
+
+        metadata["characters"].append(character_data)
+
+    return metadata
+
+
 def fetch_anilist_metadata(anilist_id=None, mal_id=None):
     """Fetches detailed metadata for a specific AniList anime ID, or by MAL ID.
     When mal_id is given the AniList ID is discovered from the response.
@@ -592,56 +769,7 @@ def fetch_anilist_metadata(anilist_id=None, mal_id=None):
     query = f'''
     query ($id: Int) {{
       Media({lookup_field}, type: ANIME) {{
-        id
-        idMal
-        title {{
-          romaji
-          english
-        }}
-        format
-        meanScore
-        popularity
-        rankings {{
-          rank
-          type
-          format
-          year
-          season
-          allTime
-          context
-        }}
-        tags {{
-          name
-          category
-          rank
-          isMediaSpoiler
-        }}
-        externalLinks {{
-          site
-          url
-        }}
-        characters(sort: ROLE, perPage: 25) {{
-          edges {{
-            role
-            node {{
-              name {{
-                full
-              }}
-              gender
-              age
-              description
-              image {{
-                large
-                medium
-              }}
-            }}
-            voiceActors(language: JAPANESE) {{
-              name {{
-                full
-              }}
-            }}
-          }}
-        }}
+{_ANILIST_MEDIA_FIELDS}
       }}
     }}
     '''
@@ -673,91 +801,7 @@ def fetch_anilist_metadata(anilist_id=None, mal_id=None):
 
         # Resolve the AniList ID from the response (works for both lookup modes)
         resolved_anilist_id = str(media.get("id")) if media.get("id") else str(anilist_id or "")
-
-        # Extract and format the metadata in desired order
-        metadata = {
-            "mal_id": media.get("idMal"),
-            "title": media.get("title", {}).get("romaji"),
-            "title_english": media.get("title", {}).get("english"),
-            "format": media.get("format"),
-            "score": media.get("meanScore"),
-            "popularity": media.get("popularity")
-        }
-
-        # Extract rankings - store all-time, yearly, and seasonal rankings
-        if media.get("rankings"):
-            for ranking in media["rankings"]:
-                rank_type = ranking.get("type")
-                is_all_time = ranking.get("allTime", False)
-                year = ranking.get("year")
-                season = ranking.get("season")
-                rank_value = ranking.get("rank")
-                
-                if rank_type == "RATED":
-                    if is_all_time:
-                        metadata["score_rank_all"] = rank_value
-                    elif season:
-                        metadata["score_rank_season"] = rank_value
-                    elif year:
-                        metadata["score_rank_year"] = rank_value
-                        
-                elif rank_type == "POPULAR":
-                    if is_all_time:
-                        metadata["popularity_rank_all"] = rank_value
-                    elif season:
-                        metadata["popularity_rank_season"] = rank_value
-                    elif year:
-                        metadata["popularity_rank_year"] = rank_value
-
-        # Now add tags after rankings
-        metadata["tags"] = []
-        
-        if media.get("tags"):
-            sorted_tags = sorted(media["tags"], key=lambda x: x.get("rank", 0), reverse=True)
-            metadata["tags"] = [
-                {
-                    "name": tag.get("name"),
-                    "category": tag.get("category"),
-                    "rank": tag.get("rank"),
-                    "spoiler": tag.get("isMediaSpoiler", False)
-                }
-                for tag in sorted_tags
-            ]
-
-        # Extract aniDB ID from externalLinks
-        anidb_id_from_anilist = None
-        external_links = media.get("externalLinks") or []
-        for link in external_links:
-            if link.get("site") == "AniDB" and link.get("url"):
-                m = re.search(r'anidb\.net/anime/(\d+)', link["url"])
-                if m:
-                    anidb_id_from_anilist = m.group(1)
-                    break
-        if anidb_id_from_anilist:
-            metadata["anidb_id"] = anidb_id_from_anilist
-
-        # Finally add characters
-        metadata["characters"] = []
-        
-        if media.get("characters", {}).get("edges"):
-            for edge in media["characters"]["edges"]:
-                char_node = edge.get("node", {})
-                character_data = {
-                    "name": char_node.get("name", {}).get("full"),
-                    "role": edge.get("role"),
-                    "gender": char_node.get("gender"),
-                    "age": char_node.get("age"),
-                    "description": char_node.get("description"),
-                    "image": char_node.get("image", {}).get("large")
-                }
-                
-                voice_actors = edge.get("voiceActors", [])
-                if voice_actors:
-                    character_data["voice_actors"] = [
-                        va.get("name", {}).get("full") for va in voice_actors
-                    ]
-                
-                metadata["characters"].append(character_data)
+        metadata = _anilist_metadata_from_media(media)
 
         last_anilist_status = "success"
         return resolved_anilist_id, metadata
@@ -766,6 +810,40 @@ def fetch_anilist_metadata(anilist_id=None, mal_id=None):
         last_anilist_status = "transient"
         print(f"Failed to fetch AniList metadata: {e}")
         return None, None
+
+
+def fetch_anilist_metadata_batch(anilist_ids):
+    """AniList metadata for up to ANILIST_BATCH_SIZE anime in one request: {anilist_id: metadata}.
+
+    An anime AniList doesn't return (deleted or merged) is missing from the answer. Raises on a failed request, after
+    one wait when rate-limited."""
+    ids = [int(anilist_id) for anilist_id in anilist_ids]
+    if not ids:
+        return {}
+    if len(ids) > ANILIST_BATCH_SIZE:
+        raise ValueError(f"at most {ANILIST_BATCH_SIZE} AniList ids per request")
+    query = f'''
+    query ($ids: [Int], $perPage: Int) {{
+      Page(perPage: $perPage) {{
+        media(id_in: $ids, type: ANIME) {{
+{_ANILIST_MEDIA_FIELDS}
+        }}
+      }}
+    }}
+    '''
+    payload = {"query": query, "variables": {"ids": ids, "perPage": len(ids)}}
+    for attempt in range(2):
+        response = requests.post("https://graphql.anilist.co", json=payload, timeout=60)
+        if response.status_code != 429 or attempt:
+            break
+        time.sleep(_retry_after(response))
+    response.raise_for_status()
+    body = response.json()
+    page = (body.get("data") or {}).get("Page")
+    if page is None:
+        raise RuntimeError(f"AniList answered without a page: {body.get('errors')}")
+    return {str(media["id"]): _anilist_metadata_from_media(media)
+            for media in page.get("media") or [] if media and media.get("id")}
 
 
 # ---------------------------------------------------------------------------
@@ -2611,35 +2689,39 @@ def get_filename_metadata(filename):
     return metadata
 
 
+def _apply_tenrai_data(data, tenrai_data):
+    """Copies a Tenrai record's fields into an anime's metadata row."""
+    data["title"] = tenrai_data.get("title", "N/A")
+    data["eng_title"] = tenrai_data.get("title_english", "N/A")
+    data["synonyms"] = tenrai_data.get("title_synonyms", [])
+    data["aired"] = (tenrai_data.get("aired") or {}).get("string")
+    data["score"] = tenrai_data.get("score")
+    data["rank"] = tenrai_data.get("rank")
+    data["members"] = tenrai_data.get("members")
+    data["popularity"] = tenrai_data.get("popularity")
+    data["type"] = tenrai_data.get("type", "N/A")
+    data["source"] = tenrai_data.get("source", "N/A")
+    data["episodes"] = tenrai_data.get("episodes", "N/A")
+    data["studios"] = get_name_list(tenrai_data, "studios")
+    data["genres"] = get_name_list(tenrai_data, "genres")
+    data["themes"] = get_name_list(tenrai_data, "themes")
+    data["demographics"] = get_name_list(tenrai_data, "demographics")
+    data["synopsis"] = tenrai_data.get("synopsis", "N/A")
+    data["cover"] = (tenrai_data.get("images") or {}).get("jpg", {}).get("large_image_url")
+    data["trailer"] = youtube_control.extract_youtube_id_from_trailer(tenrai_data.get("trailer") or {})
+    # The row now contains fetched MAL metadata rather than only the
+    # browsable AnimeThemes projection. Keep the general catalog marker so
+    # its songs/videos can still be maintained, but stop queueing MAL.
+    data.pop(animethemes_catalog.CATALOG_OWNED_MARKER, None)
+
+
 def refresh_tenrai_data(mal_id, data, label=""):
     title = data.get('title', f"MAL ID: {mal_id}")
     print(f"{label}Refreshing Tenrai data for {title}...", end="", flush=True)
     
     tenrai_data = fetch_tenrai_metadata(mal_id)
     if tenrai_data:
-        data["title"] = tenrai_data.get("title", "N/A")
-        data["eng_title"] = tenrai_data.get("title_english", "N/A")
-        data["synonyms"] = tenrai_data.get("title_synonyms", [])
-        data["aired"] = tenrai_data.get("aired", []).get("string")
-        data["score"] = tenrai_data.get("score")
-        data["rank"] = tenrai_data.get("rank")
-        data["members"] = tenrai_data.get("members")
-        data["popularity"] = tenrai_data.get("popularity")
-        data["type"] = tenrai_data.get("type", "N/A")
-        data["source"] = tenrai_data.get("source", "N/A")
-        data["episodes"] = tenrai_data.get("episodes", "N/A")
-        data["studios"] = get_name_list(tenrai_data, "studios")
-        data["genres"] = get_name_list(tenrai_data, "genres")
-        data["themes"] = get_name_list(tenrai_data, "themes")
-        data["demographics"] = get_name_list(tenrai_data, "demographics")
-        data["synopsis"] = tenrai_data.get("synopsis", "N/A")
-        data["cover"] = tenrai_data.get("images", {}).get("jpg", {}).get("large_image_url")
-        data["trailer"] = youtube_control.extract_youtube_id_from_trailer(tenrai_data.get("trailer", {}))
-        # The row now contains fetched MAL metadata rather than only the
-        # browsable AnimeThemes projection. Keep the general catalog marker so
-        # its songs/videos can still be maintained, but stop queueing MAL.
-        data.pop(animethemes_catalog.CATALOG_OWNED_MARKER, None)
-
+        _apply_tenrai_data(data, tenrai_data)
         invalidate_metadata_cache()
         metadata_io.save_metadata()
         print(f"\r{label}Refreshing Tenrai data for {data['title']}...COMPLETE")
@@ -3331,34 +3413,8 @@ def refresh_all_anilist_metadata(delay=2):
             
             if anilist_id:
                 anilist_ids_in_directory.add(str(anilist_id))
-        
-        total_to_refresh = len(anilist_ids_in_directory)
-        total_refreshed = 0
-        total_failed = 0
-        
-        print(f"Found {total_to_refresh} AniList entries to refresh from your directory files...")
-        
-        for anilist_id in sorted(anilist_ids_in_directory):
-            try:
-                print(f"[{total_refreshed + 1}/{total_to_refresh}] Refreshing AniList ID {anilist_id}...", end=" ", flush=True)
-                _, anilist_data = fetch_anilist_metadata(anilist_id=anilist_id)
-                if anilist_data:
-                    state.metadata.anilist_metadata[anilist_id] = anilist_data
-                    print(f"✓ ({anilist_data.get('title', 'Unknown')})")
-                    total_refreshed += 1
-                else:
-                    print("✗ Failed")
-                    total_failed += 1
-                time.sleep(delay)
-            except Exception as e:
-                print(f"✗ Error: {e}")
-                total_failed += 1
-                time.sleep(delay)
-        
-        # Save metadata
-        metadata_io.save_metadata()
-        
-        print(f"\nAniList metadata refresh complete! - Refreshed: {total_refreshed}/{total_to_refresh} - Failed: {total_failed}")
+
+        refresh_anilist_entries(sorted(anilist_ids_in_directory), delay=delay)
 
     # Run in a separate thread so it doesn't freeze the UI
     threading.Thread(target=worker, args=(year_input,), daemon=True).start()
@@ -3427,24 +3483,79 @@ def refresh_all_metadata(delay=1):
                         # If we can't parse the year, include it to be safe
                         entries_to_refresh.append((mal_id, data))
         
-        total_to_refresh = len(entries_to_refresh)
-        total_refreshed = 0
-        
-        print(f"Found {total_to_refresh} entries to refresh from your directory files...")
-        
-        for mal_id, data in entries_to_refresh:
-            try:
-                refresh_tenrai_data(mal_id, data, label=f"[{total_refreshed + 1}/{total_to_refresh}]")
-                total_refreshed += 1
-                # time.sleep(delay)  # Delay to avoid API rate limits
-            except Exception as e:
-                print(f"\nError refreshing {mal_id}: {e}")
-                total_refreshed += 1  # Still count it as processed
-
-        print(f"\nMetadata refreshing complete! - Refreshed: {total_refreshed}/{total_to_refresh}")
+        print(f"Found {len(entries_to_refresh)} entries to refresh from your directory files...")
+        refresh_tenrai_entries(entries_to_refresh)
 
     # Run in a separate thread so it doesn't freeze the UI
     threading.Thread(target=worker, args=(year_input,), daemon=True).start()
+
+
+def refresh_anilist_entries(anilist_ids, delay=2):
+    """Refreshes the AniList metadata of these AniList ids, ANILIST_BATCH_SIZE to a request, delay seconds apart
+    (AniList allows 30 requests a minute), then saves once. Returns (refreshed, failed)."""
+    anilist_ids = [str(anilist_id) for anilist_id in anilist_ids]
+    total = len(anilist_ids)
+    refreshed = failed = 0
+    print(f"Found {total} AniList entries to refresh from your directory files...")
+    for start in range(0, total, ANILIST_BATCH_SIZE):
+        chunk = anilist_ids[start:start + ANILIST_BATCH_SIZE]
+        print(f"[{start + 1}-{start + len(chunk)}/{total}] Refreshing AniList metadata...", end=" ", flush=True)
+        try:
+            fetched = fetch_anilist_metadata_batch(chunk)
+        except Exception as e:
+            print(f"✗ Error: {e}")
+            failed += len(chunk)
+        else:
+            state.metadata.anilist_metadata.update(fetched)
+            missing = [anilist_id for anilist_id in chunk if anilist_id not in fetched]
+            refreshed += len(fetched)
+            failed += len(missing)
+            print(f"✓ {len(fetched)}" + (f" (AniList didn't return {', '.join(missing)})" if missing else ""))
+        if start + ANILIST_BATCH_SIZE < total:
+            time.sleep(delay)
+
+    metadata_io.save_metadata()
+    print(f"\nAniList metadata refresh complete! - Refreshed: {refreshed}/{total} - Failed: {failed}")
+    return refreshed, failed
+
+
+def refresh_tenrai_entries(entries):
+    """Refreshes the Tenrai (MAL) metadata of these (mal_id, row) pairs, TENRAI_BATCH_SIZE to a request, then saves
+    once. An anime a batch answer leaves out is fetched on its own afterwards. Returns (refreshed, failed)."""
+    total = len(entries)
+    refreshed = failed = 0
+    left_out = []
+    for start in range(0, total, TENRAI_BATCH_SIZE):
+        chunk = entries[start:start + TENRAI_BATCH_SIZE]
+        label = f"[{start + 1}-{start + len(chunk)}/{total}]"
+        try:
+            fetched = fetch_tenrai_metadata_batch([mal_id for mal_id, _data in chunk])
+        except Exception as e:
+            print(f"{label} Refreshing Tenrai data...FAILED ({e})")
+            failed += len(chunk)
+            continue
+        done = 0
+        for mal_id, data in chunk:
+            if str(mal_id) in fetched:
+                _apply_tenrai_data(data, fetched[str(mal_id)])
+                done += 1
+            else:
+                left_out.append((mal_id, data))
+        refreshed += done
+        invalidate_metadata_cache()
+        print(f"{label} Refreshing Tenrai data...COMPLETE ({done})"
+              + (f", {len(chunk) - done} left out for one by one" if done < len(chunk) else ""))
+    metadata_io.save_metadata()
+
+    for index, (mal_id, data) in enumerate(left_out, 1):
+        refresh_tenrai_data(mal_id, data, label=f"[left out {index}/{len(left_out)}] ")
+        if last_tenrai_status == "success":
+            refreshed += 1
+        else:
+            failed += 1
+
+    print(f"\nMetadata refreshing complete! - Refreshed: {refreshed}/{total} - Failed: {failed}")
+    return refreshed, failed
 
 
 def refresh_all_igdb_metadata():

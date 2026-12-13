@@ -172,7 +172,7 @@ MODE = PartyMode(
     limits={"write": (15, 300), "vote": (10, 300), "result": (2, 60), "rounds": (0, 999), "target": (0, 999),
             "tiebreak": (0, 1), "found": (0, 10), "fooled": (0, 10), "recent_years": (0, 50),
             "max_members": (1000, 1_000_000), "playlist_only": (0, 1)},
-    build_deck=_build_deck, deck_args=lambda: (MODE.settings,),
+    build_deck=_build_deck, deck_args=lambda: (MODE.settings,), next_game=("recent_years", "max_members", "playlist_only"),
     minimum=lambda _settings: DECK_MINIMUM, requirement="anime with a censored cover", count=lambda deck: len(deck.cards),
     count_noun="covers",
     make_game=lambda deck, settings: Game(deck.cards, deck.decoys, settings,

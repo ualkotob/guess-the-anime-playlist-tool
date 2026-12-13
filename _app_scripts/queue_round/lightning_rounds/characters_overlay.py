@@ -209,11 +209,10 @@ def _draw_character_caption(draw, name, x, y, img_size, border_px):
     draw.text((text_x, text_y), name, font=font, fill=(255, 255, 255, 255))
 
 
-def _get_grid_margin_y(osd_h, img_size, in_between, answer_view=False):
-    margin_y = (osd_h - img_size * 2 - in_between) // 2
-    if answer_view:
-        margin_y -= round(osd_h * 0.0275)
-    return max(0, margin_y)
+def redraw_answer_overlay():
+    num_characters = characters_overlay_boxes.get("answer_count")
+    if num_characters:
+        toggle_characters_overlay(num_characters=num_characters, show_names=True)
 
 
 def toggle_characters_overlay(num_characters=4, destroy=False, show_names=False):
@@ -244,9 +243,16 @@ def toggle_characters_overlay(num_characters=4, destroy=False, show_names=False)
     img_size   = int(min(osd_w, osd_h) * 0.35)
     in_between = osd_w // 80
     margin_x   = (osd_w - img_size * 2 - in_between) // 2
-    margin_y   = _get_grid_margin_y(
-        osd_h, img_size, in_between, answer_view=show_names
-    )
+    margin_y   = max(0, (osd_h - img_size * 2 - in_between) // 2)
+    if show_names:
+        from ...information import information_popup
+
+        grid_width = img_size if num_characters == 1 else img_size * 2 + in_between
+        grid_height = img_size if num_characters <= 2 else img_size * 2 + in_between
+        margin_y -= information_popup.get_title_popup_upward_shift(
+            (osd_w, osd_h),
+            (margin_x, margin_y, margin_x + grid_width, margin_y + grid_height),
+        )
     border_px  = max(2, round(4 * min(osd_w / 1920, osd_h / 1080)))  # matches highlightthickness=4
     inner      = img_size - border_px * 2
 
@@ -302,3 +308,5 @@ def toggle_characters_overlay(num_characters=4, destroy=False, show_names=False)
         _characters_img_overlay = player._p.create_image_overlay()
     _characters_img_overlay.update(canvas)
     characters_overlay_boxes = {"active": True}
+    if show_names:
+        characters_overlay_boxes["answer_count"] = num_characters

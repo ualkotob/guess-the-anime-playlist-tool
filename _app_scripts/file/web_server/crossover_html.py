@@ -51,7 +51,6 @@ HTML = r"""
   <div class="pp-head">
     <header class="pp-header">
       <div><div class="pp-mode">Crossover</div><h2 class="pp-title"></h2></div>
-      <div class="pp-clock" aria-hidden="true"></div>
     </header>
     <p class="pp-info" role="status"></p>
     <p class="pp-action-status" role="status" hidden></p>
@@ -63,7 +62,6 @@ HTML = r"""
       <button type="submit" class="cx-submit">Give clue</button>
     </form>
     <p class="cx-problem" hidden></p>
-    <div class="pp-seat" hidden><button type="button" class="pp-seat-btn"></button></div>
   </div>
   <div class="pp-rules" hidden>
     <h4>How to play</h4>
@@ -80,7 +78,6 @@ HTML = r"""
   <div class="cx-result" hidden></div>
   <section class="pp-shelf cx-grid-shelf" hidden><h3>The grid</h3><div class="cx-grid"></div></section>
   <section class="pp-shelf pp-scores" hidden><h3>Standings</h3><ul class="pp-ranks"></ul></section>
-  <details class="pp-shelf pp-manage" hidden><summary><h3>Players</h3></summary><ul class="pp-ranks"></ul></details>
 </section>
 <script>
 (() => {
@@ -94,11 +91,6 @@ HTML = r"""
   const clueBox = panel.querySelector('.cx-clue');
   const result = panel.querySelector('.cx-result');
   const gridShelf = panel.querySelector('.cx-grid-shelf');
-  const manage = panel.querySelector('.pp-manage');
-  try { manage.open = localStorage.getItem('gta_storyteller_players_open') === '1'; } catch {}
-  manage.addEventListener('toggle', () => {
-    try { localStorage.setItem('gta_storyteller_players_open', manage.open ? '1' : '0'); } catch {}
-  });
   let view = null;
   let chosen = null;      // the pair the Clue Giver is linking, as its index; theirs to change until the clue is out
 
@@ -293,7 +285,7 @@ HTML = r"""
           + 'covers. No words from their titles.'
         : view.role ? (view.giver || 'The Clue Giver') + ' is picking a pair and a clue…'
           : 'You’ll be dealt in next round.'),
-      guess: (giver ? 'Everyone’s guessing. ' : view.role ? 'Both anime, or no points. You can change your picks until time’s up. '
+      guess: (giver ? 'Everyone’s guessing. ' : view.role ? 'Both anime, or no points. Tap a pick again to drop it, or tap another anime to swap it in, until time’s up. '
         : '') + ready,
       reveal: 'Here come the picks…',
       answer: '', recap: 'Round ' + view.round, finished: '',
@@ -312,6 +304,7 @@ HTML = r"""
     panel, render, title: 'Crossover',
     reset: () => { chosen = null; },
     acting: v => v.can_clue || (v.can_guess && (v.own_picks || []).length < 2),
+    typing: v => v.can_clue && chosen !== null ? input : null,
     standings: v => v.phase === 'recap' ? { heading: 'Round points / Game total', round: true }
       : v.phase === 'finished' ? { heading: 'Final standings', round: false } : null,
   });

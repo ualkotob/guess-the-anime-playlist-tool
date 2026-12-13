@@ -1,3 +1,4 @@
+import json
 import re
 from types import SimpleNamespace
 
@@ -51,6 +52,25 @@ def test_sharing_keeps_file_specific_and_imported_censors(shared_theme_censors, 
     assert censors.get_file_censors("Show-OP1v2.webm") is own
     censors.censor_list["Show-OP1v2.webm"] = [{"start": 4, "end": 5}]
     assert censors.get_file_censors("Show-OP1v2.webm") == [{"start": 4, "end": 5}]
+
+
+def test_saved_empty_censors_override_imports_and_theme_sharing(
+    shared_theme_censors, monkeypatch, tmp_path
+):
+    filename = "Show-OP1v2.webm"
+    main_path = tmp_path / "censors.json"
+    main_path.write_text(json.dumps({**censors.censor_list, filename: []}), encoding="utf-8")
+    imported_path = tmp_path / "ramuns_censors.json"
+    imported_path.write_text(json.dumps({filename: [{"start": 6, "end": 8}]}), encoding="utf-8")
+    monkeypatch.setattr(censors, "CENSOR_JSON_FILE", main_path)
+    monkeypatch.setattr(censors, "CENSORS_FOLDER", tmp_path)
+    monkeypatch.setattr(censors, "censors_across_theme_files", True)
+
+    censors.load_censors()
+
+    assert censors.get_file_censors(filename) == []
+    assert censors.get_file_censors("Show-OP1v2.mp4") == []
+    assert censors.get_file_censors("Show-OP1.webm") == shared_theme_censors
 
 
 def test_sharing_stays_within_the_same_anime_and_theme(shared_theme_censors, monkeypatch):
@@ -171,6 +191,7 @@ def test_censor_sources_exclude_current_and_keep_main_file_precedence(monkeypatc
     })
     monkeypatch.setattr(censors, "other_censor_lists", [{
         "duplicate.webm": imported_duplicate,
+        "empty.webm": imported_duplicate,
         "unique.webm": imported_unique,
     }])
 

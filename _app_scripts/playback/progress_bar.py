@@ -1,4 +1,4 @@
-"""Thin mpv OSD progress bar for playback and lightning rounds."""
+"""Thin mpv OSD progress bar for playback and timed game rounds."""
 
 import time
 
@@ -18,12 +18,13 @@ _PROGRESS_BAR_ASS_ALPHA = 0xB2
 # is briefly False and the next round hasn't registered yet) so it doesn't
 # snap to the raw video position and back.
 _last_fixed_fraction = None
+_last_party_bar = None
 
 
-def _draw_progress_osd(fraction, color_str="grey"):
+def _draw_progress_osd(fraction, color_str="grey", *, osd_size=None):
     """Draw the progress bar OSD using ASS overlay."""
     try:
-        osd_w, osd_h = osd_text.get_osd_size()
+        osd_w, osd_h = osd_size or osd_text.get_osd_size()
     except Exception:
         osd_w, osd_h = 0, 0
     if not osd_w or not osd_h:
@@ -31,7 +32,7 @@ def _draw_progress_osd(fraction, color_str="grey"):
 
     fill_w = max(0, int(osd_w * fraction))
     if fill_w <= 0:
-        _clear_progress_osd()
+        clear_progress_bar()
         return
 
     bar_h = max(4, int(osd_h * _PROGRESS_BAR_HEIGHT_PCT))
@@ -57,11 +58,30 @@ def _draw_progress_osd(fraction, color_str="grey"):
         print(f"Progress OSD error: {e}")
 
 
-def _clear_progress_osd():
+def clear_progress_bar():
+    global _last_party_bar
+    _last_party_bar = None
     try:
         osd_text.osd_command("osd-overlay", _PROGRESS_ASS_OSD_ID, "none", "", 0, 0, 0, "no")
     except Exception:
         pass
+
+
+def update_party_progress_bar(remaining, duration, osd_size):
+    """Use the bottom progress bar for a party phase's clock: it fills from left to right as the time runs out, like
+    a song's or a lightning round's."""
+    global _last_party_bar
+    w, h = osd_size
+    if not state.controls.progress_bar_enabled or remaining is None or not duration or not w or not h:
+        if _last_party_bar is not None:
+            clear_progress_bar()
+        return
+
+    fraction = min(1.0, max(0.0, 1 - remaining / duration))
+    key = (w, h, int(w * fraction))
+    if key != _last_party_bar:
+        _draw_progress_osd(fraction, osd_size=osd_size)
+        _last_party_bar = key
 
 
 def _effective_remaining_ms(current_ms, total_ms, filename):
@@ -114,9 +134,13 @@ def _apply_skip_censor_to_progress(current_time_ms, total_time_ms, filename):
 
 
 def update_progress_bar(current_time, total_time, filename=None):
+    from _app_scripts.queue_round import party
+
     global _last_fixed_fraction
+    if party.active():
+        return
     if not state.controls.progress_bar_enabled:
-        _clear_progress_osd()
+        clear_progress_bar()
         return
 
     fixed_active = bool(state.lightning.fixed_lightning_round_playlist_data)
@@ -166,9 +190,16 @@ def update_progress_bar(current_time, total_time, filename=None):
 
 
 def toggle_progress_bar():
+    from _app_scripts.queue_round import party
+
     enabled = not state.controls.progress_bar_enabled
     state.controls.progress_bar_enabled = enabled
     print("Progress Bar Enabled: " + str(enabled))
+    if party.active():
+        if not enabled:
+            clear_progress_bar()
+        return   # the stage draws the party clock on its next tick
+
     # Lazy import: progress_bar (playback) sits below the censors toggle module.
     import _app_scripts.toggles.censors as censors
     player = state.widgets.player

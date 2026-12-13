@@ -238,6 +238,7 @@ class _SearchRow:
 
 def _search_data_key():
     """Keep cached text tied to metadata, physical files and source policy."""
+    censors = metadata_display.censors
     return (
         metadata_fetch.metadata_cache_generation,
         id(metadata_fetch.filename_to_mal), len(metadata_fetch.filename_to_mal),
@@ -247,11 +248,11 @@ def _search_data_key():
         source_preferences.online_sources(), state.config.theme_downloaded_first,
         state.config.theme_allow_excluded_downloads,
         source_preferences.download_sources_key(), cache_download.cache_availability_key(),
-        # Only censor presence affects file selection, not coordinates/timing.
+        # File selection depends on censor presence and explicit empty overrides.
+        tuple(name for name, boxes in censors.censor_list.copy().items() if boxes == []),
         tuple(tuple(name for name, boxes in censor_list.copy().items() if boxes)
-              for censor_list in (metadata_display.censors.censor_list,
-                                  *metadata_display.censors.other_censor_lists,
-                                  metadata_display.censors._youtube_censor_list)),
+              for censor_list in (censors.censor_list, *censors.other_censor_lists,
+                                  censors._youtube_censor_list)),
     )
 
 

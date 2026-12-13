@@ -127,3 +127,30 @@ def test_floating_text_refreshes_after_layout_changes_or_osd_reset(floating_osd,
     osd_text.top_info(ANSWER_NOTE, wrap=True)
 
     assert len(commands) == (3 if change == "clear" else 2)
+
+
+def test_labels_give_their_slot_back_so_a_long_session_never_runs_out(floating_osd):
+    # Every party game has its own header, info and turn labels. Over a long night of different games they
+    # used to take a slot each for good, until the 20 ran out and the next new game's board couldn't draw.
+    _state, commands = floating_osd
+    for game in range(40):
+        names = [f"Game {game} {label}" for label in ("header", "info", "turn")]
+        for name in names:
+            osd_text.set_floating_text(name, "SOMETHING TO SHOW")
+        for name in names:
+            osd_text.set_floating_text(name, None)
+    assert osd_text._floating_text_osd_alloc == {}
+    osd_text.set_floating_text("Last header", "STILL DRAWS")
+    assert commands[-1][1] == 60        # the lowest slot again
+
+
+def test_with_every_slot_up_a_new_label_is_skipped_rather_than_failing(floating_osd):
+    _state, commands = floating_osd
+    for index in range(20):
+        osd_text.set_floating_text(f"Label {index}", "UP")
+    drawn = len(commands)
+    osd_text.set_floating_text("One too many", "SKIPPED")      # no exception for whatever was drawing
+    assert len(commands) == drawn and "One too many" not in osd_text.floating_windows
+    osd_text.set_floating_text("Label 3", None)
+    osd_text.set_floating_text("One too many", "NOW IT FITS")
+    assert osd_text.floating_windows["One too many"] == 63

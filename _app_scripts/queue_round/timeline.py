@@ -5,7 +5,7 @@ from uuid import uuid4
 from core.game_state import state
 from _app_scripts.queue_round import party_history, party_session
 from _app_scripts.queue_round.party_session import PartyMode, PartySession
-from _app_scripts.queue_round.timeline_game import Card, Game, Settings, TITLE
+from _app_scripts.queue_round.timeline_game import Card, Game, RECAP_SECONDS, Settings, TITLE, tokens_seconds
 from _app_scripts.queue_round.timeline_stage import Stage
 
 
@@ -50,6 +50,16 @@ class Session(PartySession):
         # The next card is drawn early, so its cover is ready by the time it's dealt.
         return [game.card_view(card) for card in (game.current, game.upcoming) if card]
 
+    def _clip_span(self, view):
+        # The song starts during placement and continues through the answer and scores.
+        placing = view["phase"] == "place"
+        remaining = view["remaining"] or 0
+        if placing:
+            remaining += tokens_seconds(view["active_players"])
+        if placing or view.get("reveal_stage") == "tokens":
+            remaining += self.game.settings.reveal
+        return max(super()._clip_span(view), remaining + RECAP_SECONDS)
+
 
 MODE = PartyMode(
     key="timeline", title=TITLE, settings=Settings,
@@ -61,6 +71,7 @@ MODE = PartyMode(
     limits={"pick": (5, 300), "reveal": (2, 60), "start_cards": (1, 10), "cards": (0, 999), "target": (0, 999), "correct": (0, 10),
             "close": (0, 10), "tiebreak": (0, 1)},
     build_deck=_build_deck, deck_args=_deck_args, lobby_settings=("start_cards", "cards", "target", "tiebreak"),
+    next_game=("start_cards",),     # dealt when the game starts
     minimum=lambda settings: settings.start_cards + (settings.cards or 9),
     requirement="anime with cover art and an air date",
     make_game=lambda cards, settings: Game(

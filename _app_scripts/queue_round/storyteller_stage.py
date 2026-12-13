@@ -1,12 +1,15 @@
 """Storyteller board on the mpv window; the shared drawing lives in party_stage."""
 
+import math
+
 from PIL import Image, ImageDraw
 
 from _app_scripts.playback import osd_text
 from _app_scripts.queue_round.party_stage import (  # noqa: F401  (re-exported for tests and tools)
-    CARD_ASPECT, IMAGE_ASPECT, LABEL_SIZE, MUTED, RECAP_DONE, SAFE_WIDTH, TOKEN_PX, WHITE, Art, PartyStage,
-    _fetch_cover, _fit, _font, _grid, _need_more, _width, countdown_text,
+    CAPTION_RATIO, CARD_ASPECT, IMAGE_ASPECT, LABEL_SIZE, MUTED, RECAP_DONE, SAFE_WIDTH, TILE_EDGE, TILE_FILL, TOKEN_PX,
+    WHITE, Art, PartyStage, _fetch_cover, _fit, _font, _grid, _need_more, _width, countdown_text,
 )
+from _app_scripts.queue_round.storyteller_game import HAND_SIZE
 
 
 HEADER = "Storyteller"
@@ -15,6 +18,9 @@ TURN = "Storyteller Turn"
 REVEAL_RISE = 0.5         # seconds for a revealed card to rise out of the voting grid
 RESULT_STEP = 0.4         # seconds between the lines of a revealed result
 CLUE_APPEAR = 0.45        # seconds for the clue box to fade up
+LOOK_STEP = 0.45          # the storyteller choosing: their hand face down in a fan, a card lifting at a time
+LOOKS = (2, 2, 4, 1, 1, 3, 5, 0, 0, 3, 4, 4, 1, 5, 3)     # ...in this order, lingering on some: a browse, not a sweep
+FAN_SPREAD = 9            # degrees between neighbouring cards in the fan
 STORYTELLER_GOLD = (255, 200, 40, 255)     # the frame around the storyteller's card once it's revealed
 
 RULES = (    # **text** is drawn bold
@@ -23,6 +29,7 @@ RULES = (    # **text** is drawn bold
     "No need to know the anime: a clue about the cover works too.",
     "Everyone else **plays an anime** from their hand that fits the clue.",
     "Then everyone **votes** for the storyteller’s anime.",
+    "You can swap the anime you played, or change your vote, until time’s up.",
 )
 SCORING = (
     "**Find the storyteller’s anime:** 3 PTS, and the storyteller gets 3.",
@@ -68,6 +75,13 @@ def info_text(view, join_url=""):
     return None
 
 
+def _looking_at(view, since):
+    """The card of the storyteller's hand lifted while they choose; None while paused (or not choosing)."""
+    if view["phase"] == "clue" and not view["paused"]:
+        return LOOKS[int(since / LOOK_STEP) % len(LOOKS)] % HAND_SIZE
+    return None
+
+
 class Stage(PartyStage):
     HEADER, INFO, TURN = HEADER, INFO, TURN
     RULES, SCORING = RULES, SCORING
@@ -75,6 +89,7 @@ class Stage(PartyStage):
     def __init__(self, player):
         super().__init__(player)
         self.last_cover = None      # (card id, rect) of the last card shown in the spotlight
+        self.card_backs = {}        # (width, height, lifted, degrees) -> a face-down card, turned
 
     def _draw_token_flight(self, canvas, cards, area, since, ballots):
         """The votes stage: the tokens waiting under the board fly one by one to the cards they voted for.
@@ -115,18 +130,90 @@ class Stage(PartyStage):
         if card.get("voters"):
             self._tokens(ImageDraw.Draw(canvas), x, y + h, w, band, card["voters"])
 
-    def _draw_seats(self, canvas, view, area):
+    def _draw_seats(self, canvas, view, area, since):
         seats = view["seats"]
         order = [seat for seat in seats if seat["storyteller"]] + [seat for seat in seats if not seat["storyteller"]]
-        if view["phase"] == "clue":
+        choosing_clue = view["phase"] == "clue"
+        if choosing_clue:
             order = [seat for seat in order if seat["storyteller"]]   # only the storyteller acts now
         if not order:
             return
         gap = max(6, round((area[2] - area[0]) * .015))
         w, h, positions = _grid(len(order), area, CARD_ASPECT, gap, max_height=(area[3] - area[1]) * .72)
         for seat, (x, y) in zip(order, positions):
+            if choosing_clue and not seat["submitted"]:
+                room = (area[3] - area[1]) * .1         # a little more of the board than the one card had
+                self._draw_choosing(canvas, seat["name"], (area[0], max(area[1], y - room), area[2],
+                                                           min(area[3], y + h + room)), w, _looking_at(view, since))
+                continue
             self._card(canvas, x, y, w, h, caption=seat["name"], caption_colors=self.colors(seat["name"]),
                        face_down=seat["submitted"], empty=not seat["submitted"], thick=seat["storyteller"])
+
+    def _draw_choosing(self, canvas, name, box, seat_w, lifted):
+        """The storyteller choosing: their hand face down in a fan, the card they're looking at lifted out of it
+        with a gold edge, and their name underneath."""
+        x0, y0, x1, y1 = box
+        band_h = max(12, round(seat_w * CAPTION_RATIO))
+        gap = max(4, band_h // 3)
+        # The fan in units of a card's width, round a point below the hand. How far it reaches comes from every
+        # card's corners, lifted or not, so the fan doesn't move as cards lift.
+        card_h = 1 / IMAGE_ASPECT
+        radius, lift = card_h * 2.4, card_h * .2
+        angles = [math.radians((index - (HAND_SIZE - 1) / 2) * FAN_SPREAD) for index in range(HAND_SIZE)]
+        xs, ys = [], []
+        for angle in angles:
+            sin, cos = math.sin(angle), math.cos(angle)
+            for distance in (radius, radius + lift):
+                for dx, dy in ((-.5, -card_h / 2), (.5, -card_h / 2), (.5, card_h / 2), (-.5, card_h / 2)):
+                    xs.append(distance * sin + dx * cos - dy * sin)
+                    ys.append(-distance * cos + dx * sin + dy * cos)
+        unit = min((x1 - x0) * .9 / (max(xs) - min(xs)), (y1 - y0 - band_h - gap) / (max(ys) - min(ys)))
+        if unit < 6:
+            return
+        fan_h = (max(ys) - min(ys)) * unit
+        first = y0 + (y1 - y0 - fan_h - gap - band_h) / 2        # the fan and the name, centred together
+        pivot_x, pivot_y = (x0 + x1) / 2 - (max(xs) + min(xs)) / 2 * unit, first - min(ys) * unit
+        width, height = max(4, round(unit)), max(6, round(unit * card_h))
+        order = [index for index in range(HAND_SIZE) if index != lifted] + ([lifted] if lifted is not None else [])
+        for index in order:     # the lifted card over its neighbours
+            angle = angles[index]
+            distance = (radius + (lift if index == lifted else 0)) * unit
+            back = self._card_back(width, height, index == lifted, round(math.degrees(angle), 3))
+            canvas.alpha_composite(back, (round(pivot_x + distance * math.sin(angle) - back.width / 2),
+                                          round(pivot_y - distance * math.cos(angle) - back.height / 2)))
+        top, band_w = round(first + fan_h + gap), round(seat_w)
+        left = round((x0 + x1 - band_w) / 2)
+        fill, ink = self.colors(name)
+        draw = ImageDraw.Draw(canvas)
+        draw.rectangle((left, top, left + band_w - 1, top + band_h - 1), fill=fill)
+        font, text = _fit(name, band_h * .5, max(9, band_h * .28), band_w - 2 * max(4, self.border))
+        draw.text((left + band_w / 2, top + band_h / 2), text, font=font, fill=ink, anchor="mm")
+
+    def _card_back(self, width, height, lifted, degrees):
+        """A face-down card turned by degrees (clockwise), gold-edged when lifted; kept, as the fan only has a few."""
+        key = (width, height, lifted, degrees)
+        back = self.card_backs.get(key)
+        if back is None:
+            if len(self.card_backs) > 64:
+                self.card_backs.clear()
+            border = max(2, round(width * .035))
+            # A dark rim round the edge, so where cards overlap the one in front ends cleanly.
+            rim = max(1, border // 2)
+            card = Image.new("RGBA", (width + 2 * rim, height + 2 * rim), (*TILE_FILL[:3], 255))
+            draw = ImageDraw.Draw(card)
+            draw.rectangle((rim, rim, rim + width - 1, rim + height - 1), fill=(*TILE_FILL[:3], 255),  # solid: they overlap
+                           outline=STORYTELLER_GOLD if lifted else (*TILE_EDGE[:3], 255),
+                           width=border * (2 if lifted else 1))
+            inset = rim + max(3, width // 9)
+            draw.rectangle((inset, inset, card.width - inset - 1, card.height - inset - 1),
+                           outline=(90, 90, 90, 255), width=max(1, border // 2))     # solid, as is the diamond
+            size = width * .16
+            mid_x, mid_y = card.width / 2, card.height / 2
+            draw.polygon([(mid_x, mid_y - size), (mid_x + size * .7, mid_y), (mid_x, mid_y + size),
+                          (mid_x - size * .7, mid_y)], fill=STORYTELLER_GOLD if lifted else (120, 120, 120, 255))
+            back = card.convert("RGBa").rotate(-degrees, Image.Resampling.BICUBIC, expand=True).convert("RGBA")
+            self.card_backs[key] = back
+        return back
 
     def _vote_layout(self, cards, area):
         """Card size and positions for voting and the reveal; each slot keeps a band under its card for votes."""
@@ -335,7 +422,7 @@ class Stage(PartyStage):
 
     def _reserved_bottom(self, view, h):
         # Voting and the reveal share one layout so a revealed card rises from its grid slot.
-        return round(h * .17) if view["phase"] in ("vote", "reveal") else 0
+        return round(h * .17) if view["phase"] in ("decoy", "vote", "reveal") else 0
 
     def _timing(self, view, since):
         phase, stage = view["phase"], view.get("reveal_stage")
@@ -353,7 +440,7 @@ class Stage(PartyStage):
         flying = view.get("reveal_stage") == "tokens" and since < self.tokens_end
         return (int(rise * 10) if rise < 1 else -1, int(appear * 10) if appear < 1 else -1,
                 int(recap * 15) if recap < RECAP_DONE else -1, min(shown, 12),
-                int(since * 20) if flying else -1)
+                int(since * 20) if flying else -1, _looking_at(view, since))
 
     def _draw(self, canvas, view, area, since):
         rise, appear, recap, shown = self._timing(view, since)
@@ -362,9 +449,11 @@ class Stage(PartyStage):
         if phase == "lobby":
             self._draw_lobby(canvas, view, area)
         elif phase in ("waiting", "clue"):
-            self._draw_seats(canvas, view, area)
+            self._draw_seats(canvas, view, area, since)
         elif phase == "decoy":
             self._draw_clue(canvas, view, area, appear)
+            self._draw_ballots(canvas, [{"name": seat["name"], "voted": seat["submitted"]}
+                                        for seat in view["seats"] if not seat["storyteller"]])
         elif phase == "vote":
             self._draw_board(canvas, cards, area)
             self._draw_ballots(canvas, view.get("ballots") or [])

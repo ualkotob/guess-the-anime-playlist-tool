@@ -63,7 +63,6 @@ HTML = r"""
   <div class="pp-head">
     <header class="pp-header">
       <div><div class="pp-mode">Majority</div><h2 class="pp-title"></h2></div>
-      <div class="pp-clock" aria-hidden="true"></div>
     </header>
     <p class="pp-info" role="status"></p>
     <p class="pp-action-status" role="status" hidden></p>
@@ -84,7 +83,6 @@ HTML = r"""
       <div class="mj-results"></div>
       <p class="mj-hint" hidden></p>
     </div>
-    <div class="pp-seat" hidden><button type="button" class="pp-seat-btn"></button></div>
   </div>
   <div class="pp-rules" hidden>
     <h4>How to play</h4>
@@ -95,7 +93,6 @@ HTML = r"""
   <div class="mj-result-box" hidden></div>
   <div class="mj-groups" hidden></div>
   <section class="pp-shelf pp-scores" hidden><h3>Standings</h3><ul class="pp-ranks"></ul></section>
-  <details class="pp-shelf pp-manage" hidden><summary><h3>Players</h3></summary><ul class="pp-ranks"></ul></details>
 </section>
 <script>
 (() => {
@@ -113,11 +110,6 @@ HTML = r"""
   const hint = panel.querySelector('.mj-hint');
   const resultBox = panel.querySelector('.mj-result-box');
   const groupsBox = panel.querySelector('.mj-groups');
-  const manage = panel.querySelector('.pp-manage');
-  try { manage.open = localStorage.getItem('gta_storyteller_players_open') === '1'; } catch {}
-  manage.addEventListener('toggle', () => {
-    try { localStorage.setItem('gta_storyteller_players_open', manage.open ? '1' : '0'); } catch {}
-  });
   let view = null;
   let searchId = 0;
   let searchTimer = null;
@@ -187,6 +179,11 @@ HTML = r"""
   function choose(result) {
     if (!(view.can_answer || view.can_ban)) return;
     Party.send({ card: result.id });
+    clearTimeout(searchTimer);      // the pick shows above the box, which is clean for a change of mind
+    search.value = '';
+    results = [];
+    resultsFor = '';
+    renderResults();
   }
 
   function renderResults() {
@@ -227,7 +224,7 @@ HTML = r"""
       current.dataset.key = key;
       const text = document.createElement('div');
       text.append(chosen.title, Object.assign(document.createElement('small'), {
-        textContent: (banning ? 'Your ban' : 'Your answer') + '. You can change it until time’s up.' }));
+        textContent: (banning ? 'Your ban' : 'Your answer') + '. Search for another to change it until time’s up.' }));
       current.replaceChildren(cover(chosen.cover, chosen.title), text);
     }
     search.disabled = !socket.connected || !answering;
@@ -329,7 +326,7 @@ HTML = r"""
         if (view.role === 'banner') return 'You’re the banner this round: you don’t answer. ' + count;
         return (view.banner ? view.banner + ' is secretly banning an anime. ' : '') + count;
       }
-      case 'reveal': return 'Watch the TV.';
+      case 'reveal': return 'Watch the screen.';
       case 'recap': return 'Round ' + view.round;
       default: return '';
     }
@@ -337,7 +334,7 @@ HTML = r"""
 
   function render(snapshot, fresh) {
     view = snapshot;
-    const key = view.game + '/' + view.turn;
+    const key = [view.game, view.turn, view.role_revision].join('/');
     if (key !== roundKey) {         // a new round: a clean search box and prompt form
       roundKey = key;
       search.value = '';
@@ -373,6 +370,7 @@ HTML = r"""
     panel, render, title: 'Majority',
     reset: () => { roundKey = ''; results = []; },
     acting: v => v.can_pick || ((v.can_answer && !v.own_answer) || (v.can_ban && !v.own_ban)),
+    typing: v => (v.can_answer && !v.own_answer) || (v.can_ban && !v.own_ban) ? search : null,
     standings: v => v.phase === 'recap' ? { heading: 'Round points / Game total', round: true }
       : v.phase === 'finished' ? { heading: 'Final standings', round: false } : null,
   });

@@ -261,6 +261,9 @@ def _render_coming_up_frame(title_text, details, pil_image, y, osd_w, osd_h, alp
             f"\\fs{fs_details}}}{_esc(details_wrapped)}"
         )
 
+    if _list_on_tv():
+        step_aside()        # measured and kept, and drawn when the list goes (come_back)
+        return
     try:
         osd_text.osd_command('osd-overlay', _COMING_UP_ASS_OSD_ID, 'ass-events',
                      "\n".join(events), osd_w, osd_h, 3, 'no')
@@ -434,6 +437,37 @@ def fast_forward_to_end(speed=4, ff_ms=500):
         # root.after(0, show_skip_to_end_osd)
 
     _ff_to_end_after = root.after(ff_ms, _finish)
+
+
+def _list_on_tv():
+    from _app_scripts.playback import projected_list
+    return projected_list.visible()
+
+
+def step_aside():
+    """A list the host is showing on the TV has the screen: clear the popup from it, but keep it up."""
+    global _coming_up_img_overlay
+    try:
+        osd_text.osd_command('osd-overlay', _COMING_UP_ASS_OSD_ID, 'none', '', 0, 0, 0, 'no')
+    except Exception:
+        pass
+    if _coming_up_img_overlay is not None:
+        try:
+            _coming_up_img_overlay.remove()
+        except Exception:
+            pass
+        _coming_up_img_overlay = None
+
+
+def come_back():
+    """The list has gone from the TV: draw the popup again where it settled, if it's still up."""
+    if not _coming_up_osd_visible or not _coming_up_current_frame:
+        return
+    osd_w, osd_h = _coming_up_get_osd_dims()
+    if not osd_w or not osd_h:
+        return
+    title_text, details, pil_image = _coming_up_current_frame
+    _render_coming_up_frame(title_text, details, pil_image, max(4, round(osd_h * 0.014)), osd_w, osd_h, 1.0)
 
 
 def _hide_coming_up_osd():

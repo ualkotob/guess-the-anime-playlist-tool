@@ -1,11 +1,14 @@
+from concurrent.futures import Future
 import random
+import sys
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
 from _app_scripts.queue_round.party_game import ALL_IN_SECONDS
 from _app_scripts.queue_round.party_game import START_SECONDS
-from _app_scripts.queue_round.timeline_game import Card, Game, Settings, tokens_seconds
+from _app_scripts.queue_round.timeline_game import Card, Game, RECAP_SECONDS, Settings, tokens_seconds
 
 
 YEARS = [1998, 2004, 2006, 2009, 2011, 2013, 2016, 2019, 2021, 2023, 2001, 2015]
@@ -37,6 +40,77 @@ def pick(game, key, gap, now):
 
 def right_gap(game):
     return game._gaps_for(game.cards[game.current].year).start
+
+
+@pytest.mark.parametrize("length", (20, 90))
+def test_theme_starts_early_enough_to_cover_placement_reveal_and_scores(monkeypatch, length):
+    from _app_scripts.queue_round import party_session, timeline
+
+    game, names = make_game()
+    session = timeline.Session.__new__(timeline.Session)
+    session.game = game
+    clip = SimpleNamespace(duration=length, idle_active=False, command_async=Mock())
+    make_clip = Mock(return_value=clip)
+    monkeypatch.setitem(sys.modules, "mpv", SimpleNamespace(MPV=make_clip))
+    session.clip = None
+    session.clip_state = ""
+    session.reveal_key = session._clip_cue(game.current)
+    pending = Future()
+    pending.set_result(("theme.webm", {}))
+    session.clips = {game.current: pending}
+    session.track_turn = game.turn
+    monkeypatch.setattr(session, "_background", lambda *_args: None)
+    monkeypatch.setattr(party_session.random, "uniform", lambda _low, high: high)
+
+    session._audio(0, game.view(0))
+
+    needed = game.settings.pick + tokens_seconds(len(names)) + game.settings.reveal + RECAP_SECONDS
+    assert make_clip.call_args.kwargs["loop_file"] == "inf"
+    load, seek = clip.command_async.call_args_list
+    assert load.args == ("loadfile", "theme.webm", "replace")
+    command, position, mode = seek.args
+    assert (command, mode) == ("seek", "absolute+exact")
+    assert float(position) == pytest.approx(max(0, length - needed))
+
+
+
+def audio_session(monkeypatch, game, playing_card):
+    """A Timeline session mid-game: playing_card's theme playing (or None: the background music)."""
+    from _app_scripts.queue_round import timeline
+
+    session = timeline.Session.__new__(timeline.Session)
+    session.game = game
+    session.clip = SimpleNamespace(duration=90, idle_active=False, command_async=Mock(), volume=0, mute=False,
+                                   pause=False)
+    session.clip_state = "playing" if playing_card else ""
+    session.clip_play_at, session.clip_level, session.clip_entry = 0, 1.0, None
+    session.last_card = playing_card
+    session.reveal_key = session._clip_cue(playing_card)
+    pending = Future()
+    pending.set_result(("theme.webm", {}))
+    session.clips = {playing_card: pending} if playing_card else {}
+    session.track_turn, session.track_due = session._track_key(), False
+    wanted = []
+    monkeypatch.setattr(session, "_background", lambda want, _now: wanted.append(want))
+    return session, wanted
+
+
+def test_the_final_standings_keep_the_theme_playing(monkeypatch):
+    game, _names = make_game()
+    session, wanted = audio_session(monkeypatch, game, game.current)
+    game.finish(10)
+    session._audio(10, game.view(10))       # the final board asks for no card...
+    session._audio(20, game.view(20))
+    assert session.clip_state == "playing" and not session.clip.command_async.called     # ...and the theme plays on
+    assert wanted == [False, False]                                                      # the music stays out of it
+
+
+def test_the_final_standings_keep_the_background_music_playing(monkeypatch):
+    game, _names = make_game()
+    session, wanted = audio_session(monkeypatch, game, None)
+    game.finish(10)
+    session._audio(10, game.view(10))
+    assert wanted == [True] and not session.track_due        # the same track carries on
 
 
 def test_one_card_starts_on_the_timeline_and_each_turn_deals_one():
@@ -219,8 +293,8 @@ def make_stage(monkeypatch, size=(1920, 1080)):
     monkeypatch.setattr(osd_text, "osd_command", lambda *_args: None)
     monkeypatch.setattr(party_stage, "_fetch_cover", lambda _url: party_stage.Art(Image.new("RGBA", (70, 100), "red")))
     frames = []
-    backend = SimpleNamespace(force_window=False, command=lambda *_args: None,
-                              create_image_overlay=lambda: SimpleNamespace(update=frames.append))
+    from mpv_fake import Player as FakeMpv
+    backend = FakeMpv(frames)
     return Stage(SimpleNamespace(_p=backend, get_osd_size=lambda: size)), frames, labels
 
 
@@ -313,6 +387,18 @@ def play_card(game, now, chosen):
     game.advance(now)
 
 
+def test_host_ends_after_the_answer_when_no_points_were_scored():
+    game, _names = make_game()
+    game.request_end_after_round(1)
+    assert pick(game, "seat0", 0 if right_gap(game) else len(game.columns()), 1)      # wrong
+    game.advance(2)
+    assert game.phase == "reveal" and game.reveal_stage == "tokens"
+    game.tick(game.deadline)
+    assert game.reveal_stage == "answer" and game.view(3)["last_turn"]
+    game.tick(game.deadline)
+    assert game.phase == "finished" and game.rounds == game.turn == 1
+
+
 @pytest.mark.parametrize("tiebreak", [False, True])
 def test_a_tie_for_the_lead_plays_on_only_with_the_tiebreak_setting(tiebreak):
     from _app_scripts.queue_round.timeline_stage import Stage
@@ -382,9 +468,23 @@ def test_the_host_can_change_the_starting_cards_in_the_lobby():
     assert len(game.timeline) == 4 and len({game.cards[card].year for card in game.timeline}) == 4
     assert counted() == total                           # the old starting card went back in the deck
     assert game.update_settings(start_cards=1) and len(game.timeline) == 1 and counted() == total
-    form = timeline.Session._player_view(SimpleNamespace(game=game, mode=timeline.MODE, web_colors={}),
-                                          0, "seat0", True)["settings_form"]
+    session = timeline.Session.__new__(timeline.Session)
+    session.mode, session.game, session.web_colors = timeline.MODE, game, {}
+    form = session._player_view(0, "seat0", True)["settings_form"]
     assert [field["key"] for field in form] == ["start_cards", "cards", "target", "tiebreak"]
     game.advance(0)
     game.advance(0)
     assert not game.update_settings(start_cards=3) and len(game.timeline) == 1     # not once it's started
+
+
+def test_a_card_nobody_places_is_skipped_and_stays_off_the_timeline():
+    game, _names = make_game(cards=3)
+    skipped, timeline = game.current, list(game.timeline)
+    assert game.round_number() == 1
+    game.advance(2)
+    assert game.phase == "place" and game.current != skipped and game.timeline == timeline
+    assert game.rounds == 0 and game.round_number() == 1        # still the first card that counts
+    assert game.view(2)["skipped"] == "Card skipped: nobody placed it."
+    assert pick(game, "seat0", right_gap(game), 3)
+    next_card(game, 4)
+    assert game.rounds == 1 and game.round_number() == 2 and game.view(4)["skipped"] == ""

@@ -48,6 +48,7 @@ from ...playback import image_loader
 # eventual lightning-state migration to ``core.game_state``.
 character_image_overlay           = None   # mpv image overlay object
 _character_image_overlay_source   = None   # last `character` arg, for re-resize
+_character_image_answer_view = False
 
 
 # =============================================================================
@@ -271,8 +272,8 @@ def get_character_round_image(types=['m'], min_desc_length=0, data=None, queue=F
 # Single-image mpv overlay (used by base CHARACTER round + variants)
 # =============================================================================
 
-def toggle_character_image_overlay(character=None, destroy=False):
-    global character_image_overlay, _character_image_overlay_source
+def toggle_character_image_overlay(character=None, destroy=False, *, answer_view=False):
+    global character_image_overlay, _character_image_overlay_source, _character_image_answer_view
 
     if destroy or not character:
         if character_image_overlay is not None:
@@ -282,10 +283,17 @@ def toggle_character_image_overlay(character=None, destroy=False):
                 pass
             character_image_overlay = None
         _character_image_overlay_source = None
+        _character_image_answer_view = False
         return
 
     _character_image_overlay_source = character
+    _character_image_answer_view = answer_view
     _update_character_image_overlay()
+
+
+def redraw_answer_overlay():
+    if _character_image_answer_view:
+        _update_character_image_overlay()
 
 
 def _update_character_image_overlay():
@@ -365,7 +373,16 @@ def _update_character_image_overlay():
     border = scl(4)
     canvas = Image.new("RGBA", (osd_w, osd_h), (0, 0, 0, 0))
     cx = (osd_w - new_w) // 2
-    cy = int((osd_h - new_h) // 2 - osd_h * 0.025)
+    cy = (osd_h - new_h) // 2
+    if _character_image_answer_view:
+        from ...information import information_popup
+
+        cy -= information_popup.get_title_popup_upward_shift(
+            (osd_w, osd_h),
+            (cx - border, cy - border, cx + new_w + border + 1, cy + new_h + border + 1),
+        )
+    else:
+        cy = int(cy - osd_h * 0.025)
     # Black border rect
     draw = ImageDraw.Draw(canvas)
     draw.rectangle([cx - border, cy - border, cx + new_w + border, cy + new_h + border], fill=(0, 0, 0, 242))

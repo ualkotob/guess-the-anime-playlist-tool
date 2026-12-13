@@ -1,5 +1,7 @@
 """Rules for Crossover: a grid of 12 anime; each turn one player links two of them with a one-word clue, and
-everyone else picks the two they think it means. The pair then leaves the grid for two new anime."""
+everyone else picks the two they think it means. The pair then leaves the grid for two new anime.
+
+A round nobody plays is skipped, uncounted: no clue in time (a new grid comes in), or no picks (the pair stays)."""
 
 from collections import Counter
 from dataclasses import dataclass
@@ -44,7 +46,9 @@ class Card:
 
 class Game(PartyGame):
     MIN_PLAYERS = MIN_PLAYERS
+    OPENING_PHASES = ("clue",)
     ROUND_PHASES = ("waiting", "clue", "guess", "reveal")
+    TURN_ROLE = ("clue", "giver", "Clue Giver")
 
     def __init__(self, cards, settings, *, rng=None):
         super().__init__(settings, rng=rng)
@@ -121,20 +125,29 @@ class Game(PartyGame):
             self._replace_pair()
         else:
             self.fresh = set()
-        if self.giver in self.rotation:     # the next player round the table gives the clue
-            index = self.rotation.index(self.giver) + 1
+        if self._scheduled_turn_player in self.rotation:
+            index = self.rotation.index(self._scheduled_turn_player) + 1
             order = self.rotation[index:] + self.rotation[:index]
         else:
             order = self.rotation
-        self.giver = next(key for key in order if key in eligible)
+        self.giver = self._scheduled_turn_player = next(key for key in order if key in eligible)
         self.round_players = [key for key in self.rotation if key in eligible]
-        offered = self.rng.sample(self.grid, min(len(self.grid), PAIRS * PICKS))
-        self.pairs = [tuple(offered[index:index + PICKS]) for index in range(0, len(offered) - 1, PICKS)]
+        self._offer_pairs()
         self.pair, self.reveal_order, self.answer_stage, self.clue = None, [], None, ""
         self.picks, self.found, self.results, self.scored = {}, set(), {}, False
         self.turn += 1
         self._mark_played(eligible)
-        self._set_phase("clue", now, self.settings.clue)
+        self._set_phase("clue", now, setting="clue")
+
+    def _offer_pairs(self):
+        offered = self.rng.sample(self.grid, min(len(self.grid), PAIRS * PICKS))
+        self.pairs = [tuple(offered[index:index + PICKS]) for index in range(0, len(offered) - 1, PICKS)]
+
+    def _turn_role_players(self):
+        return self.round_players
+
+    def _on_turn_assigned(self, previous):
+        self._offer_pairs()   # the previous giver has seen their offers and will now guess
 
     def guessers(self):
         """Everyone dealt into the turn but the Clue Giver, in turn order."""
@@ -142,7 +155,7 @@ class Game(PartyGame):
 
     def _on_sit_out(self, key, now):
         if key == self.giver and self.phase == "clue":
-            self._next_turn(now, "The Clue Giver sat out.")     # nobody waits out the clue clock
+            self._skip_turn(now, "Round skipped: the Clue Giver sat out.")  # nobody waits out the clue clock
             return True
         return False
 
@@ -169,12 +182,13 @@ class Game(PartyGame):
         if self.phase == "clue":
             pair = next((pair for pair in self.pairs if card in pair), None)
             clue = event.get("clue")
-            if key != self.giver or pair is None or clue_problem(clue, *(self.cards[c].title for c in pair)):
+            if (key != self.giver or pair is None or event.get("role_revision", self.role_revision) != self.role_revision
+                    or clue_problem(clue, *(self.cards[c].title for c in pair))):
                 return False
             self.pair, self.clue = pair, clue.strip()
             self.status = ""
             self.seats[key].played = True
-            self._set_phase("guess", self._clock(now), self.settings.guess)
+            self._set_phase("guess", self._clock(now), setting="guess")
             return True
         if self.phase != "guess" or key == self.giver or card not in self.grid:
             return False
@@ -201,7 +215,10 @@ class Game(PartyGame):
             self._start_turn(now)
         elif self.phase == "clue":          # no clue: on to the next player, with a new grid
             self._deal_grid()
-            self._next_turn(now, "No clue, so a new grid.")
+            giver = self.seats[self.giver].name if self.giver in self.seats else "The Clue Giver"
+            self._skip_turn(now, f"Round skipped: {giver} didn’t give a clue, so a new grid.")
+        elif self.phase == "guess" and not self.picks:      # nobody picked: the pair stays on the grid, a secret
+            self._skip_turn(now, "Round skipped: nobody picked.")
         elif self.phase == "guess":
             count = sum(len(picks) for picks in self.picks.values())
             self._set_phase("reveal", now, token_flight(count) + TOKENS_LINGER)     # the picks fly to the cards
@@ -210,7 +227,7 @@ class Game(PartyGame):
         elif self.phase == "answer" and self.answer_stage == "first":
             self._tally()
             self.answer_stage = "second"
-            self._set_phase("answer", now, self.settings.reveal)
+            self._set_phase("answer", now, setting="reveal")
         elif self.phase == "answer":
             self._set_phase("recap", now, RECAP_SECONDS)
         elif self.phase == "recap":
@@ -224,7 +241,7 @@ class Game(PartyGame):
         self.reveal_order = sorted(self.pair, key=self.grid.index)
         self.answer_stage = "first"
         self.rounds += 1            # counted from the first anime, so the round number stays on the TV
-        self._set_phase("answer", now, self.settings.reveal)
+        self._set_phase("answer", now, setting="reveal")
 
     def _tally(self):
         """Score the turn (once). Guessers who picked nothing don't count against the Clue Giver."""
@@ -243,12 +260,6 @@ class Game(PartyGame):
                 self._give(key, points)
         self.scored = True
         self.incoming = [card for card in (self._draw(self.cards[old].tier) for old in self.pair) if card is not None]
-
-    def _next_turn(self, now, status=""):
-        self.status = status
-        self._set_phase("waiting", now)
-        if not self.paused:     # a paused game deals the next turn once it carries on
-            self._start_turn(now)
 
     def finish(self, now):
         if self.phase == "finished":

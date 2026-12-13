@@ -120,6 +120,7 @@ class GameState:
             auto_info_start=False,          # persisted: auto-show info popup at round start
             auto_info_end=False,            # persisted: auto-show info popup at round end
             vote_skip_enabled=False,        # persisted: majority web skip after full info reveal
+            show_queue_on_screen=False,     # persisted: the web host page's queue lists show on the screen as they open
             auto_refresh_toggle=False,      # persisted: auto-refresh metadata on fetch
             auto_bonus_start=None,          # runtime: None=off, 'random' or a bonus type key=on
             auto_reveal_start=None,         # runtime (not saved): None=off | 'auto' | 'blind' | 'reveal' | 'mute' — auto-queue a round each theme

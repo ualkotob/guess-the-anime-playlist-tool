@@ -10,7 +10,7 @@ from PIL import Image, ImageDraw
 
 from _app_scripts.queue_round.imposter_game import CLUE_STEP
 from _app_scripts.queue_round.party_game import TOKEN_MOVE_TIME, TOKEN_WAIT, token_flight, token_step
-from _app_scripts.queue_round.party_stage import MUTED, RECAP_DONE, WHITE, GridStage, _fit, _font, _smooth
+from _app_scripts.queue_round.party_stage import RECAP_DONE, WHITE, GridStage, _fit, _font, _mid_ink, _smooth
 
 
 HEADER = "Imposter"
@@ -18,6 +18,7 @@ INFO = "Imposter Info"
 TURN = "Imposter Turn"
 ZOOM_IN = 0.3             # a clue growing into the spotlight
 ANSWER_PANEL = 3.0        # seconds the answer's result covers the grid before stepping aside
+GUESS_PANEL = 4.0         # ...and a caught Imposter's last chance, before the grid comes back for the guess
 SETTLE = 0.45             # ...and moving to its player's place, at the end of its turn
 SECRET_GREEN = (60, 200, 90, 255)
 WRONG_RED = (230, 60, 60, 255)
@@ -71,7 +72,7 @@ def info_text(view, join_url=""):
     if phase == "vote":
         return f"{view['voted']}/{total} VOTED"
     if phase == "guess":
-        return f"{view.get('imposter') or 'THE IMPOSTER'} IS GUESSING"
+        return f"LAST GUESS: {view.get('imposter') or 'THE IMPOSTER'}"
     return None     # the info popup has this space at the answer
 
 
@@ -92,12 +93,14 @@ class Stage(GridStage):
         return view.get("grid") or []
 
     def _animation(self, view, since):
-        phase = view["phase"]
-        moving = (phase == "reveal" and (since < ZOOM_IN or since > CLUE_STEP - SETTLE)
-                  or (phase == "verdict" and view.get("verdict_stage") == "tokens" and since < self.tokens_end))
+        phase, stage = view["phase"], view.get("verdict_stage")
+        # A message growing in over the grid only shows its words once it's most of the way there.
+        zooming = since < ZOOM_IN and ((phase == "verdict" and stage == "accuse") or phase == "guess")
+        moving = (zooming or phase == "reveal" and (since < ZOOM_IN or since > CLUE_STEP - SETTLE)
+                  or (phase == "verdict" and stage == "tokens" and since < self.tokens_end))
         recap = since if phase == "recap" else RECAP_DONE
         return (int(since * 20) if moving else -1, int(recap * 15) if recap < RECAP_DONE else -1,
-                phase == "answer" and since >= ANSWER_PANEL)
+                phase == "answer" and since >= ANSWER_PANEL, phase == "guess" and since >= GUESS_PANEL)
 
     def _draw(self, canvas, view, area, since):
         phase = view["phase"]
@@ -155,10 +158,11 @@ class Stage(GridStage):
             font, text = _fit(player["clue"], min(height * .42, self.fs(52)), 10, x1 - x0 - 2 * pad)
             draw.text((x0 + pad, mid), text, font=font, fill=ink, anchor="lm")
         elif phase == "clue":
-            text, fill = ("READY", ink) if player["clued"] else ("writing…", MUTED)
+            text, fill = ("READY", ink) if player["clued"] else ("writing…", _mid_ink())
             draw.text((x0 + pad, mid), text, font=_font(min(height * .26, self.fs(30))), fill=fill, anchor="lm")
         elif phase in ("reveal", "vote", "verdict", "guess", "answer") and not player["clued"]:
-            draw.text((x0 + pad, mid), "no clue", font=_font(min(height * .26, self.fs(30))), fill=MUTED, anchor="lm")
+            draw.text((x0 + pad, mid), "no clue", font=_font(min(height * .26, self.fs(30))), fill=_mid_ink(),
+                      anchor="lm")
         if phase == "vote" and player["voted"]:      # who's voted, not who for
             self._tick(draw, x1 - pad - size, y0 + pad, size)
 
@@ -186,7 +190,8 @@ class Stage(GridStage):
         phase, stage = view["phase"], view.get("verdict_stage")
         players, slots = view["players"], layout["slots"]
         spotlight = view.get("spotlight")
-        dim = .6 if phase == "reveal" or (phase == "verdict" and stage in ("accuse", "verdict")) else 0
+        last_chance = phase == "guess" and since < GUESS_PANEL
+        dim = .6 if phase == "reveal" or (phase == "verdict" and stage in ("accuse", "verdict")) or last_chance else 0
         self._draw_grid(canvas, view, layout, dim)
         imposter = view.get("imposter")
         settle_at = CLUE_STEP - SETTLE
@@ -216,26 +221,33 @@ class Stage(GridStage):
                               stroke_width=max(1, self.border // 2), stroke_fill=(0, 0, 0, 255))
         if phase in ("verdict", "guess", "answer"):
             self._draw_votes(canvas, view, layout, since if phase == "verdict" and stage == "tokens" else None)
+        quiet = _mid_ink()      # the smaller lines under a message
         if phase == "verdict" and stage in ("accuse", "verdict"):
             accused, imposter_name = view.get("accused"), view.get("imposter")
             if stage == "accuse":
                 lines = ([("chip", accused), ("is…", None, 1)] if accused
                          else [("THE VOTE IS TIED" if view.get("votes") else "NO VOTES", None, 1),
-                               ("Nobody is accused", MUTED, .6)])
+                               ("Nobody is accused", quiet, .6)])
             elif accused:
                 lines = [("chip", accused), ("…the Imposter!", IMPOSTER_RED, 1.1)] if view.get("caught") else \
-                    [("chip", accused), ("…is not the Imposter", None, .9), (f"The Imposter was {imposter_name}", MUTED, .6)]
+                    [("chip", accused), ("…is not the Imposter", None, .9), (f"The Imposter was {imposter_name}", quiet, .6)]
             else:
                 lines = [("chip", imposter_name or "?"), ("was the Imposter", IMPOSTER_RED, 1),
-                         ("…and got away with it", MUTED, .6)]
+                         ("…and got away with it", quiet, .6)]
             self._center_panel(canvas, view, layout, lines, appear=since / ZOOM_IN if stage == "accuse" else 1)
+        if last_chance:     # what's happening, then the grid back for everyone to guess along
+            points = (view.get("scoring") or {}).get("guessed")
+            self._center_panel(canvas, view, layout, [
+                ("chip", view.get("imposter") or "?"), ("gets one last guess!", None, 1),
+                ("Pick the anime on the player page" + (f" · +{points_text(points)} if right" if points else ""),
+                 quiet, .55)], appear=since / ZOOM_IN)
         if phase == "answer" and since < ANSWER_PANEL:      # how it went, then the grid with the answer lit up
             secret = next((card for card in view["grid"] if card["id"] == view.get("secret")), None)
-            outcome = {"guessed": ("guessed it!", WHITE), "caught": ("guessed wrong", None),
+            outcome = {"guessed": ("guessed it!", None), "caught": ("guessed wrong", None),
                        "escaped": ("got away", IMPOSTER_RED), "unseen": ("got away without a vote", IMPOSTER_RED)}
             text, color = outcome.get(view.get("outcome"), ("", None))
             self._center_panel(canvas, view, layout, [("chip", view.get("imposter") or "?"), (text, color, 1),
-                                                       (f"It was {secret['title']}" if secret else "", MUTED, .55)])
+                                                       (f"It was {secret['title']}" if secret else "", quiet, .55)])
 
     def _draw_votes(self, canvas, view, layout, since):
         """Each vote as a token in the voter's colours on the player they voted for; flying there first."""

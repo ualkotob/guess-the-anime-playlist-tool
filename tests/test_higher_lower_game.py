@@ -126,6 +126,8 @@ def test_rounds_take_turns_between_score_and_members_or_stick_to_one():
     for now in range(1, 200):
         if game.phase == "guess" and game.question == 1 and (not measures or measures[-1][1] != game.rounds):
             measures.append((game.measure, game.rounds))
+        if game.phase == "guess":
+            call(game, "seat0", "higher", now)
         game.advance(now)
     assert [m for m, _ in measures[:4]] == ["score", "members", "score", "members"]
     game, _names = make_game(1, score=False)
@@ -159,6 +161,17 @@ def test_points_follow_the_settings_and_rounds_end_the_game():
     assert record["correct"] == {"Player 0": 2, "Player 1": 1}
 
 
+def test_host_ends_after_the_whole_round_of_questions():
+    game, _names = make_game(group=2)
+    game.request_end_after_round(1)
+    play_question(game, {"seat0": "right"}, 2)
+    assert game.phase == "guess" and game.question == 2
+    play_question(game, {"seat0": "right"}, 3)
+    assert game.phase == "recap" and game.view(3)["last_turn"]
+    game.tick(game.deadline)
+    assert game.phase == "finished" and len(game.turn_record()["questions"]) == 2
+
+
 def test_ending_mid_round_still_scores_the_calls_made():
     game, _names = make_game(2)
     play_question(game, {"seat0": "right", "seat1": "wrong"}, 1)
@@ -170,5 +183,19 @@ def test_ending_mid_round_still_scores_the_calls_made():
 def test_solo_and_group_games_run(players):
     game, _names = make_game(players)
     for now in range(1, 60):
+        if game.phase == "guess":
+            call(game, "seat0", "lower", now)
         game.advance(now)
     assert game.rounds >= 2 and game.phase in ("guess", "reveal", "recap")
+
+
+def test_a_round_nobody_calls_is_skipped_but_one_question_missed_is_not():
+    game, _names = make_game(3)
+    first = game.measure
+    game.advance(1)                         # the round's first question goes by without a call
+    assert game.phase == "guess" and game.question == 1 and game.rounds == 0 and game.measure != first
+    assert game.view(1)["skipped"] == "Round skipped: nobody made a call."
+    play_question(game, {"seat0": "right"}, 2)
+    assert game.view(2)["skipped"] == ""
+    play_question(game, {}, 3)              # missed, but the round's under way: it still shows
+    assert game.phase == "guess" and game.question == 3

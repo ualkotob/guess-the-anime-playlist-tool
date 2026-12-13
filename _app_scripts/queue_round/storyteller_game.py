@@ -25,8 +25,10 @@ def tokens_seconds(count):
 @dataclass(frozen=True)
 class Settings:
     clue: int = 120
-    decoy: int = 30         # starts once two decoys are in
-    vote: int = 30          # starts once two votes are in
+    decoy: int = 30         # starts once two decoys are in...
+    decoy_least: int = 60   # ...but everyone gets at least this long to play one, however quick those two were
+    vote: int = 30          # starts once two votes are in...
+    vote_least: int = 45    # ...but everyone gets at least this long to vote
     reveal: int = 6
     target: int = 0         # the game ends once someone reaches this score; 0 for none
     rounds: int = 0         # ...or after this many rounds; 0 for no limit
@@ -58,6 +60,7 @@ class Reveal:
 class Game(PartyGame):
     MIN_PLAYERS = MIN_PLAYERS
     ROUND_PHASES = ("waiting", "clue", "decoy", "vote")
+    TURN_ROLE = ("clue", "storyteller", "Storyteller")
 
     def __init__(self, cards, settings, *, rng=None):
         super().__init__(settings, rng=rng)
@@ -151,18 +154,18 @@ class Game(PartyGame):
         eligible = self._active()
         if len(eligible) < MIN_PLAYERS:
             return
-        if self.storyteller in self.rotation:
-            index = self.rotation.index(self.storyteller) + 1
+        if self._scheduled_turn_player in self.rotation:
+            index = self.rotation.index(self._scheduled_turn_player) + 1
             available = self.rotation[index:] + self.rotation[:index]
         else:
             available = self.rotation
         storyteller = next((key for key in available if key in eligible and key not in self.passed), None)
         if storyteller is None:
             return
-        self.storyteller = storyteller
+        self.storyteller = self._scheduled_turn_player = storyteller
         self.turn += 1
         self._mark_played(eligible)
-        self._set_phase("clue", now, self.settings.clue)
+        self._set_phase("clue", now, setting="clue")
 
     def submit(self, key, event, now):
         # Pausing only stops the clock: players can still write the clue, play a card, or vote.
@@ -177,6 +180,7 @@ class Game(PartyGame):
         if self.phase == "clue":
             clue = event.get("clue")
             if (key != self.storyteller or card not in self.seats[key].hand
+                    or event.get("role_revision", self.role_revision) != self.role_revision
                     or not isinstance(clue, str) or not 0 < len(clue.strip()) <= 160):
                 return False
             self.clue = clue.strip()
@@ -185,18 +189,19 @@ class Game(PartyGame):
             self.status = ""
             self._play_card(key, card)
             self._set_phase("decoy", now)
+            self._set_floor(now, self.settings.decoy_least)
         elif self.phase == "decoy":
             if key == self.storyteller or card not in self.seats[key].hand:
                 return False
             self.decoys[key] = card
             if len(self.decoys) >= 2 and self.deadline is None:
-                self.deadline = self._clock(now) + self.settings.decoy
+                self._start_clock(now, setting="decoy")
         elif self.phase == "vote":
             if key not in self.decoys or card not in self.board or card == self.decoys[key]:
                 return False
             self.votes[key] = card
             if len(self.votes) >= 2 and self.deadline is None:
-                self.deadline = self._clock(now) + self.settings.vote
+                self._start_clock(now, setting="vote")
         else:
             return False
         self.seats[key].played = True
@@ -225,6 +230,7 @@ class Game(PartyGame):
             for owner, card in self.decoys.items():
                 self._play_card(owner, card)
             self._set_phase("vote", now)
+            self._set_floor(now, self.settings.vote_least)
         elif self.phase == "vote":
             if len(self.votes) < 2:
                 self._next_turn(now, "At least two votes are needed.")
@@ -260,7 +266,7 @@ class Game(PartyGame):
             self.reveal_index += 1
             self.reveal_stage = "card"
             self._award(self.reveals[self.reveal_index])
-            self._set_phase("reveal", now, self.settings.reveal)
+            self._set_phase("reveal", now, setting="reveal")
         elif self.reveal_stage == "card":
             last = self.reveal_index + 1 >= len(self.reveals)
             self.reveal_stage = "summary" if last else "board"
@@ -283,10 +289,7 @@ class Game(PartyGame):
         self.reveals = []
         self.reveal_index = -1
         self.reveal_stage = None
-        self.status = status
-        self._set_phase("waiting", now)
-        if not self.paused:     # a paused game deals the next turn once it carries on
-            self._start_turn(now)
+        super()._next_turn(now, status)
 
     def finish(self, now):
         if self.phase == "finished":
@@ -391,7 +394,7 @@ class Game(PartyGame):
                             voters=[self.seats[voter].name for voter, choice in self.votes.items() if choice == card_id])
                 if card_id in visible:
                     card.update(owner=self.seats[owners[card_id]].name, answer=card_id == self.answer)
-            if self.phase == "reveal" and self.reveal_index >= 0:
+            if self.phase in ("reveal", "recap") and self.reveal_index >= 0:
                 reveal = self.reveals[self.reveal_index]
                 playing = reveal.card
                 if self.reveal_stage == "card":
@@ -407,7 +410,7 @@ class Game(PartyGame):
             "waiting_for": waiting_for, "active_players": len(active),
             "min_players": MIN_PLAYERS,
             "reveal_stage": self.reveal_stage if self.phase == "reveal" else None,
-            "playing": playing,     # the revealed card whose clip plays, through the row that follows
+            "playing": playing,     # the latest revealed card's theme carries through the score recap
             "seats": seats, "ballots": ballots,
             "cards_ready": len(self.decoys) + bool(self.answer), "votes_ready": len(self.votes),
             "board": board, "spotlight": spotlight, "seated": seat is not None,

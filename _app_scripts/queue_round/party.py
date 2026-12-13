@@ -1,14 +1,15 @@
-"""Whichever party game (Storyteller, Timeline, Imposter, Crossover, Higher or Lower, Majority, Fake Title) is queued or running, for transport, the menu and the UI.
+"""Whichever party game (Storyteller, Timeline, Imposter, Crossover, Higher or Lower, Majority, Fake Title, Fan Art, Hot Takes, Who'd Win?, Safe Bet) is queued or running, for transport, the menu and the UI.
 
 Only one party game is queued or played at a time; these calls go to that one.
 """
 
-from _app_scripts.queue_round import crossover, fake_title, higher_lower, imposter, majority, storyteller, timeline
+from _app_scripts.queue_round import (crossover, fake_title, fan_art, higher_lower, hot_takes, imposter, majority,
+                                      safe_bet, storyteller, timeline, whod_win)
 from _app_scripts.queue_round.party_session import PartyMode, online  # noqa: F401  (re-exported for the menu)
 
 
 MODES = (storyteller.MODE, timeline.MODE, imposter.MODE, crossover.MODE, higher_lower.MODE, majority.MODE,
-         fake_title.MODE)
+         fake_title.MODE, fan_art.MODE, hot_takes.MODE, whod_win.MODE, safe_bet.MODE)
 
 
 def running():
@@ -69,6 +70,21 @@ def advance():
 def finish():
     if mode := running():
         mode.finish()
+
+
+def end_after_round():
+    if mode := running():
+        mode.end_after_round()
+
+
+def can_end_game():
+    mode = running()
+    return bool(mode and mode.can_end_game())
+
+
+def open_end_game():
+    if mode := running():
+        mode.open_end_game()
 
 
 def dismiss():

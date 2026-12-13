@@ -21,14 +21,16 @@ from PIL import Image
 from core.app_logging import log_exception
 from core.game_state import state
 from _app_scripts.file import scoreboard_control
+from _app_scripts.file.banners import open_banner
 from _app_scripts.file.web_server import web_server
 from _app_scripts.playback import media_player
+from _app_scripts.queue_round.party_game import RECAP_SECONDS
 
 
 BGM_FADE = 0.6              # seconds for background music to fade out or back in
 CLIP_FADE_IN = 0.8          # seconds for a reveal clip to fade in
 CLIP_FADE_OUT = 0.35        # seconds for a reveal clip to fade out before the next card
-CLIP_SPAN = 25              # seconds of a theme a clip may need
+CLIP_SPAN = 25              # minimum seconds to leave in a theme when choosing its start
 FINAL_SECONDS = 8           # the final standings, before autoplay moves on to the playlist
 
 
@@ -170,7 +172,7 @@ class PartyMode:
 
     def __init__(self, *, key, title, settings, version, old_defaults, labels, limits, build_deck, minimum,
                  requirement, make_game, session, coming_up, banner, deck_args=lambda: (), lobby_settings=(),
-                 count=len, count_noun="cards"):
+                 next_game=(), count=len, count_noun="cards"):
         self.key = key                  # the player page shows the panel for this mode
         self.title = title
         self.settings_type = settings
@@ -179,6 +181,7 @@ class PartyMode:
         self.labels = labels            # {setting: label in the settings window}
         self.limits = limits            # {setting: (lowest, highest)}
         self.lobby_settings = lobby_settings    # settings the host can change in the lobby, on the player page
+        self.next_game = next_game      # settings a game under way can't take up (its deck was built from them)
         self.count = count              # deck -> how many of what a game needs (cards, or themes)
         self.count_noun = count_noun
         self.build_deck = build_deck    # (playlist snapshot, *deck_args()) -> cards, on a worker thread
@@ -214,15 +217,14 @@ class PartyMode:
 
     # ── queue ─────────────────────────────────────────────────────────────
     def _banner(self):
-        """The announcement thumbnail, at the size the lightning-round banners use."""
-        try:
-            with Image.open(self.banner) as image:
-                return image.convert("RGBA").resize((400, 225), Image.Resampling.LANCZOS)
-        except OSError:
-            return None
+        """The announcement thumbnail (the user's file, else the bundled one), at the size the lightning-round banners use."""
+        image = open_banner(self.banner)
+        return image.resize((400, 225), Image.Resampling.LANCZOS) if image else None
 
     def _announce(self, show):
         from _app_scripts.playback import coming_up_ui
+        if show and any(mode.active() for mode in PartyMode.registry):
+            return      # it would sit over the board: the final standings say what's next instead
         if show:
             details = self.coming_up() if callable(self.coming_up) else self.coming_up    # text, or a function for it
             coming_up_ui.toggle_coming_up_popup(True, self.title, details, self._banner(), queue=True)
@@ -230,12 +232,31 @@ class PartyMode:
             coming_up_ui.toggle_coming_up_popup(False, self.title)
 
     def clear_queue(self):
+        cleared = self._queued is not None or self._queue_job is not None
         if self._queue_job is not None:
             self._queue_job.cancel()
             self._queue_job = None
         if self._queued is not None:
             self._announce(False)
         self._queued = None
+        if cleared:
+            PartyMode.follow_queue()
+
+    @staticmethod
+    def follow_queue():
+        """A party game queued while a different one is being played ends that one after its round, and starts after
+        the final standings (with autoplay or not). Once nothing is queued, the game being played goes on as before.
+        Returns what happens to the game being played, for the host."""
+        waiting = next((mode for mode in PartyMode.registry if mode.queued()), None)
+        pending = any(mode.queue_pending() for mode in PartyMode.registry)
+        for mode in PartyMode.registry:
+            if not mode.active():
+                continue
+            if waiting is not None and waiting is not mode:
+                return mode._session.hand_off(time.monotonic(), waiting.title)
+            if not pending:
+                mode._session.keep_playing()
+        return ""
 
     def toggle_queue(self, notify=None):
         """Queue or unqueue this game for the current playlist, through either host interface."""
@@ -253,14 +274,14 @@ class PartyMode:
         if not online():
             notify("Start the online web server first so players can join.", error=True)
             return
-        for other in PartyMode.registry:     # one party game in the queue at a time
-            if other is not self:
-                other.clear_queue()
 
         root = state.widgets.root
         options = self.settings
         job = self._worker.submit(self.build_deck, playlist_source(), *self.deck_args())
-        self._queue_job = job
+        self._queue_job = job       # pending before the other is taken out, so a game it was ending stays ending
+        for other in PartyMode.registry:     # one party game in the queue at a time
+            if other is not self:
+                other.clear_queue()
         refresh_up_next()
         notify(f"Preparing {title} deck…")
 
@@ -275,18 +296,21 @@ class PartyMode:
                 cards = job.result()
             except Exception:
                 log_exception(f"Failed to build the {title} deck")
+                PartyMode.follow_queue()
                 refresh_up_next()
                 notify(f"{title} could not read the current playlist.", error=True)
                 return
             minimum, size = self.minimum(options), self.count(cards)
             if size < minimum:
+                PartyMode.follow_queue()
                 refresh_up_next()
                 notify(f"{title} needs at least {minimum} {self.requirement}. This playlist has {size}.", error=True)
                 return
             self._queued = (cards, options)
             refresh_up_next()
             self._announce(True)
-            notify(f"{title} queued with {size} {self.count_noun}.")
+            ending = PartyMode.follow_queue()
+            notify(f"{title} queued with {size} {self.count_noun}.{ending and ' ' + ending}")
 
         queue_when_ready()
 
@@ -372,7 +396,7 @@ class PartyMode:
         refresh_up_next()
         self._session.pump()
 
-    def resume_playback(self):
+    def resume_playback(self, *, automatic=False):
         from _app_scripts.playback import transport
         from _app_scripts.playlists import infinite
         from _app_scripts.search import search
@@ -387,6 +411,9 @@ class PartyMode:
 
         def handoff():
             if self._session is not session:
+                return
+            session.resuming = False
+            if automatic and not session._auto_resume():
                 return
             self.dismiss()
             if index < len(playlist["playlist"]) or other_queue:
@@ -427,6 +454,55 @@ class PartyMode:
         if self.active():
             self._session.complete()
 
+    def end_after_round(self):
+        if self.active():
+            self._session.request_end(time.monotonic(), immediate=False)
+
+    def can_end_game(self):
+        return self.active() and self._session.game.can_end_after_round
+
+    def open_end_game(self):
+        if not self.can_end_game():
+            return
+        from _app_scripts.file import modal_guard
+        from _app_scripts.ui import windowing
+
+        session = self._session
+        choice = None
+        background = state.colors.BACKGROUND_COLOR
+        root = state.widgets.root
+        window = tk.Toplevel(root, bg=background)
+        window.title("End Game")
+        window.transient(root)
+        window.resizable(False, False)
+        frame = tk.Frame(window, bg=background)
+        frame.pack(padx=16, pady=12)
+
+        def choose(immediate):
+            nonlocal choice
+            choice = immediate
+            window.destroy()
+
+        if session.game.ending_after_round:
+            tk.Label(frame, text="Ending after this round", bg=background, fg="white").pack(pady=(0, 6))
+        after = tk.Button(frame, text="End Game After This Round", bg="#444", fg="white",
+                          command=lambda: choose(False))
+        after.pack(fill="x", pady=3)
+        if session.game.ending_after_round:
+            after.configure(state="disabled")
+        tk.Button(frame, text="End Game Immediately", bg="#633331", fg="white",
+                  command=lambda: choose(True)).pack(fill="x", pady=3)
+        cancel = tk.Button(frame, text="Cancel", bg="#444", fg="white", command=window.destroy)
+        cancel.pack(fill="x", pady=3)
+        window.bind("<Escape>", lambda _event: window.destroy())
+        with modal_guard.blocking_shortcuts():
+            windowing.get_window_position_and_setup(window)
+            window.grab_set()
+            cancel.focus_set()
+            window.wait_window()
+        if choice is not None and self._session is session:
+            session.request_end(time.monotonic(), immediate=choice)
+
     def close_window(self):
         if self.active():
             self.dismiss()
@@ -442,6 +518,8 @@ class PartySession:
     LOG_PHASES = ("finished",)  # phases in which the turn just played gets logged
     BADGE = None                # (badge id, icon) on the scoreboard for game.badge_name()
     HISTORY = None              # the game's name in the playlist's history (party_history), if it keeps one
+    handoff = False             # a different party game is queued: it starts once this one is over, autoplay or not
+    ended_for_queue = False     # this game ends after its round only because of that
 
     def __init__(self, mode, game, next_index):
         self.mode = mode
@@ -470,6 +548,7 @@ class PartySession:
         self.web_colors = {}    # name -> {"bg", "text"} as hex, sent with every player view
         self.info_key = None
         self.reveal_key = None
+        self.last_card = None       # the card whose theme was last asked for: it plays on under the final standings
         self.clips = {}
         self.clip_worker = ThreadPoolExecutor(max_workers=2, thread_name_prefix=f"{mode.key}-clips")
         self.clip = None
@@ -504,6 +583,10 @@ class PartySession:
         """What starts a theme over when it changes: by default a new turn or a new card."""
         return self.game.turn, card
 
+    def _clip_span(self, view):
+        """How much of the theme to leave for the current phase and round scores."""
+        return max(CLIP_SPAN, (view["remaining"] or 0) + RECAP_SECONDS)
+
     def _track_key(self):
         """A new background track each time this changes: by default every turn."""
         return self.game.turn
@@ -522,6 +605,41 @@ class PartySession:
             self.saved_keys = len(used)
 
     # ── lifecycle ─────────────────────────────────────────────────────────
+    def request_end(self, now, *, immediate):
+        """The host ends the game: it stays ended whatever happens to the queue."""
+        if not self.game.can_end_after_round:
+            return
+        self.ended_for_queue = False
+        if immediate:
+            self.complete()
+        else:
+            self.game.request_end_after_round(now)
+
+    def hand_off(self, now, title):
+        """A different party game is queued: end this one after its round, and start that one after the final
+        standings. A lobby nobody has played in closes at once. Returns what happens, for the host."""
+        game = self.game
+        if game.phase == "lobby":
+            self.handoff = True
+            self.mode.resume_playback()
+            return f"{self.mode.title} closed so {title} can start."
+        if not self.handoff and game.phase != "finished":
+            self.ended_for_queue = not game.ending_after_round
+            game.request_end_after_round(now)       # between rounds, that ends it now
+        self.handoff = True
+        if game.phase == "finished":
+            return f"{title} starts after the final standings."
+        return f"{self.mode.title} ends after this round, then {title} starts."
+
+    def keep_playing(self):
+        """The game that was queued is out of the queue: this one goes on, unless the host had ended it too."""
+        if not self.handoff:
+            return
+        self.handoff = False
+        if self.ended_for_queue:
+            self.ended_for_queue = False
+            self.game.cancel_end_after_round()
+
     def complete(self):
         self.game.finish(time.monotonic())
         self.flush_scores()
@@ -577,7 +695,7 @@ class PartySession:
             self.status_phase, self.status_asked, self.status_done, self.badge = None, set(), set(), None
             return
         game = self.game
-        phase = None if closing else (game.turn, game.phase)
+        phase = None if closing else (game.turn, game.phase, game.role_revision)
         asked, done = (set(), set()) if closing else game.phase_status()
         if phase != self.status_phase:
             scoreboard_control.send_command("[CLEAR_SUBMITTED]")
@@ -688,8 +806,12 @@ class PartySession:
 
     def _audio(self, now, view):
         game = self.game
-        card = view.get("playing")      # the card whose theme plays now
-        cue = self._clip_cue(card)
+        finished = game.phase == "finished"
+        if finished:        # the final standings: whatever was playing carries on, a theme or the music
+            card, cue = self.last_card, self.reveal_key
+        else:
+            card = self.last_card = view.get("playing")      # the card whose theme plays now
+            cue = self._clip_cue(card)
         if cue != self.reveal_key:
             self.reveal_key = cue
             self._fade_out_clip(now)
@@ -711,7 +833,8 @@ class PartySession:
                 source, self.clip_entry = resolved
                 import mpv
                 if self.clip is None:
-                    self.clip = mpv.MPV(vo="null", vid="no", idle="yes", config=False, input_default_bindings=False)
+                    self.clip = mpv.MPV(vo="null", vid="no", idle="yes", config=False,
+                                        input_default_bindings=False, loop_file="inf")
                 self.clip.pause = True
                 self.clip.volume = 0
                 self.clip.command_async("loadfile", source, "replace")
@@ -721,7 +844,7 @@ class PartySession:
             length = self.clip.duration
             if length and not self.clip.idle_active:
                 # Start early enough to run through everything the clip plays under.
-                start = random.uniform(0, max(0, length - CLIP_SPAN))
+                start = random.uniform(0, max(0, length - self._clip_span(view)))
                 self.clip.command_async("seek", str(start), "absolute+exact")
                 self.clip_state = "playing"
                 self.clip_play_at = now
@@ -730,7 +853,7 @@ class PartySession:
                 self._stop_clip()
                 self.clip_state = "unavailable"
         if self.clip_state == "playing":
-            if self.clip.eof_reached:
+            if self.clip.idle_active:
                 self._stop_clip()
                 self.clip_state = "unavailable"
             else:
@@ -739,41 +862,71 @@ class PartySession:
                 self.clip.mute = bool(state.controls.disable_video_audio)
                 self.clip.pause = game.paused
         track_key = self._track_key()
-        if track_key != self.track_turn:
+        if track_key != self.track_turn and not finished:     # no new track for the final standings
             self.track_turn = track_key
             self.track_due = game.turn > 0
         # Music steps aside while a card's theme plays, unless that card has no clip to play.
         expecting_clip = card in self.clips and self.clip_state != "unavailable"
-        self._background(not game.paused and game.phase != "finished" and not state.controls.disable_video_audio
+        self._background(not game.paused and not state.controls.disable_video_audio
                          and not expecting_clip and self.clip_state != "fading", now)
 
     # ── players ───────────────────────────────────────────────────────────
     def _auto_resume(self):
-        """Autoplay hands the finished game back to the playlist on its own."""
-        return state.controls.autoplay_toggle == 0 and not self.resuming
+        """Autoplay hands the finished game back to the playlist on its own, and so does a different party game queued
+        to start after it."""
+        from _app_scripts.file import session_end
+
+        return ((state.controls.autoplay_toggle == 0 or self.handoff) and not self.resuming
+                and not session_end.end_message_window)
 
     def _player_view(self, now, key, host=False):
         # Colours resolve here, so players without a saved one get the same derived colours as on the TV.
         game, mode = self.game, self.mode
         view = {**game.player_view(now, key, host), "mode": mode.key, "colors": self.web_colors}
         if host:
+            view["host"] = True
             view["seat_list"] = game.seat_list()      # the host can sit players out or deal them back in
+            view["turn_assignment"] = game.turn_assignment(now)
+            view["can_end_after_round"] = game.can_end_after_round
+            view["ending_after_round"] = game.ending_after_round
             if game.phase == "lobby":               # ...and set how the game ends before starting it
-                view["settings_form"] = [{"key": name, "label": mode.labels[name], "value": getattr(game.settings, name),
-                                          "min": mode.limits[name][0], "max": mode.limits[name][1],
-                                          "type": "bool" if isinstance(getattr(game.settings, name), bool) else "int"}
-                                         for name in mode.lobby_settings]
+                view["settings_form"] = [self._setting_field(name) for name in mode.lobby_settings]
         return view
 
-    def _change_settings(self, values):
-        """The host's lobby settings: this game's, and saved for the next one like the settings window."""
+    # ── the host's settings ───────────────────────────────────────────────
+    def _applies_now(self, name):
+        """Whether this game takes up a change to the setting (otherwise it's for the next game)."""
+        return name not in self.mode.next_game or (self.game.phase == "lobby" and name in self.mode.lobby_settings)
+
+    def _setting_field(self, name):
+        mode = self.mode
+        now = self._applies_now(name)
+        value = getattr(self.game.settings if now else mode.settings, name)
+        field = {"key": name, "label": mode.labels[name], "value": value, "min": mode.limits[name][0],
+                 "max": mode.limits[name][1], "type": "bool" if isinstance(value, bool) else "int"}
+        if not now:
+            field["next_game"] = True
+        return field
+
+    def _settings_form(self):
+        """Every setting, for the host's Settings dialog: sent only when it's opened or changed, not with every view."""
+        return {"game": self.game.id, "lobby": self.game.phase == "lobby",
+                "fields": [self._setting_field(field.name) for field in fields(self.mode.settings_type)]}
+
+    def _change_settings(self, values, now):
+        """The host's settings, from the lobby box or the Settings dialog: this game's where it can still take them up,
+        and saved for the next one like the settings window."""
         from _app_scripts.data import config_io
 
         mode, game = self.mode, self.game
         allowed = {name: value for name, value in values.items()
-                   if name in mode.lobby_settings and mode.limits[name][0] <= value <= mode.limits[name][1]}
-        if not allowed or not game.update_settings(**allowed):
+                   if name in mode.labels and type(value) is type(getattr(mode.settings, name))
+                   and mode.limits[name][0] <= value <= mode.limits[name][1]}
+        if not allowed:
             return
+        current = {name: value for name, value in allowed.items() if self._applies_now(name)}
+        if current and not game.change_settings(now, **current) and game.phase != "finished":
+            return      # refused; once the game is over, they're still kept for the next one
         mode.load_settings({**mode.settings_config(), **allowed})
         try:
             config_io.save_config()
@@ -807,19 +960,31 @@ class PartySession:
                 break
             sid, data, arrived = action
             if data.get("kind") == "sit_out":
-                self._sit_out(connections, sid, data, arrived)
+                if data["game"] == game.id:
+                    self._sit_out(connections, sid, data, arrived)
             elif data.get("kind") == "start":
                 if game.phase == "lobby":
                     game.advance(arrived)
             elif data.get("kind") == "settings":
-                self._change_settings(data["values"])
-            elif sid in connections:
+                self._change_settings(data["values"], arrived)
+                web_server.push_party_settings(self._settings_form(), sid)     # what took, for the open dialog
+            elif data.get("kind") == "settings_form":
+                if data["game"] == game.id:
+                    web_server.push_party_settings(self._settings_form(), sid)
+            elif data.get("kind") in ("end_after_round", "end_now"):
+                if data["game"] == game.id and web_server.is_host(sid):
+                    self.request_end(arrived, immediate=data["kind"] == "end_now")
+            elif data.get("kind") == "assign_turn" or sid in connections:
+                host = web_server.is_host(sid)
                 # Whether a host sent it comes from the server (the page can't claim it): some games let the
                 # host act for the table.
-                accepted = game.submit(connections[sid][0], {**data, "host": web_server.is_host(sid)}, arrived)
+                if data.get("kind") == "assign_turn":
+                    accepted = host and game.assign_turn(data, arrived)
+                else:
+                    accepted = game.submit(connections[sid][0], {**data, "host": host}, arrived)
                 web_server.push_party_action_result(sid, data.get("action_id"), accepted)
-                if not accepted:
-                    web_server.push_party(self._player_view(now, connections[sid][0], web_server.is_host(sid)), sid=sid)
+                if not accepted and sid in connections:
+                    web_server.push_party(self._player_view(now, connections[sid][0], host), sid=sid)
         game.tick(now)
         self._after_tick(now)
         self.flush_scores()
@@ -847,6 +1012,8 @@ class PartySession:
                 self.finish_time = now
             if self._auto_resume():     # "end in…" counts down to the playlist taking over
                 public["remaining"] = max(0.0, FINAL_SECONDS - (now - self.finish_time))
+                public["timer_duration"] = FINAL_SECONDS
+            public["up_next"] = next((mode.title for mode in PartyMode.registry if mode.queued()), None)
         sent_to = {sid: (key, web_server.is_host(sid)) for sid, (key, _) in connections.items()}
         for sid, (key, host) in sent_to.items():
             if changed or colors_changed or self.sent_to.get(sid) != (key, host):
@@ -867,7 +1034,7 @@ class PartySession:
 
         if game.phase == "finished":
             if self._auto_resume() and now - self.finish_time >= FINAL_SECONDS:
-                self.mode.resume_playback()
+                self.mode.resume_playback(automatic=True)
                 if self.mode._session is not self:
                     return
         state.widgets.root.after(65, self.pump)

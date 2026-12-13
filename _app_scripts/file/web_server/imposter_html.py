@@ -9,6 +9,7 @@ HTML = r"""
   #imposter .im-role-title { font-size: 1.05em; font-weight: 700; line-height: 1.3; overflow-wrap: anywhere }
   #imposter .im-role-note { margin-top: 4px; color: #e66; font-size: .85em; font-weight: 700 }
   #imposter .im-role-sub { margin-top: 4px; color: #aaa; font-size: .85em; line-height: 1.4 }
+  #imposter .im-role-note:empty, #imposter .im-role-sub:empty { display: none }
   #imposter .im-form { margin-top: 12px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px }
   #imposter .im-input { width: 100%; padding: 12px; background: #222; border: 1px solid #444; border-radius: 8px;
     color: #fff; font: inherit; font-size: 1em }
@@ -20,7 +21,8 @@ HTML = r"""
   #imposter .im-problem { margin: 6px 0 0; color: #ff8080; font-size: .9em }
   #imposter .im-mine { margin: 6px 0 0; color: #5af; font-size: .9em }
   #imposter .im-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px }
-  #imposter .im-player { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 12px; text-align: left;
+  #imposter .im-player { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; box-sizing: border-box; width: 100%;
+    padding: 10px 12px; text-align: left;
     background: #1a1a1a; border: 2px solid #2a2a2a; border-radius: 8px; color: #fff; font: inherit }
   #imposter button.im-player { cursor: pointer; transition: background .15s, border-color .15s }
   #imposter button.im-player:hover:not(:disabled) { background: #222; border-color: #3a7abf }
@@ -44,15 +46,15 @@ HTML = r"""
   #imposter .im-result { margin: 0 0 14px; padding: 12px 14px; background: #1a1a1a; border: 1px solid #2a2a2a;
     border-radius: 10px; font-size: 1em; line-height: 1.5 }
   #imposter .im-result strong { color: #fff }
-  #imposter .im-guess { width: 100%; margin-top: 8px; padding: 12px; background: #2a6a2a; border: none; border-radius: 8px;
-    color: #fff; font: inherit; font-weight: 700; cursor: pointer }
+  #imposter .im-guess { position: sticky; bottom: 8px; width: 100%; margin-top: 8px; padding: 12px; background: #2a6a2a;
+    border: none; border-radius: 8px; color: #fff; font: inherit; font-weight: 700; cursor: pointer;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, .6); overflow-wrap: anywhere }
   #imposter .im-guess:disabled { background: #444; cursor: default }
 </style>
 <section id="imposter" class="party-panel" hidden aria-label="Imposter">
   <div class="pp-head">
     <header class="pp-header">
       <div><div class="pp-mode">Imposter</div><h2 class="pp-title"></h2></div>
-      <div class="pp-clock" aria-hidden="true"></div>
     </header>
     <p class="pp-info" role="status"></p>
     <p class="pp-action-status" role="status" hidden></p>
@@ -65,7 +67,6 @@ HTML = r"""
     </form>
     <p class="im-problem" hidden></p>
     <p class="im-mine" hidden></p>
-    <div class="pp-seat" hidden><button type="button" class="pp-seat-btn"></button></div>
   </div>
   <div class="pp-rules" hidden>
     <h4>How to play</h4>
@@ -83,7 +84,6 @@ HTML = r"""
   <section class="pp-shelf im-grid-shelf" hidden><h3>The grid</h3><div class="im-grid"></div>
     <button type="button" class="im-guess" hidden>Guess this one</button></section>
   <section class="pp-shelf pp-scores" hidden><h3>Standings</h3><ul class="pp-ranks"></ul></section>
-  <details class="pp-shelf pp-manage" hidden><summary><h3>Players</h3></summary><ul class="pp-ranks"></ul></details>
 </section>
 <script>
 (() => {
@@ -99,11 +99,6 @@ HTML = r"""
   const playersShelf = panel.querySelector('.im-players');
   const gridShelf = panel.querySelector('.im-grid-shelf');
   const guessButton = panel.querySelector('.im-guess');
-  const manage = panel.querySelector('.pp-manage');
-  try { manage.open = localStorage.getItem('gta_storyteller_players_open') === '1'; } catch {}
-  manage.addEventListener('toggle', () => {
-    try { localStorage.setItem('gta_storyteller_players_open', manage.open ? '1' : '0'); } catch {}
-  });
   let view = null;
   let picked = null;      // the card a caught imposter is about to guess
 
@@ -129,9 +124,12 @@ HTML = r"""
     submit.disabled = !socket.connected || !view?.can_clue || !input.value.trim() || Boolean(issue);
   }
   input.addEventListener('input', updateSubmit);
+  let sentClue = null;            // the box empties once the game has it, so a turned-down clue stays to fix
   form.onsubmit = event => {
     event.preventDefault();
-    if (!submit.disabled) Party.send({ clue: input.value.trim() });
+    if (submit.disabled) return;
+    sentClue = input.value.trim();
+    Party.send({ clue: sentClue });
   };
   guessButton.onclick = () => { if (picked && view.can_guess) Party.send({ card: picked }); };
 
@@ -163,14 +161,16 @@ HTML = r"""
       image.hidden = false;
       if (image.getAttribute('src') !== card.cover) image.src = card.cover;
       setText(role.querySelector('.im-role-title'), card.title);
-      setText(role.querySelector('.im-role-note'), 'The secret anime: don’t tell anyone what you got!');
-      setText(role.querySelector('.im-role-sub'), 'Give a one-word clue that shows you know it, without giving it away.');
+      setText(role.querySelector('.im-role-note'), ['clue', 'reveal', 'vote'].includes(view.phase)
+        ? 'The secret anime: don’t tell anyone what you got!' : '');
+      setText(role.querySelector('.im-role-sub'), view.phase === 'clue'
+        ? 'Give a one-word clue that shows you know it, without giving it away.' : '');
     } else {
       image.hidden = true;
       setText(role.querySelector('.im-role-title'), 'You’re the Imposter!');
-      setText(role.querySelector('.im-role-note'), 'Don’t tell anyone.');
-      setText(role.querySelector('.im-role-sub'), 'You don’t know the anime. Blend in with a clue that fits the theme: '
-        + (view.theme || '') + '.');
+      setText(role.querySelector('.im-role-note'), ['clue', 'reveal', 'vote'].includes(view.phase) ? 'Don’t tell anyone.' : '');
+      setText(role.querySelector('.im-role-sub'), view.phase === 'clue'
+        ? 'You don’t know the anime. Blend in with a clue that fits the theme: ' + (view.theme || '') + '.' : '');
     }
   }
 
@@ -223,10 +223,15 @@ HTML = r"""
     const grid = panel.querySelector('.im-grid');
     gridShelf.hidden = !(view.grid || []).length || ['recap', 'finished'].includes(view.phase);
     guessButton.hidden = !view.can_guess;
+    // The last guess puts the grid first; otherwise the clues come first.
+    if (view.can_guess && playersShelf.previousElementSibling !== gridShelf) playersShelf.before(gridShelf);
+    else if (!view.can_guess && gridShelf.previousElementSibling !== playersShelf) playersShelf.after(gridShelf);
     if (gridShelf.hidden) return;
     setText(gridShelf.querySelector('h3'), view.can_guess ? 'Tap the anime you think it is' : 'The grid · ' + (view.theme || ''));
     if (!view.can_guess) picked = null;
     guessButton.disabled = !picked || !socket.connected;
+    const pickedCard = picked && view.grid.find(card => card.id === picked);
+    setText(guessButton, pickedCard ? 'Guess: ' + pickedCard.title : 'Tap an anime, then guess');
     const key = JSON.stringify([view.grid.map(card => card.id), view.secret, view.guess, view.can_guess, picked]);
     if (grid.dataset.key === key) return;
     grid.dataset.key = key;
@@ -259,7 +264,7 @@ HTML = r"""
     if (view.phase === 'verdict' && view.verdict_stage === 'verdict' || view.phase === 'guess') {
       parts = accused ? [chip(accused), view.caught ? ' is the Imposter!' : ' is not the Imposter. It was ', ...(view.caught ? [] : [chip(imposter), '.'])]
         : ['Nobody was accused. The Imposter was ', chip(imposter), '.'];
-      if (view.phase === 'guess') parts.push(view.can_guess ? ' One guess at the anime: tap it below.' : ' They get one guess at the anime…');
+      if (view.phase === 'guess' && !view.can_guess) parts.push(' They get one last guess at the anime…');
     } else if (view.phase === 'answer') {
       const card = secretCard();
       const outcome = { guessed: [' guessed it, and wins the round anyway!'], caught: [' was caught and guessed wrong.'],
@@ -282,7 +287,12 @@ HTML = r"""
 
   function render(snapshot, fresh) {
     view = snapshot;
+    if (fresh) sentClue = null;
     if (fresh && view.phase === 'clue') input.value = '';
+    if (sentClue !== null && view.own_clue === sentClue) {
+      if (input.value.trim() === sentClue) input.value = '';
+      sentClue = null;
+    }
     renderScoring(view.scoring);
     const titles = { lobby: 'Get ready', waiting: 'Next round', clue: view.role === 'imposter' ? 'Bluff a clue' : 'Give a clue',
       reveal: 'The clues', vote: 'Who is the Imposter?', verdict: 'The vote', guess: 'Last chance',
@@ -294,17 +304,19 @@ HTML = r"""
     const info = {
       lobby: view.active_players + ' joined. ' + (needMore || (view.starting ? 'Starting…' : 'Waiting for the host to start.')),
       waiting: needMore || view.status || 'The next round starts soon.',
-      clue: (view.status ? view.status + ' ' : '') + (view.role ? 'One word. ' : 'You’ll be dealt in next round. ')
+      clue: (view.role ? 'One word. ' : 'You’ll be dealt in next round. ')
         + view.clued + '/' + total + ' clues in.',
       reveal: 'Here come the clues…',
-      vote: 'Talk it over, then vote. You can change your vote. ' + view.voted + '/' + total + ' voted.',
-      verdict: '', guess: '', answer: '', recap: 'Round ' + view.round, finished: '',
+      vote: 'Talk it over, then vote. Tap someone else to change your vote until time’s up. ' + view.voted + '/' + total + ' voted.',
+      verdict: '', answer: '', recap: 'Round ' + view.round, finished: '',
+      guess: view.can_guess ? 'You were caught, but you get one last guess! Tap the anime you think it was, then Guess. '
+        + 'Right, and you score +' + pointsText(view.scoring.guessed) + '.' : '',
     }[view.phase] || '';
     setText(panel.querySelector('.pp-info'), info);
     renderRole();
     form.hidden = !view.can_clue;
     mine.hidden = !view.own_clue || view.phase !== 'clue';
-    setText(mine, view.own_clue ? 'Your clue: ' + view.own_clue + ' · you can change it until time’s up.' : '');
+    setText(mine, view.own_clue ? 'Your clue: ' + view.own_clue + ' · send a new word to change it until time’s up.' : '');
     if (view.can_clue) updateSubmit();
     else problem.hidden = true;
     renderResult();
@@ -316,6 +328,7 @@ HTML = r"""
     panel, render, title: 'Imposter',
     reset: () => { picked = null; },
     acting: v => (v.can_clue && !v.own_clue) || (v.can_vote && !v.own_vote) || v.can_guess,
+    typing: v => v.can_clue && !v.own_clue ? input : null,
     standings: v => v.phase === 'recap' ? { heading: 'Round points / Game total', round: true }
       : v.phase === 'finished' ? { heading: 'Final standings', round: false } : null,
   });

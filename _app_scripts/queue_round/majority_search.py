@@ -26,6 +26,7 @@ PER_FRANCHISE = 3       # ...at most this many from one franchise, so a long ser
 REMOTE_BELOW = 3        # ask AniList when fewer local results than this
 REMOTE_GAP = 1.0        # seconds between AniList searches (it limits how often it's asked)
 REMOTE_TIMEOUT = 4
+CATEGORY_LIKE = 0.8     # a typed word this alike an ignored word counts as it (a typo: "vampyre")
 ANILIST_URL = "https://graphql.anilist.co"
 UNAIRED = {"NOT_YET_RELEASED", "CANCELLED"}     # AniList's announced seasons: stubs nobody has watched
 RELATED = {"PREQUEL", "SEQUEL", "PARENT", "SIDE_STORY"}     # an AniList-only anime joins these ones' franchise
@@ -100,6 +101,7 @@ class Catalog:
         self._lock = threading.Lock()
         self._rows = None           # [(anime, ((name, words, initials), ...))]
         self._by_id = {}
+        self._names = {}            # answer id -> its names, as the index has them
         self._vocabulary = []
         self._remote = {}           # AniList-only anime seen in results, by id
         self._remote_cache = OrderedDict()
@@ -125,6 +127,7 @@ class Catalog:
         with self._lock:
             if self._rows is None:
                 self._rows, self._by_id, self._vocabulary, self._blocked = self._build()
+                self._names = {anime.id: names for anime, names in self._rows}
             return self._rows
 
     @staticmethod
@@ -226,11 +229,38 @@ class Catalog:
                 fixed.append(word)
         return " ".join(fixed)
 
-    def search(self, text):
-        """Up to RESULTS anime matching the text, best first."""
+    def _names_of(self, anime):
+        names = self._names.get(anime.id)
+        if names is None:       # one only AniList knows: its titles
+            texts = dict.fromkeys(normalize(text) for text in (anime.title, anime.alt))
+            names = tuple((name, tuple(name.split()), _initials(name)) for name in texts if name)
+        return names
+
+    def _matches(self, anime, query):
+        """Whether the anime's names match the query (or its typo-fixed version) on their own."""
+        for text in dict.fromkeys((query, self._corrected(query))):
+            if self._score(text, text.split(), text.replace(" ", ""), self._names_of(anime)):
+                return True
+        return False
+
+    def search(self, text, ignore=()):
+        """Up to RESULTS anime matching the text, best first.
+
+        ignore: words that can't find an anime on their own (Safe Bet's category words). They still count
+        towards the order, but every result must also match the rest of the text, which needs 3+ letters.
+        """
         query = normalize(text)
         if not query:
             return []
+        if ignore:
+            rest = " ".join(word for word in query.split() if not category_word(word, ignore))
+            if len(rest.replace(" ", "")) < 3:
+                return []
+            self._index()
+            return [anime for anime in self._search(query) if self._matches(anime, rest)]
+        return self._search(query)
+
+    def _search(self, query):
         found = self._local(query)
         if len(found) < REMOTE_BELOW:
             corrected = self._corrected(query)
@@ -310,6 +340,19 @@ class Catalog:
                                  str(item.get("format") or "").replace("_", " ").title(), _int(item.get("popularity")),
                                  romaji if romaji != title else ""))
         return results
+
+
+def category_word(word, ignore):
+    """Whether a typed word is (or is on its way to, or a slip of) one of the ignored words: a start of one, one
+    of 4+ letters with an ending ("swords", "working"), 3+ letters from inside one, or 4+ letters very like one."""
+    for banned in ignore:
+        if banned.startswith(word) or (len(banned) >= 4 and word.startswith(banned)):
+            return True
+        if len(word) >= 3 and word in banned:
+            return True
+        if len(word) >= 4 and difflib.SequenceMatcher(None, word, banned).ratio() >= CATEGORY_LIKE:
+            return True
+    return False
 
 
 def _lower_bound(words, prefix):

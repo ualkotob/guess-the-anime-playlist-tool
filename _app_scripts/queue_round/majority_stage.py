@@ -2,15 +2,21 @@
 
 While the prompt is picked, three face-down cards wait in the middle. While everyone answers, each player's
 token fills in once they have (without showing what), the banner's framed in red. At the reveal the answers
-come out as cards grouped by franchise, smallest group first, each with its players' tokens underneath;
-then a red X lands on the banned anime, and the biggest group lights up gold and plays its theme. The bottom
-of the screen is kept for the strip, and then for that anime's info popup.
+come out as cards grouped by franchise, smallest group first, each with its players' tokens underneath: each
+zooms up in the middle of the board, then goes into a grid that only makes room for the cards out so far, so
+its size never tells how many answers there are. Then the ban: the board dims for "WHAT DID AIKO BAN?", the
+banned anime comes up in the middle (out of the grid, or from nowhere if nobody named it), a red X slams onto
+it, whoever named it is caught and the banner's points show, and it goes back into the grid. Then the biggest
+group lights up gold and plays its theme. The bottom of the screen is kept for the strip, and then for that
+anime's info popup.
 """
 
 from PIL import Image, ImageDraw
 
 from _app_scripts.playback import osd_text
-from _app_scripts.queue_round.majority_game import BAN_STAMP, REVEAL_LEAD, REVEAL_STEP
+from _app_scripts.queue_round.majority_game import (
+    BAN_ASK, BAN_BACK, BAN_CAUGHT, BAN_HOLD, BAN_RISE, BAN_SLAM, REVEAL_LEAD, REVEAL_SETTLE, REVEAL_STEP,
+)
 from _app_scripts.queue_round.party_stage import (
     CARD_ASPECT, RECAP_DONE, WHITE, PartyStage, _drawable, _fit, _font, _grid, _smooth, _width,
 )
@@ -20,8 +26,15 @@ HEADER = "Majority"
 INFO = "Majority Info"
 TURN = "Majority Turn"
 STRIP_SHARE = 0.17        # of the screen's height kept under the board: the players, then the info popup
-APPEAR = 0.35             # a group fading up into place
-STAMP = 0.4               # the ban's X landing
+ZOOM = 0.35               # a group's card zooming up in the middle of the board...
+FLY = 0.5                 # ...and, at the end of its turn, flying into the grid as the grid makes room for it;
+                          # once they're all in, the grid grows to fill the board, then the ban
+SPOTLIGHT = 0.92          # of the board's height: the card in the middle, with its players
+GRID_TALLEST = 0.6        # of the board's height: the grid's cards (with their players), until they're all in
+SPOT_DIM = 170            # how dark the board goes behind the card in the middle
+ASK_FADE = 0.3            # the board dimming for the ban's question
+SLAM_FROM = 1.9           # how large the ban's X starts, slamming down onto the card
+CHIP_PX = 0.12            # per card width: the banner's chip above the banned anime (and 0.6 of it for its gap)
 GOLD = (255, 196, 40, 255)
 BAN_RED = (230, 40, 55, 255)
 DIM = (0, 0, 0, 140)
@@ -104,16 +117,14 @@ class Stage(PartyStage):
         # Kept the whole round, so the board never moves under the strip or the info popup.
         return round(h * STRIP_SHARE) if view["phase"] in ("pick", "answer", "reveal", "result") else 0
 
-    def _reveal_end(self, view):
-        groups = len(view.get("groups") or ())
-        end = REVEAL_LEAD + max(0, groups - 1) * view.get("group_step", REVEAL_STEP) + REVEAL_STEP
-        return end + (BAN_STAMP if view.get("ban") else 0)
-
     def _animation(self, view, since):
         phase = view["phase"]
-        moving = phase == "reveal" and since < self._reveal_end(view) + STAMP
         recap = since if phase == "recap" else RECAP_DONE
-        return int(since * 20) if moving else -1, int(recap * 15) if recap < RECAP_DONE else -1
+        reveal = -1
+        if phase == "reveal" and view.get("groups"):
+            moment = self._moment(view, since)
+            reveal = int(since * 20) if moment["moving"] else ("still", moment["index"], moment["part"])
+        return reveal, int(recap * 15) if recap < RECAP_DONE else -1
 
     def _draw(self, canvas, view, area, since):
         phase = view["phase"]
@@ -197,37 +208,116 @@ class Stage(PartyStage):
         draw.text((bx + box_w / 2, cy + hint_px * 1.1), text, font=font, fill=(*ink[:3], 170), anchor="mm")
 
     # ── the reveal ────────────────────────────────────────────────────────
-    def _group_layout(self, view, area):
-        """Each group's card with its players' tokens underneath, smallest group first; the ban nobody named
-        gets a column of its own at the end."""
+    def _moment(self, view, since):
+        """Where the reveal is: index is the group having its turn (len(groups) once they're all in the grid),
+        zoom and fly how far its card has come up and gone down, and settle how far the full grid has grown to
+        fill the board. With a ban, the grid only grows once the ban's had its moment, so the banned anime can come
+        up larger than the grid's cards: ask how far the board has dimmed for its question, rise how far the banned
+        anime has come up into the middle, stamp how far its X has landed, caught whether whoever named it has
+        been caught, and back how far it has gone back into the grid (making room for itself if nobody named it).
+        part is what a still frame shows, and moving whether anything is."""
         groups = view["groups"]
-        lonely_ban = view.get("ban") and not any(group["banned"] for group in groups)
-        count = len(groups) + bool(lonely_ban)
-        most = max(len(group["players"]) for group in groups)
-        band_ratio = self._band_ratio(most)
-        aspect = CARD_ASPECT / (1 + band_ratio * CARD_ASPECT)       # card plus band, width / height
-        gap = max(6, round((area[2] - area[0]) * .02))
-        x0, y0, x1, y1 = area
-        card_w, total_h, positions = _grid(count, area, aspect, gap, max_height=(y1 - y0))
-        card_w = min(card_w, round((y1 - y0) * aspect))
-        card_h = round(card_w / CARD_ASPECT)
-        band = round(card_w * band_ratio)
-        return {"positions": positions, "card_w": card_w, "card_h": card_h, "band": band,
-                "lonely_ban": positions[-1] if lonely_ban else None}
+        count = len(groups)
+        step = view.get("group_step", REVEAL_STEP)
+        lonely = bool(view.get("ban")) and not any(group["banned"] for group in groups)
+        moment = {"index": -1, "zoom": 0.0, "fly": 0.0, "settle": 0.0, "ask": 0.0, "rise": 0.0, "stamp": 0.0,
+                  "caught": False, "back": 0.0, "lonely": lonely, "part": None, "moving": False}
+        if since < REVEAL_LEAD:
+            return moment
+        turns = (since - REVEAL_LEAD) / step        # the result draws everything in place: since is infinite
+        index = count if turns >= count else int(turns)
+        moment["index"] = index
+        if index < count:
+            local = since - REVEAL_LEAD - index * step
+            moment["zoom"] = _smooth(local / ZOOM)
+            moment["fly"] = _smooth((local - (step - FLY)) / FLY)
+            moment["moving"] = local < ZOOM or local > step - FLY
+            return moment
+        done = since - REVEAL_LEAD - count * step       # every card in: the grid fills the board
+        if not view.get("ban"):
+            moment["settle"] = _smooth(done / FLY)
+            moment["moving"] = done < FLY
+            return moment
+        ban = done - REVEAL_SETTLE                      # ...or first, the ban
+        moving = False
+        if ban >= 0:
+            landed = BAN_ASK + BAN_RISE + BAN_SLAM
+            leave = landed + BAN_CAUGHT + BAN_HOLD
+            moment["ask"] = min(1.0, ban / ASK_FADE)
+            moment["rise"] = _smooth((ban - BAN_ASK) / BAN_RISE)
+            moment["stamp"] = min(1.0, max(0.0, (ban - BAN_ASK - BAN_RISE) / BAN_SLAM))
+            moment["caught"] = ban >= landed + BAN_CAUGHT
+            moment["back"] = moment["settle"] = _smooth((ban - leave) / BAN_BACK)
+            moving = ban < ASK_FADE or BAN_ASK <= ban < landed or leave <= ban < leave + BAN_BACK
+            moment["part"] = ("ban", moment["stamp"] >= 1, moment["caught"], moment["back"] >= 1)
+        moment["moving"] = moving
+        return moment
 
-    def _dim(self, canvas, x, y, w, h):
-        canvas.alpha_composite(Image.new("RGBA", (max(1, w), max(1, h)), DIM), (round(x), round(y)))
+    def _grid_layout(self, area, groups, slots, tallest=GRID_TALLEST):
+        """Slots for this many cards, as large as they fit (up to tallest of the board's height), each with its
+        players' tokens underneath (the band as tall as the biggest of these groups needs): a grid only as big as
+        the cards out so far."""
+        x0, y0, x1, y1 = area
+        band_ratio = self._band_ratio(max((len(group["players"]) for group in groups), default=1))
+        aspect = CARD_ASPECT / (1 + band_ratio * CARD_ASPECT)       # card plus band, width / height
+        gap = max(6, round((x1 - x0) * .02))
+        card_w, _total_h, positions = _grid(max(1, slots), area, aspect, gap, max_height=(y1 - y0) * tallest)
+        return [(x, y, card_w, round(card_w / CARD_ASPECT), round(card_w * band_ratio)) for x, y in positions]
+
+    def _spotlight(self, area, group):
+        """The card having its turn, large in the middle of the board with its players underneath."""
+        x0, y0, x1, y1 = area
+        band_ratio = self._band_ratio(len(group["players"]))
+        total_h = (y1 - y0) * SPOTLIGHT
+        w = min(total_h * CARD_ASPECT / (1 + band_ratio * CARD_ASPECT), (x1 - x0) * .5)
+        h, band = w / CARD_ASPECT, w * band_ratio
+        return (x0 + (x1 - x0 - w) / 2, y0 + (y1 - y0 - h - band) / 2, w, h, band)
+
+    def _ban_spot(self, area, players):
+        """The banned anime up in the middle: like a group's turn, with room above it for who banned it, and
+        larger, down into the strip's room (empty while the reveal plays)."""
+        x0, y0, x1, y1 = area
+        y1 = max(y1, self.strip[3]) if self.strip else y1
+        band_ratio = self._band_ratio(max(1, players))
+        above = CHIP_PX * 2.1                   # the chip, 1.5 of its text size tall, and its gap
+        w = min((y1 - y0) * SPOTLIGHT / (above + 1 / CARD_ASPECT + band_ratio), (x1 - x0) * .5)
+        h, band = w / CARD_ASPECT, w * band_ratio
+        top = y0 + (y1 - y0 - above * w - h - band) / 2 + above * w
+        return (x0 + (x1 - x0 - w) / 2, top, w, h, band)
+
+    @staticmethod
+    def _lonely_home(slot):
+        """Where the ban nobody named sits in its grid slot: smaller than the answers' cards, in the middle."""
+        x, y, w, h, band = slot
+        return (x + w * .1, y + h * .1, w * .8, h * .8, band)
+
+    @staticmethod
+    def _between(start, end, t):
+        """A card's slot (x, y, w, h, band) part way from one place to another."""
+        return tuple(a + (b - a) * t for a, b in zip(start, end))
+
+    @staticmethod
+    def _scaled(slot, scale):
+        """A card's slot shrunk about its middle, for zooming up from smaller."""
+        x, y, w, h, band = slot
+        return (x + w * (1 - scale) / 2, y + (h + band) * (1 - scale) / 2, w * scale, h * scale, band * scale)
+
+    def _dim(self, canvas, x, y, w, h, amount=1.0):
+        fill = (*DIM[:3], round(DIM[3] * amount))
+        canvas.alpha_composite(Image.new("RGBA", (max(1, round(w)), max(1, round(h))), fill),
+                               (max(0, round(x)), max(0, round(y))))
 
     def _draw_x(self, canvas, x, y, w, h, progress):
-        """The ban's red X across a card, landing from larger, with BANNED across its top."""
+        """The ban's red X across a card, slamming down from larger, with BANNED across its top."""
         if progress <= 0:
             return
         layer = Image.new("RGBA", canvas.size)
         draw = ImageDraw.Draw(layer)
-        scale = 1 + .6 * (1 - _smooth(progress))
+        landing = min(1.0, progress)
+        scale = 1 + (SLAM_FROM - 1) * (1 - landing * landing)       # gathering speed until it hits
         cx, cy = x + w / 2, y + h / 2
         half_w, half_h = w * .42 * scale, h * .3 * scale
-        width = max(6, round(w * .11))
+        width = max(6, round(w * .11 * scale))
         for a, b in (((cx - half_w, cy - half_h), (cx + half_w, cy + half_h)),
                      ((cx - half_w, cy + half_h), (cx + half_w, cy - half_h))):
             draw.line((a, b), fill=(20, 0, 5, 255), width=width + max(4, width // 3))
@@ -238,75 +328,171 @@ class Stage(PartyStage):
         draw.rectangle((x + w * .05, top, x + w * .95, top + tag_h), fill=BAN_RED, outline=(20, 0, 5, 255),
                        width=max(1, self.border // 2))
         draw.text((x + w / 2, top + tag_h / 2), text, font=font, fill=WHITE, anchor="mm")
-        alpha = min(1.0, progress * 2)
+        alpha = min(1.0, progress * 3)
         if alpha < 1:
             layer.putalpha(layer.getchannel("A").point(lambda a: round(a * alpha)))
         canvas.alpha_composite(layer)
 
-    def _banner_chip(self, canvas, view, x, y, w, result):
-        """Who banned it, above the banned anime: "Banned by Aiko", then their point at the result."""
+    @staticmethod
+    def _ban_points(view, group):
+        """The banner's points for the players who named the banned anime: so many each, up to a limit."""
+        scoring = view.get("scoring") or {}
+        return min(len(group["players"]) * scoring.get("banner", 1), scoring.get("banner_most", 2))
+
+    def _banner_chip(self, canvas, view, x, y, w, points):
+        """Who banned it, above the banned anime: "Banned by Aiko", then "Aiko +2" once their points show."""
         name = view.get("banner")
         if not name:
             return
-        points = next((award["points"] for award in view.get("awards") or () if award["name"] == name), 0)
-        label = f"{name} +{points}" if result and points else f"Banned by {name}"
-        px = max(9, round(w * .12))
+        label = f"{name} +{points}" if points else f"Banned by {name}"
+        px = max(9, round(w * CHIP_PX))
         font, label = _fit(label, px, 8, w * 1.6)
         chip_w, chip_h = round(_width(font, label) + px), round(px * 1.5)
         left, top = round(x + (w - chip_w) / 2), round(y - chip_h - max(6, px * .6))
         self._token_chip(ImageDraw.Draw(canvas), (left, top, left + chip_w, top + chip_h), name, label, edge=BAN_RED)
 
-    def _draw_groups(self, canvas, view, area, since):
-        layout = self._group_layout(view, area)
-        groups = view["groups"]
-        w, h, band = layout["card_w"], layout["card_h"], layout["band"]
-        step = view.get("group_step", REVEAL_STEP)
-        stamp_at = REVEAL_LEAD + max(0, len(groups) - 1) * step + REVEAL_STEP
-        stamp = min(1.0, (since - stamp_at) / STAMP) if view.get("ban") else 0.0
+    def _draw_group(self, canvas, view, group, slot, *, stamp=0.0, caught=False, fast=False, appear=1.0):
+        """A group's card with its players' tokens underneath: once caught, the banned one's edged red; at the
+        result the biggest group's framed gold and the rest dimmed, with the points on the tokens."""
+        x, y, w, h, band = (round(value) for value in slot)
+        if w < 8 or h < 8:
+            return
+        layer = Image.new("RGBA", canvas.size) if appear < 1 else canvas
         result = view["phase"] == "result"
-        awards = {award["name"]: award["points"] for award in view.get("awards") or ()}
-        for index, (group, (x, y)) in enumerate(zip(groups, layout["positions"])):
-            appear = _smooth((since - REVEAL_LEAD - index * step) / APPEAR)
-            if appear <= 0:
-                continue
-            layer = Image.new("RGBA", canvas.size) if appear < 1 else canvas
-            lift = round(h * .06 * (1 - appear))
-            top = y + lift
-            winner = result and group["winner"]
-            if winner:
-                self._frame(ImageDraw.Draw(layer), x, top, w, h, GOLD)
-            self._card(layer, x, top, w, h, card=group["anime"], caption=group["anime"]["title"], wrap=2,
-                       number=len(group["players"]), thick=winner)
-            self.hitboxes.append(((x, top, x + w, top + h), group["anime"]))
-            if result and not winner:
-                self._dim(layer, x, top, w, h)
-            labels = {name: f"{name} +{awards[name]}" for name in group["players"] if awards.get(name)} if result else {}
+        winner = result and group["winner"]
+        if winner:
+            self._frame(ImageDraw.Draw(layer), x, y, w, h, GOLD)
+        self._card(layer, x, y, w, h, card=group["anime"], caption=group["anime"]["title"], wrap=2,
+                   number=len(group["players"]), thick=winner, fast=fast)
+        self.hitboxes.append(((x, y, x + w, y + h), group["anime"]))
+        if result and not winner:
+            self._dim(layer, x, y, w, h)
+        awards = {award["name"]: award["points"] for award in view.get("awards") or ()} if result else {}
+        labels = {name: f"{name} +{awards[name]}" for name in group["players"] if awards.get(name)}
+        edge = GOLD if winner else BAN_RED if group["banned"] and caught else None
+        draw = ImageDraw.Draw(layer)
+        for name, label, rect in self._token_layout(x, y + h, w, band, group["players"], labels):
+            self._token_chip(draw, rect, name, label, edge=edge)
+        if group["banned"] and stamp > 0:
+            self._draw_x(layer, x, y, w, h, stamp)
+            self._banner_chip(layer, view, x, y, w, self._ban_points(view, group) if caught else 0)
+        if layer is not canvas:
+            layer.putalpha(layer.getchannel("A").point(lambda a: round(a * appear)))
+            canvas.alpha_composite(layer)
+
+    def _draw_lonely_ban(self, canvas, view, slot, *, stamp, caught, dim, fast=False, appear=1.0):
+        """The ban nobody named: its card alone, with the X, and "NOBODY NAMED IT" once that's shown; dimmed once
+        it's back in the grid."""
+        x, y, w, h, band = (round(value) for value in slot)
+        if w < 8 or h < 8:
+            return
+        layer = Image.new("RGBA", canvas.size) if appear < 1 else canvas
+        self._card(layer, x, y, w, h, card=view["ban"], caption=view["ban"]["title"], wrap=2, fast=fast)
+        self.hitboxes.append(((x, y, x + w, y + h), view["ban"]))
+        if dim > 0:
+            self._dim(layer, x, y, w, h, dim)
+        self._draw_x(layer, x, y, w, h, stamp)
+        if stamp > 0:
+            self._banner_chip(layer, view, x, y, w, 0)
+        if caught:
             draw = ImageDraw.Draw(layer)
-            for name, label, rect in self._token_layout(x, top + h, w, band, group["players"], labels):
-                self._token_chip(draw, rect, name, label, edge=GOLD if winner else None)
-            if group["banned"] and stamp > 0:
-                self._draw_x(layer, x, top, w, h, stamp)
-                self._banner_chip(layer, view, x, top, w, result)
-            if layer is not canvas:
-                layer.putalpha(layer.getchannel("A").point(lambda a: round(a * appear)))
-                canvas.alpha_composite(layer)
-        if layout["lonely_ban"] and stamp > 0:      # nobody named the banned anime: it shows on its own
-            x, y = layout["lonely_ban"]
-            small_w, small_h = round(w * .8), round(h * .8)
-            x, y = x + (w - small_w) // 2, y + (h - small_h) // 2
-            self._card(canvas, x, y, small_w, small_h, card=view["ban"], caption=view["ban"]["title"], wrap=2)
-            self.hitboxes.append(((x, y, x + small_w, y + small_h), view["ban"]))
-            self._dim(canvas, x, y, small_w, small_h)
-            self._draw_x(canvas, x, y, small_w, small_h, stamp)
-            self._banner_chip(canvas, view, x, y, small_w, result)
-            draw = ImageDraw.Draw(canvas)
-            font, text = _fit("NOBODY NAMED IT", max(10, round(small_w * .11)), 9, small_w * 1.2)
-            draw.text((x + small_w / 2, y + small_h + round(band * .25)), text, font=font, fill=WHITE, anchor="mm",
+            font, text = _fit("NOBODY NAMED IT", max(10, round(w * .11)), 9, w * 1.2)
+            draw.text((x + w / 2, y + h + round(band * .25)), text, font=font, fill=WHITE, anchor="mm",
                       stroke_width=max(1, self.border // 2), stroke_fill=(0, 0, 0, 255))
-        if result and not any(group["winner"] for group in groups):
+        if layer is not canvas:
+            layer.putalpha(layer.getchannel("A").point(lambda a: round(a * appear)))
+            canvas.alpha_composite(layer)
+
+    def _draw_question(self, canvas, view, area, alpha):
+        """"WHAT DID AIKO BAN?" across the dimmed board, before the banned anime comes up."""
+        if alpha <= 0:
+            return
+        name = view.get("banner")
+        question = f"WHAT DID {name.upper()} BAN?" if name else "WHAT WAS BANNED?"
+        x0, y0, x1, y1 = area
+        font, question = _fit(question, self.fs(64), self.fs(28), (x1 - x0) * .9)
+        layer = canvas if alpha >= 1 else Image.new("RGBA", canvas.size)
+        ImageDraw.Draw(layer).text(((x0 + x1) / 2, (y0 + y1) / 2), question, font=font, fill=WHITE, anchor="mm",
+                                   stroke_width=max(3, self.border * 2), stroke_fill=(0, 0, 0, 255))
+        if layer is not canvas:
+            layer.putalpha(layer.getchannel("A").point(lambda a: round(a * alpha)))
+            canvas.alpha_composite(layer)
+
+    def _draw_ban(self, canvas, view, area, moment, slots, after):
+        """The ban, once every card's in the grid (in slots now, and after once it's grown): the board dims for
+        the question, the banned anime comes up in the middle (out of the grid, or from smaller if nobody named
+        it), its X slams down, whoever named it is caught, and it goes back into the grid as the grid grows."""
+        groups = view["groups"]
+        ask, rise, back = moment["ask"], moment["rise"], moment["back"]
+        shade = ask * (1 - back)
+        if shade > 0:
+            canvas.alpha_composite(Image.new("RGBA", canvas.size, (0, 0, 0, round(SPOT_DIM * shade))))
+        self._draw_question(canvas, view, area, ask * (1 - min(1.0, rise * 2)))
+        banned = next((index for index, group in enumerate(groups) if group["banned"]), None)
+        if banned is None and back >= 1:    # nobody named it: it stays in a slot of its own, small and dimmed
+            self._draw_lonely_ban(canvas, view, self._lonely_home(after[len(groups)]), stamp=1.0, caught=True, dim=1.0)
+        if rise <= 0 or back >= 1:
+            return
+        group = groups[banned] if banned is not None else None
+        spot = self._ban_spot(area, len(group["players"]) if group else 0)
+        if back > 0:        # back to its slot, wherever the growing grid has it now
+            home = slots[banned] if group else self._lonely_home(after[len(groups)])
+            slot = self._between(spot, home, back)
+        elif group:
+            slot = self._between(slots[banned], spot, rise)     # lifted out of the grid
+        else:
+            slot = self._scaled(spot, .7 + .3 * rise)           # zooming up from smaller
+        if group:
+            self._draw_group(canvas, view, group, slot, stamp=moment["stamp"], caught=moment["caught"],
+                             fast=moment["moving"])
+        else:
+            self._draw_lonely_ban(canvas, view, slot, stamp=moment["stamp"], caught=moment["caught"], dim=back,
+                                  fast=moment["moving"], appear=min(1.0, rise * 1.6))
+
+    def _draw_groups(self, canvas, view, area, since):
+        """The groups so far in their grid, the one having its turn large in the middle (or on its way down), and
+        then the ban."""
+        groups = view["groups"]
+        moment = self._moment(view, since)
+        index, count = moment["index"], len(groups)
+        if index < 0:
+            return
+        placed = min(index, count)
+        moving = moment["moving"]
+        if index < count:       # a card having its turn: the grid makes room for it as it goes down
+            before = self._grid_layout(area, groups[:placed], placed)
+            after = self._grid_layout(area, groups[:placed + 1], placed + 1)
+            slots = [self._between(start, end, moment["fly"]) for start, end in zip(before, after)]
+        else:   # every card in: the grid grows to fill the board (as the ban goes back, if there is one)...
+            room = count + 1 if moment["lonely"] and moment["back"] > 0 else count  # ...making room for one nobody named
+            after = self._grid_layout(area, groups, room, tallest=1.0)
+            if moment["settle"] < 1:
+                before = self._grid_layout(area, groups, count)
+                slots = [self._between(start, end, moment["settle"]) for start, end in zip(before, after)]
+            else:
+                slots = after
+        lifted = moment["rise"] > 0 and moment["back"] < 1     # the banned anime, up in the middle
+        for group, slot in zip(groups[:placed], slots):
+            if not (group["banned"] and lifted):
+                self._draw_group(canvas, view, group, slot, stamp=moment["stamp"], caught=moment["caught"],
+                                 fast=moving)
+        if index < count:
+            group = groups[index]
+            spot = self._spotlight(area, group)
+            shown = moment["zoom"] * (1 - moment["fly"])
+            if shown > 0:       # the board darkens behind the card in the middle
+                canvas.alpha_composite(Image.new("RGBA", canvas.size, (0, 0, 0, round(SPOT_DIM * shown))))
+            if moment["fly"] > 0:
+                slot = self._between(spot, after[placed], moment["fly"])
+            else:               # zooming up from smaller
+                slot = self._scaled(spot, .7 + .3 * moment["zoom"])
+            self._draw_group(canvas, view, group, slot, fast=moving, appear=min(1.0, moment["zoom"] * 1.6))
+        elif view.get("ban"):
+            self._draw_ban(canvas, view, area, moment, slots, after)
+        if view["phase"] == "result" and not any(group["winner"] for group in groups):
             draw = ImageDraw.Draw(canvas)
             x0, y0, x1, y1 = area
-            lowest = max(y for _x, y in layout["positions"]) + h + band
+            lowest = max(round(y + h + band) for _x, y, _w, h, band in after)
             draw.text(((x0 + x1) / 2, min(y1 - self.fs(16), lowest + self.fs(24))),
                       "NO GROUP OF TWO OR MORE: NO MAJORITY THIS ROUND",
                       font=_font(self.fs(28)), fill=WHITE, anchor="mm", stroke_width=max(2, self.border),

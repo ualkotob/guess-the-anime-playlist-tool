@@ -44,7 +44,7 @@ HTML = r"""
   #fake-title .ft-option-text small { margin-left: 6px; color: #999; font-size: .8em; font-weight: 600 }
   #fake-title .ft-option-who { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-top: 5px;
     color: #aaa; font-size: .8em }
-  #fake-title .ft-result { margin: 0 0 14px; padding: 12px 14px; background: #1a1a1a; border: 1px solid #2a2a2a;
+  #fake-title .ft-result { margin: 12px 0 0; padding: 12px 14px; background: #1a1a1a; border: 1px solid #2a2a2a;
     border-radius: 10px; font-size: 1em; line-height: 1.5; overflow-wrap: break-word }
   #fake-title .ft-result strong { color: #fff }
 </style>
@@ -52,10 +52,10 @@ HTML = r"""
   <div class="pp-head">
     <header class="pp-header">
       <div><div class="pp-mode">Fake Title</div><h2 class="pp-title"></h2></div>
-      <div class="pp-clock" aria-hidden="true"></div>
     </header>
     <p class="pp-info" role="status"></p>
     <p class="pp-action-status" role="status" hidden></p>
+    <div class="ft-result" hidden></div>
     <div class="ft-cover" hidden><img alt="The anime's cover, its title hidden"><p hidden>Loading the cover…</p></div>
     <div class="ft-write" hidden>
       <div class="ft-current" hidden></div>
@@ -69,7 +69,6 @@ HTML = r"""
     </div>
     <button type="button" class="ft-skip" hidden>Know this one? Swap it for another cover</button>
     <div class="ft-options" hidden></div>
-    <div class="pp-seat" hidden><button type="button" class="pp-seat-btn"></button></div>
   </div>
   <div class="pp-rules" hidden>
     <h4>How to play</h4>
@@ -82,10 +81,16 @@ HTML = r"""
     <h4>Scoring</h4>
     <ul class="ft-scoring"></ul>
   </div>
-  <div class="ft-result" hidden></div>
   <section class="pp-shelf pp-scores" hidden><h3>Standings</h3><ul class="pp-ranks"></ul></section>
-  <details class="pp-shelf pp-manage" hidden><summary><h3>Players</h3></summary><ul class="pp-ranks"></ul></details>
 </section>
+<dialog class="pp-choice-dialog ft-swap-dialog" aria-labelledby="ft-swap-title" aria-describedby="ft-swap-message">
+  <form method="dialog">
+    <h2 id="ft-swap-title">Swap the cover?</h2>
+    <p id="ft-swap-message"></p>
+    <button type="submit" value="swap">Swap it</button>
+    <button type="submit" value="cancel" autofocus>Keep this cover</button>
+  </form>
+</dialog>
 <script>
 (() => {
   const panel = document.getElementById('fake-title');
@@ -102,11 +107,8 @@ HTML = r"""
   const skip = panel.querySelector('.ft-skip');
   const optionsBox = panel.querySelector('.ft-options');
   const result = panel.querySelector('.ft-result');
-  const manage = panel.querySelector('.pp-manage');
-  try { manage.open = localStorage.getItem('gta_storyteller_players_open') === '1'; } catch {}
-  manage.addEventListener('toggle', () => {
-    try { localStorage.setItem('gta_storyteller_players_open', manage.open ? '1' : '0'); } catch {}
-  });
+  const swapDialog = document.querySelector('.ft-swap-dialog');
+  let swapTurn = null;            // the cover the swap dialog is about
   let view = null;
   let roundKey = '';
 
@@ -118,13 +120,35 @@ HTML = r"""
     length: 'Write a title of up to 80 characters.',
   };
 
+  const clean = text => text.replace(/\s+/g, ' ').trim();
+  let sentTitle = null;           // the box empties once the game has it, so a turned-down title stays to fix
   form.addEventListener('submit', event => {
     event.preventDefault();
-    const text = input.value.replace(/\s+/g, ' ').trim();
-    if (view?.can_write && text.length >= 2) Party.send({ clue: text });
+    const text = clean(input.value);
+    if (!view?.can_write || text.length < 2) return;
+    sentTitle = text;
+    Party.send({ clue: text });
   });
   input.addEventListener('input', () => { submit.disabled = !view?.can_write || input.value.trim().length < 2; });
-  skip.onclick = () => { if (view?.can_skip) Party.send({ choice: 'skip' }); };
+  // Swapping throws away the titles written so far, so the host is asked first once anyone has written one.
+  skip.onclick = () => {
+    if (!view?.can_skip) return;
+    if (!view.written) {
+      Party.send({ choice: 'skip' });
+      return;
+    }
+    swapTurn = view.turn;
+    setText(swapDialog.querySelector('p'), (view.written === 1 ? '1 player has' : view.written + ' players have')
+      + ' already written a title for this cover. If you swap it, everyone writes a new one.');
+    swapDialog.returnValue = '';
+    swapDialog.showModal();
+  };
+  swapDialog.addEventListener('close', () => {
+    if (swapDialog.returnValue === 'swap' && view?.can_skip && view.turn === swapTurn && socket.connected) {
+      Party.send({ choice: 'skip' });
+    }
+    swapTurn = null;
+  });
   coverBox.onclick = () => { if (view?.card?.cover) Party.preview(view.card); };
 
   function renderScoring(scoring) {
@@ -164,7 +188,7 @@ HTML = r"""
       if (current.dataset.key !== key) {
         current.dataset.key = key;
         current.replaceChildren(view.own_fake, Object.assign(document.createElement('small'), {
-          textContent: 'Your title. You can change it until time’s up.' }));
+          textContent: 'Your title. To change it, send a new one below until time’s up.' }));
       }
     }
     setText(panel.querySelector('.ft-label'), view.own_fake ? 'Change it:' : 'Make up a title for this anime:');
@@ -228,10 +252,12 @@ HTML = r"""
       const picked = view.options.find(option => option.id === view.own_vote);
       const mine = view.options.find(option => option.id === view.own_option);
       parts = [];
-      if (!picked) parts.push(bold('No pick this time.'), ' The real title was ', bold(real ? real.text : view.card.title), '.');
+      const realText = real ? real.text : view.card.title;
+      if (!view.dealt) parts.push('The real title was ', bold(realText), '. You’re in from the next round.');
+      else if (!picked) parts.push(bold('No pick this time.'), ' The real title was ', bold(realText), '.');
       else if (picked.real) parts.push(bold('You found it!'), ' +' + pointsText(view.scoring.found) + '.');
       else {
-        parts.push(bold('Fooled!'), ' The real title was ', bold(real ? real.text : view.card.title), '.');
+        parts.push(bold('Fooled!'), ' The real title was ', bold(realText), '.');
       }
       if (mine) {
         const fooled = mine.voters.length;
@@ -253,19 +279,20 @@ HTML = r"""
   function infoText() {
     const missing = view.min_players - view.active_players;
     const needMore = missing > 0 ? 'Waiting for ' + missing + ' more player' + (missing > 1 ? 's' : '') + '.' : '';
+    const joiner = view.seated && !view.dealt ? 'You joined mid-round: you’re in from the next round. ' : '';
     switch (view.phase) {
       case 'lobby': return view.active_players + ' joined. ' + (needMore || (view.starting ? 'Starting…' : 'Waiting for the host to start.'));
       case 'waiting': return needMore || view.status || 'The next round starts soon.';
       case 'write': {
         const count = view.written + '/' + view.playing_count + ' in.';
         const swapped = view.status ? 'New cover. ' : '';
-        return swapped + (view.can_write ? 'What could this anime be called? ' : 'Everyone’s writing a title. ') + count;
+        return swapped + (view.can_write ? 'What could this anime be called? ' : joiner + 'Everyone’s writing a title. ') + count;
       }
       case 'vote': {
         const count = view.voted + '/' + view.playing_count + ' in.';
-        return (view.can_vote ? 'Which is the real title? You can change your pick until time’s up. ' : 'Everyone’s picking. ') + count;
+        return (view.can_vote ? 'Which is the real title? Tap another to change your pick until time’s up. ' : joiner + 'Everyone’s picking. ') + count;
       }
-      case 'reveal': return 'Watch the TV.';
+      case 'reveal': return 'Watch the screen.';
       case 'recap': return 'Round ' + view.round;
       default: return '';
     }
@@ -277,7 +304,13 @@ HTML = r"""
     if (key !== roundKey) {         // a new round (or a new cover): a clean box
       roundKey = key;
       input.value = '';
+      sentTitle = null;
     }
+    if (sentTitle !== null && view.own_fake === sentTitle) {
+      if (clean(input.value) === sentTitle) input.value = '';
+      sentTitle = null;
+    }
+    if (swapDialog.open && (!view.can_skip || view.turn !== swapTurn)) swapDialog.close('cancel');
     renderScoring(view.scoring);
     const titles = { lobby: 'Get ready', waiting: 'Next round', write: 'Make up a title', vote: 'Pick the real title',
       reveal: 'The titles', result: 'The real title', recap: 'Round scores', finished: 'Final standings' };
@@ -293,6 +326,7 @@ HTML = r"""
     panel, render, title: 'Fake Title',
     reset: () => { roundKey = ''; },
     acting: v => (v.can_write && !v.own_fake) || (v.can_vote && !v.own_vote),
+    typing: v => v.can_write && !v.own_fake ? input : null,
     standings: v => v.phase === 'recap' ? { heading: 'Round points / Game total', round: true }
       : v.phase === 'finished' ? { heading: 'Final standings', round: false } : null,
   });

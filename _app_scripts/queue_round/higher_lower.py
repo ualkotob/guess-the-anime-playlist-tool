@@ -69,6 +69,12 @@ class Session(PartySession):
         # A theme carries on from its reveal into the next question, where its anime is the one to beat.
         return card
 
+    def _clip_span(self, view):
+        span = super()._clip_span(view)
+        if view["phase"] == "reveal" and self.game.question < self.game.settings.group and self.game.upcoming:
+            span = max(span, (view["remaining"] or 0) + self.game.settings.guess)
+        return span
+
     def _track_key(self):
         return self.game.measure_turn       # a new background track each round, not each question
 

@@ -35,7 +35,7 @@ from _app_scripts.queue_round.lightning_rounds import (
 
 
 _scoreboard_colors_mtime = 0.0
-_scoreboard_scores_mtime = 0.0
+_scoreboard_scores_version = None
 _scoreboard_teams_mtime = 0.0
 _last_pushed_scores_snapshot: dict = {}
 _last_player_names_revision = None
@@ -406,8 +406,8 @@ def _push_web_teams():
         print(f"Error pushing teams: {e}")
 
 
-def _push_web_scores():
-    """Read current scores from shared file and push to web host clients."""
+def _push_web_scores(*, to_sid=None):
+    """Send the current scoreboard export, returning whether it was read."""
     global _last_pushed_scores_snapshot, _last_player_names_revision
     try:
         path = os.path.join('scoreboard_data', 'scoreboard_scores.json')
@@ -496,14 +496,21 @@ def _push_web_scores():
                     scores_data['player_sort']    = str(style.get('player_sort',        {}).get('selected', 'points'))
                 except Exception:
                     pass
-            web_server.push_scores(_apply_web_team_assignments(scores_data))
+            scores_data = _apply_web_team_assignments(scores_data)
+            if to_sid is None:
+                web_server.push_scores(scores_data)
+            else:
+                web_server.push_scores(scores_data, to_sid=to_sid)
+            return True
     except Exception as e:
         print(f"Error pushing scores: {e}")
+    return False
 
 
 def _push_web_toggles():
     """Push current toggle states to all web host clients."""
-    from _app_scripts.queue_round import crossover, fake_title, higher_lower, imposter, majority, storyteller, timeline
+    from _app_scripts.queue_round import (crossover, fake_title, fan_art, higher_lower, hot_takes, imposter, majority,
+                                          safe_bet, storyteller, timeline, whod_win)
 
     # Kept in sync even while stopped so preset changes reach the buzz gate.
     web_server.set_multi_buzz(bool(state.playback.bonus_settings.get(
@@ -531,6 +538,7 @@ def _push_web_toggles():
         "info_start":   bool(state.controls.auto_info_start),
         "info_end":     bool(state.controls.auto_info_end),
         "vote_skip":    bool(state.controls.vote_skip_enabled),
+        "queue_on_screen": bool(state.controls.show_queue_on_screen),
         "info_popup":   bool(state.info_display._title_popup_intent and not state.info_display.title_info_only),
         "title_popup":  bool(state.info_display._title_popup_intent and state.info_display.title_info_only),
         "artist_popup": bool(state.info_display._title_popup_intent and state.info_display.artist_info_display),
@@ -571,6 +579,14 @@ def _push_web_toggles():
         "majority_active": majority.active(),
         "fake_title_queued": fake_title.queued(),
         "fake_title_active": fake_title.active(),
+        "fan_art_queued": fan_art.queued(),
+        "fan_art_active": fan_art.active(),
+        "hot_takes_queued": hot_takes.queued(),
+        "hot_takes_active": hot_takes.active(),
+        "whod_win_queued": whod_win.queued(),
+        "whod_win_active": whod_win.active(),
+        "safe_bet_queued": safe_bet.queued(),
+        "safe_bet_active": safe_bet.active(),
         "difficulty":    state.metadata.playlist.get("difficulty", 2),
         "auto_bonus_start": state.controls.auto_bonus_start,
         "auto_reveal_start": state.controls.auto_reveal_start or "",
@@ -612,7 +628,7 @@ def toggle_vote_skip():
 
 def _poll_web_answers():
     """Accumulate web answers while a bonus question is active; print all submissions."""
-    global _scoreboard_colors_mtime, _scoreboard_scores_mtime, _scoreboard_teams_mtime, _web_poll_job
+    global _scoreboard_colors_mtime, _scoreboard_scores_version, _scoreboard_teams_mtime, _web_poll_job
     _web_poll_job = None
     new_answers = False
     for entry in web_server.get_answers():
@@ -641,12 +657,14 @@ def _poll_web_answers():
     except Exception:
         pass
     try:
-        _sc_scores_path = os.path.join('scoreboard_data', 'scoreboard_scores.json')
-        if os.path.exists(_sc_scores_path):
-            mtime = os.path.getmtime(_sc_scores_path)
-            if mtime != _scoreboard_scores_mtime:
-                _scoreboard_scores_mtime = mtime
-                _push_web_scores()
+        scores_path = os.path.join('scoreboard_data', 'scoreboard_scores.json')
+        if os.path.exists(scores_path):
+            version = [os.stat(scores_path).st_mtime_ns]
+            for name in ('scoreboard_config.json', 'web_team_assignments.json'):
+                path = os.path.join('scoreboard_data', name)
+                version.append(os.stat(path).st_mtime_ns if os.path.exists(path) else None)
+            if version != _scoreboard_scores_version and _push_web_scores():
+                _scoreboard_scores_version = version
     except Exception:
         pass
     try:

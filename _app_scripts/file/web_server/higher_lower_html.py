@@ -28,7 +28,6 @@ HTML = r"""
   <div class="pp-head">
     <header class="pp-header">
       <div><div class="pp-mode">Higher or Lower</div><h2 class="pp-title"></h2></div>
-      <div class="pp-clock" aria-hidden="true"></div>
     </header>
     <p class="pp-info" role="status"></p>
     <p class="pp-action-status" role="status" hidden></p>
@@ -37,7 +36,6 @@ HTML = r"""
       <button type="button" class="hl-call" data-choice="higher">&#9650; Higher</button>
       <button type="button" class="hl-call" data-choice="lower">&#9660; Lower</button>
     </div>
-    <div class="pp-seat" hidden><button type="button" class="pp-seat-btn"></button></div>
   </div>
   <div class="pp-rules" hidden>
     <h4>How to play</h4>
@@ -51,7 +49,6 @@ HTML = r"""
   </div>
   <div class="hl-result" hidden></div>
   <section class="pp-shelf pp-scores" hidden><h3>Standings</h3><ul class="pp-ranks"></ul></section>
-  <details class="pp-shelf pp-manage" hidden><summary><h3>Players</h3></summary><ul class="pp-ranks"></ul></details>
 </section>
 <script>
 (() => {
@@ -60,11 +57,6 @@ HTML = r"""
   const pairBox = panel.querySelector('.hl-pair');
   const buttons = panel.querySelector('.hl-buttons');
   const result = panel.querySelector('.hl-result');
-  const manage = panel.querySelector('.pp-manage');
-  try { manage.open = localStorage.getItem('gta_storyteller_players_open') === '1'; } catch {}
-  manage.addEventListener('toggle', () => {
-    try { localStorage.setItem('gta_storyteller_players_open', manage.open ? '1' : '0'); } catch {}
-  });
   let view = null;
   const MEASURE = { score: 'MAL score', members: 'MAL members' };
   const LABEL = { score: 'MAL SCORE', members: 'MEMBERS' };
@@ -164,7 +156,7 @@ HTML = r"""
     const info = {
       lobby: view.active_players + ' joined. ' + (needMore || (view.starting ? 'Starting…' : 'Waiting for the host to start.')),
       waiting: needMore || view.status || 'The next round starts soon.',
-      guess: 'Call ' + view.question + ' of ' + view.group + '. You can change your call until time’s up. '
+      guess: 'Call ' + view.question + ' of ' + view.group + '. Tap the other one to change your call until time’s up. '
         + view.picked + '/' + view.deciding + ' in.',
       reveal: '', recap: 'Round ' + view.round, finished: '',
     }[view.phase] || '';

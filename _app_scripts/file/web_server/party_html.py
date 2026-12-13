@@ -5,15 +5,23 @@ HTML = r"""
 <style>
   /* Matches the player page: Segoe UI, #1a1a1a cards, blue selection, green submit. */
   .party-panel[hidden], .party-panel [hidden] { display: none !important }
-  #question-box.party-active { max-width: 840px }
+  #question-box.party-active { max-width: 840px; margin-top: 30px }
   #question-box.party-active > :is(#waiting, #question-area, #prev-question, #vote-skip-pane) { display: none !important }
   .party-panel { width: 100%; margin: 0 auto; color: #fff; text-align: left; font-family: 'Segoe UI', sans-serif }
   .party-panel .pp-head { background: #1a1a1a; border: 1px solid #2a2a2a; border-radius: 10px; padding: 14px 18px; margin-bottom: 14px }
-  .party-panel .pp-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px }
+  .party-panel .pp-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px }
   .party-panel .pp-mode { font-size: .78em; color: #5566aa; letter-spacing: .22em; text-transform: uppercase; font-weight: 700 }
   .party-panel .pp-title { font-size: 1.15em; font-weight: bold; line-height: 1.3; color: #fff; margin: 4px 0 0 }
-  .party-panel .pp-clock { font-family: monospace; font-size: 1.9em; font-weight: bold; color: #fff; letter-spacing: .06em; line-height: 1; flex: none }
-  .party-panel .pp-clock.pp-warning { color: #ff4444 }
+  .party-panel :is(.pp-header-actions, .pp-host-actions) { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px }
+  .party-panel .pp-header-actions { margin-left: auto }
+  .party-panel .pp-header-actions .pp-seat-btn { min-height: 40px }
+  .party-panel .pp-round-end { text-align: right }
+  .party-panel .pp-round-end .pp-seat-btn { border-color: #77453f; background: #2c1f1e; color: #ffc2b8; font-weight: 600 }
+  .party-panel .pp-round-end .pp-seat-btn:hover:not(:disabled) { border-color: #a96c60; background: #3d2725; color: #ffe1db }
+  .party-panel .pp-round-end-status { margin: 6px 0 0; color: #ffc2b8; font-size: .85em; text-align: right }
+  @media (max-width: 640px) {
+    .party-panel .pp-header-actions:has(.pp-host-actions:not([hidden])) { flex-basis: 100% }
+  }
   .party-panel .pp-info { font-size: .88em; color: #888; line-height: 1.5; margin: 8px 0 0 }
   .party-panel .pp-action-status { color: #5af; font-size: .9em; margin: 6px 0 0 }
   .party-panel .pp-rules { margin: 0 0 14px; background: #1a1a1a; border: 1px solid #333; border-radius: 10px;
@@ -32,20 +40,15 @@ HTML = r"""
   .party-panel .pp-ranks li { display: flex; align-items: center; gap: 8px; padding: 6px 10px;
     background: #1a1a1a; border: 1px solid #2a2a2a; border-radius: 8px; color: #888 }
   .party-panel .pp-ranks strong { margin-left: auto; color: #fff; font-family: monospace; font-size: 1.1em }
-  .party-panel .pp-seat { display: flex; justify-content: flex-end; margin: 10px 0 0 }
   .party-panel .pp-seat-btn { padding: 6px 12px; background: #222; border: 1px solid #444; border-radius: 6px; color: #aaa;
     font: inherit; font-size: .85em; cursor: pointer; transition: background .15s, color .15s }
   .party-panel .pp-seat-btn:hover:not(:disabled) { background: #2a2a2a; color: #fff }
   .party-panel .pp-seat-btn:disabled { opacity: .5; cursor: default }
-  .party-panel .pp-seat-btn.pp-back { padding: 10px 16px; background: #2a6a2a; border-color: #2a6a2a; color: #fff; font-size: 1em }
+  .party-panel .pp-seat-btn.pp-back { background: #2a6a2a; border-color: #2a6a2a; color: #fff }
   .party-panel .pp-seat-btn.pp-back:hover:not(:disabled) { background: #3a8a3a }
-  .party-panel .pp-manage summary { cursor: pointer; list-style: none; margin: 0 0 8px }
-  .party-panel .pp-manage summary::-webkit-details-marker { display: none }
-  .party-panel .pp-manage summary h3 { display: inline; margin: 0 }
-  .party-panel .pp-manage summary::before { content: '▸ '; color: #889; font-size: .82em }
-  .party-panel .pp-manage[open] summary::before { content: '▾ ' }
+  .party-panel .pp-manage li { flex-wrap: wrap }
   .party-panel .pp-manage li > span:not(.pp-chip) { font-size: .85em }
-  .party-panel .pp-manage .pp-seat-btn { margin-left: auto }
+  .party-panel .pp-player-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-left: auto }
   .party-panel .pp-zoom-btn { position: absolute; right: 5px; top: 5px; display: grid; place-items: center; width: 30px; height: 30px;
     border: 1px solid #444; border-radius: 6px; background: rgba(0, 0, 0, .7); color: #ccc; cursor: zoom-in }
   .party-panel .pp-zoom-btn:hover { color: #fff; border-color: #666 }
@@ -54,7 +57,7 @@ HTML = r"""
   .party-panel .pp-lobby-host h4 { margin: 0 0 8px; font-size: .82em; color: #889; text-transform: uppercase; letter-spacing: .07em }
   .party-panel .pp-settings { display: grid; gap: 8px; margin: 0 0 12px }
   .party-panel .pp-setting { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: #ccc; font-size: .9em }
-  .party-panel .pp-setting input { width: 5.5em; padding: 6px 8px; background: #222; border: 1px solid #444; border-radius: 6px;
+  .party-panel .pp-setting input { flex: none; width: 5.5em; padding: 6px 8px; background: #222; border: 1px solid #444; border-radius: 6px;
     color: #fff; font: inherit; text-align: right }
   .party-panel .pp-setting input:focus { outline: none; border-color: #3a7abf }
   .party-panel .pp-setting input[type="checkbox"] { width: 20px; height: 20px; flex: none; accent-color: #3a7abf }
@@ -70,19 +73,111 @@ HTML = r"""
   #pp-zoom button { width: 100%; padding: 12px; background: #222; border: 1px solid #444; border-radius: 8px;
     color: #fff; font: inherit; cursor: pointer; transition: background .15s }
   #pp-zoom button:hover { background: #2a2a2a }
+  .pp-choice-dialog { margin: auto; width: min(360px, calc(100vw - 32px)); padding: 18px;
+    border: 1px solid #444; border-radius: 10px; color: #fff; background: #1a1a1a; font-family: 'Segoe UI', sans-serif }
+  .pp-choice-dialog::backdrop { background: rgba(0, 0, 0, .75) }
+  .pp-choice-dialog form { display: grid; gap: 8px }
+  .pp-choice-dialog h2 { margin: 0 0 4px; font-size: 1.1em }
+  .pp-choice-dialog p { margin: 0 0 4px; color: #ccc; line-height: 1.5 }
+  .pp-choice-dialog button { min-height: 44px; padding: 8px 12px; background: #222; border: 1px solid #444;
+    border-radius: 6px; color: #fff; font: inherit; cursor: pointer }
+  .pp-choice-dialog button:hover:not(:disabled) { background: #2a2a2a }
+  #pp-end-game button[value="immediately"] { background: #2c1f1e; border-color: #77453f; color: #ffc2b8 }
+  #pp-end-game button[value="immediately"]:hover { background: #3d2725 }
+  .pp-choice-dialog button:disabled { opacity: .5; cursor: default }
+  .pp-dialog { margin: auto; width: min(520px, calc(100vw - 32px)); max-height: calc(100dvh - 32px);
+    padding: 0; overflow: hidden; background: #1a1a1a; border: 1px solid #444; border-radius: 10px }
+  .pp-dialog::backdrop { background: rgba(0, 0, 0, .75) }
+  .pp-dialog[open] { display: flex; flex-direction: column }
+  .pp-dialog header { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 10px 16px; border-bottom: 1px solid #333 }
+  .pp-dialog h2 { margin: 0; font-size: 1.1em }
+  .pp-dialog button { min-height: 40px }
+  .pp-dialog-body { overflow-y: auto; overscroll-behavior: contain }
+  #pp-rules-dialog .pp-rules { margin: 0; border: 0 }
+  #pp-manage-dialog .pp-dialog-body { padding: 12px 16px 16px }
+  #pp-manage-dialog .pp-action-status { margin: 0 0 8px }
+  #pp-settings-dialog .pp-dialog-body { padding: 12px 16px 16px }
+  #pp-settings-dialog .pp-action-status { margin: 0 0 8px }
+  #pp-settings-dialog .pp-settings { margin: 0 }
+  #pp-settings-dialog .pp-settings-note { margin: 0 0 12px; color: #888; font-size: .85em; line-height: 1.5 }
+  .party-panel .pp-setting-later { margin-left: 6px; color: #8899dd; font-size: .78em; font-style: normal; font-weight: 700;
+    letter-spacing: .05em; text-transform: uppercase; white-space: nowrap }
 </style>
-<dialog id="pp-zoom" aria-label="Anime card preview"><img alt=""><p></p><button type="button">Close</button></dialog>
+<dialog id="pp-zoom" aria-label="Anime card preview"><img alt="" referrerpolicy="no-referrer"><p></p><button type="button">Close</button></dialog>
+<dialog id="pp-end-game" class="pp-choice-dialog" aria-labelledby="pp-end-game-title">
+  <form method="dialog">
+    <h2 id="pp-end-game-title">End Game</h2>
+    <button type="submit" value="after">End Game After This Round</button>
+    <button type="submit" value="immediately">End Game Immediately</button>
+    <button type="submit" value="cancel" autofocus>Cancel</button>
+  </form>
+</dialog>
+<dialog id="pp-rules-dialog" class="party-panel pp-dialog" aria-labelledby="pp-rules-title">
+  <header>
+    <h2 id="pp-rules-title"></h2>
+    <form method="dialog"><button type="submit" class="pp-seat-btn" autofocus>Close</button></form>
+  </header>
+  <div class="pp-rules pp-dialog-body" tabindex="0"></div>
+</dialog>
+<dialog id="pp-manage-dialog" class="party-panel pp-dialog" aria-labelledby="pp-manage-title">
+  <header>
+    <h2 id="pp-manage-title">Manage Players</h2>
+    <form method="dialog"><button type="submit" class="pp-seat-btn" autofocus>Close</button></form>
+  </header>
+  <div class="pp-dialog-body">
+    <p class="pp-action-status" role="status" hidden></p>
+    <ul class="pp-ranks pp-manage"></ul>
+  </div>
+</dialog>
+<dialog id="pp-settings-dialog" class="party-panel pp-dialog" aria-labelledby="pp-settings-title">
+  <header>
+    <h2 id="pp-settings-title">Settings</h2>
+    <form method="dialog"><button type="submit" class="pp-seat-btn" autofocus>Close</button></form>
+  </header>
+  <div class="pp-dialog-body">
+    <p class="pp-settings-note" hidden></p>
+    <p class="pp-action-status" role="status" hidden></p>
+    <div class="pp-settings"></div>
+  </div>
+</dialog>
+<dialog id="pp-sit-out-dialog" class="pp-choice-dialog" aria-labelledby="pp-sit-out-title" aria-describedby="pp-sit-out-message">
+  <form method="dialog">
+    <h2 id="pp-sit-out-title">Sit out</h2>
+    <p id="pp-sit-out-message"></p>
+    <button type="submit" value="sit-out">Sit out</button>
+    <button type="submit" value="cancel" autofocus>Cancel</button>
+  </form>
+</dialog>
 <script>
 (() => {
   const question = document.getElementById('question-box');
   const home = document.getElementById('storyteller-question');     // where the panels live on the page
   const zoom = document.getElementById('pp-zoom');
-  const panels = new Map();    // mode -> {panel, render, acting, ...}
+  const endDialog = document.getElementById('pp-end-game');
+  const endAfterRound = endDialog.querySelector('[value="after"]');
+  const rulesDialog = document.getElementById('pp-rules-dialog');
+  const rulesTitle = document.getElementById('pp-rules-title');
+  const rulesBody = rulesDialog.querySelector('.pp-rules');
+  const manageDialog = document.getElementById('pp-manage-dialog');
+  const manageList = manageDialog.querySelector('.pp-manage');
+  const manageStatus = manageDialog.querySelector('.pp-action-status');
+  const settingsDialog = document.getElementById('pp-settings-dialog');
+  const settingsTitle = document.getElementById('pp-settings-title');
+  const settingsNote = settingsDialog.querySelector('.pp-settings-note');
+  const settingsStatus = settingsDialog.querySelector('.pp-action-status');
+  const settingsForm = settingsDialog.querySelector('.pp-settings');
+  let settingsGame = null;
+  const sitOutDialog = document.getElementById('pp-sit-out-dialog');
+  const sitOutMessage = document.getElementById('pp-sit-out-message');
+  const panels = new Map();    // mode -> {panel, render, acting, typing, ...}
   let view = null;
-  let receivedAt = 0;
+  let receivedAt = null;
   let phaseKey = '';
   let actionNumber = 0;
   let pendingAction = null;
+  let endGame = null;
+  let sitOutRequest = null;
 
   // ── the seat key: one per name on this device, so a reconnect keeps your seat ──
   const keys = new Map();
@@ -144,6 +239,8 @@ HTML = r"""
 
   const current = () => (view && panels.get(view.mode)) || null;
   function showStatus(text) {
+    manageStatus.hidden = !text;
+    setText(manageStatus, text);
     const entry = current();
     if (!entry) return;
     const status = entry.panel.querySelector('.pp-action-status');
@@ -151,13 +248,14 @@ HTML = r"""
     setText(status, text);
   }
 
-  // ── actions: each names the game, turn and phase, so a stale tap is refused ──
-  function send(fields) {
+  // ── actions: each names the game, turn, phase and role assignment ──
+  function send(fields, event = 'party_action') {
     const actionId = String(++actionNumber);
     pendingAction = actionId;
     showStatus('Submitting…');
-    socket.timeout(5000).emit('party_action', {
-      game: view.game, turn: view.turn, phase: view.phase, ...fields, action_id: actionId
+    socket.timeout(5000).emit(event, {
+      game: view.game, turn: view.turn, phase: view.phase, role_revision: view.role_revision,
+      ...fields, action_id: actionId
     }, (error, queued) => {
       if (pendingAction !== actionId || (!error && queued)) return;
       pendingAction = null;
@@ -181,47 +279,116 @@ HTML = r"""
     const message = (you ? 'Sit out of ' + title + '?' : 'Sit ' + name + ' out of ' + title + '?')
       + (entry?.sitOutNote ? entry.sitOutNote(view, name, you) : '')
       + (you ? ' You can come back any time.' : ' They can come back any time.');
-    if (typeof _confirm === 'function') _confirm(message, 'Sit out', () => sitOut(true, seat));
-    else if (confirm(message)) sitOut(true, seat);
+    sitOutRequest = { game: view.game, seat };
+    setText(sitOutMessage, message);
+    sitOutDialog.returnValue = '';
+    sitOutDialog.showModal();
+  }
+
+  sitOutDialog.addEventListener('close', () => {
+    const request = sitOutRequest;
+    sitOutRequest = null;
+    if (sitOutDialog.returnValue === 'sit-out' && request && view?.game === request.game
+        && view.phase !== 'finished' && socket.connected) sitOut(true, request.seat);
+  });
+
+  function closePlayerDialogs() {
+    if (sitOutDialog.open) sitOutDialog.close('cancel');
+    if (manageDialog.open) manageDialog.close();
+    if (settingsDialog.open) settingsDialog.close();
   }
 
   function renderSeat(entry) {
-    const row = entry.panel.querySelector('.pp-seat');
-    const button = row.querySelector('.pp-seat-btn');
-    row.hidden = !view.seated || view.phase === 'finished';
+    const button = entry.seatButton;
+    button.hidden = !view.seated || view.phase === 'finished';
     button.disabled = !socket.connected;
     button.classList.toggle('pp-back', view.sitting_out);
+    button.setAttribute('aria-haspopup', view.sitting_out ? 'false' : 'dialog');
     setText(button, view.sitting_out ? 'Deal me back in' : 'Sit out');
     button.onclick = () => view.sitting_out ? sitOut(false) : askSitOut(playerName);
   }
 
   function renderManage(entry) {
-    const manage = entry.panel.querySelector('.pp-manage');
     const seats = view.seat_list || [];
-    manage.hidden = !seats.length;
-    if (manage.hidden) return;
+    entry.manageButton.hidden = !seats.length;
+    if (!seats.length) {
+      if (manageDialog.open) closePlayerDialogs();
+      return;
+    }
+    entry.manageButton.disabled = !socket.connected;
     const playing = seats.filter(seat => !seat.out && seat.online).length;
     const out = seats.filter(seat => seat.out).length;
-    setText(manage.querySelector('h3'), 'Players · ' + playing + ' playing' + (out ? ', ' + out + ' sitting out' : ''));
-    const list = manage.querySelector('ul');
-    const key = JSON.stringify([seats, view.colors, view.phase, socket.connected]);
-    if (list.dataset.key === key) return;
-    list.dataset.key = key;
-    list.replaceChildren(...seats.map(seat => {
+    entry.manageButton.title = playing + ' playing' + (out ? ', ' + out + ' sitting out' : '');
+    if (!manageDialog.open) return;
+    const assignment = view.turn_assignment;
+    const key = JSON.stringify([view.game, seats, view.colors, view.phase, assignment, socket.connected]);
+    if (manageList.dataset.key === key) return;
+    manageList.dataset.key = key;
+    manageList.replaceChildren(...seats.map(seat => {
       const li = document.createElement('li');
       const state = document.createElement('span');
-      state.textContent = [seat.online ? '' : 'Offline', seat.out ? 'Sitting out' : seat.online ? 'Playing' : '']
+      const role = assignment?.seat === seat.seat ? assignment.label : '';
+      state.textContent = [seat.online ? '' : 'Offline', seat.out ? 'Sitting out' : role || (seat.online ? 'Playing' : '')]
         .filter(Boolean).join(' · ');
+      const actions = document.createElement('div');
+      actions.className = 'pp-player-actions';
+      if (assignment?.eligible.includes(seat.seat)) {
+        const assign = document.createElement('button');
+        assign.type = 'button';
+        assign.className = 'pp-seat-btn';
+        assign.textContent = 'Make ' + assignment.label;
+        assign.setAttribute('aria-label', 'Make ' + seat.name + ' ' + assignment.label);
+        assign.disabled = !socket.connected;
+        assign.onclick = () => send({ seat: seat.seat }, 'party_assign_turn');
+        actions.append(assign);
+      }
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'pp-seat-btn';
       button.textContent = seat.out ? 'Deal in' : 'Sit out';
+      button.setAttribute('aria-label', seat.out ? 'Deal ' + seat.name + ' in' : 'Sit ' + seat.name + ' out');
       button.disabled = !socket.connected || view.phase === 'finished';
       button.onclick = () => seat.out ? sitOut(false, seat.seat) : askSitOut(seat.name, seat.seat);
-      li.append(chip(seat.name), state, button);
+      actions.append(button);
+      li.append(chip(seat.name), state, actions);
       return li;
     }));
   }
+
+  function renderRoundEnd(entry) {
+    const settings = Boolean(view.host) && view.phase !== 'finished';
+    entry.settingsButton.hidden = !settings;
+    entry.settingsButton.disabled = !socket.connected;
+    if (!settings && settingsDialog.open) settingsDialog.close();
+    entry.hostActions.hidden = !settings && !view.seat_list?.length && !view.can_end_after_round;
+    const control = entry.roundEnd;
+    control.hidden = !view.can_end_after_round;
+    if (control.hidden) return;
+    const button = control.querySelector('button');
+    const status = control.querySelector('[role="status"]');
+    button.disabled = !socket.connected;
+    endAfterRound.disabled = Boolean(view.ending_after_round);
+    setText(status, view.ending_after_round ? 'Ending after this round' : '');
+    status.hidden = !view.ending_after_round;
+    button.onclick = () => {
+      endGame = view.game;
+      endDialog.returnValue = '';
+      endDialog.showModal();
+    };
+  }
+
+  endDialog.addEventListener('close', () => {
+    const game = endGame;
+    endGame = null;
+    const choice = endDialog.returnValue;
+    if (!game || view?.game !== game || !view.can_end_after_round || !socket.connected) return;
+    if (choice !== 'immediately' && (choice !== 'after' || view.ending_after_round)) return;
+    const event = choice === 'immediately' ? 'party_end_now' : 'party_end_after_round';
+    socket.timeout(5000).emit(event, { game }, (error, queued) => {
+      if (view?.game !== game || (!error && queued)) return;
+      showStatus(error ? 'Connection interrupted. Try again.' : 'Could not end the game.');
+    });
+  });
 
   // Standings: a game total, or this round's points with it ("+3 / 12").
   function renderStandings(entry) {
@@ -245,42 +412,39 @@ HTML = r"""
     }));
   }
 
-  // The host's lobby box: how the game ends, and the button that starts it (a short countdown first).
-  function renderHost(entry) {
-    let box = entry.panel.querySelector('.pp-lobby-host');
-    if (!box) {
-      box = document.createElement('div');
-      box.className = 'pp-lobby-host';
-      box.innerHTML = '<h4>Game settings</h4><div class="pp-settings"></div><button type="button" class="pp-start"></button>';
-      entry.panel.querySelector('.pp-seat').before(box);
+  // ── the host's settings: a row per setting, sent as soon as it changes (a number out of range is brought in) ──
+  function settingRow(field) {
+    const row = document.createElement('label');
+    row.className = 'pp-setting';
+    const input = document.createElement('input');
+    input.dataset.key = field.key;
+    const change = value => socket.emit('party_settings', { game: view.game, values: { [field.key]: value } });
+    if (field.type === 'bool') {        // a yes/no setting: a tick box
+      input.type = 'checkbox';
+      input.onchange = () => change(input.checked);
+    } else {
+      Object.assign(input, { type: 'number', min: field.min, max: field.max, step: 1, inputMode: 'numeric' });
+      input.onchange = () => {
+        const typed = Math.round(Number(input.value));
+        if (input.value === '' || !Number.isFinite(typed)) return;
+        const value = Math.min(field.max, Math.max(field.min, typed));
+        if (String(value) !== input.value) input.value = value;
+        change(value);
+      };
     }
-    const fields = view.settings_form;
-    box.hidden = view.phase !== 'lobby' || !Array.isArray(fields);
-    if (box.hidden) return;
-    const form = box.querySelector('.pp-settings');
-    const key = JSON.stringify(fields.map(field => [field.key, field.label, field.min, field.max]));
+    const label = document.createElement('span');
+    label.textContent = field.label;
+    if (field.next_game) {
+      label.append(Object.assign(document.createElement('em'), { className: 'pp-setting-later', textContent: 'Next game' }));
+    }
+    row.append(label, input);
+    return row;
+  }
+  function fillSettings(form, fields) {
+    const key = JSON.stringify(fields.map(field => [field.key, field.label, field.min, field.max, Boolean(field.next_game)]));
     if (form.dataset.key !== key) {
       form.dataset.key = key;
-      form.replaceChildren(...fields.map(field => {
-        const row = document.createElement('label');
-        row.className = 'pp-setting';
-        const input = document.createElement('input');
-        input.dataset.key = field.key;
-        if (field.type === 'bool') {        // a yes/no setting: a tick box
-          input.type = 'checkbox';
-          input.onchange = () => socket.emit('party_settings', { game: view.game, values: { [field.key]: input.checked } });
-        } else {
-          Object.assign(input, { type: 'number', min: field.min, max: field.max, step: 1, inputMode: 'numeric' });
-          input.onchange = () => {
-            const value = Math.round(Number(input.value));
-            if (Number.isFinite(value) && value >= field.min && value <= field.max) {
-              socket.emit('party_settings', { game: view.game, values: { [field.key]: value } });
-            }
-          };
-        }
-        row.append(field.label, input);
-        return row;
-      }));
+      form.replaceChildren(...fields.map(settingRow));
     }
     for (const field of fields) {
       const input = form.querySelector('input[data-key="' + field.key + '"]');
@@ -288,6 +452,48 @@ HTML = r"""
       if (field.type === 'bool') input.checked = Boolean(field.value);
       else input.value = field.value;
     }
+  }
+
+  // Every setting, in a dialog from the header: fetched when it opens (not sent with every view), and changes apply
+  // to the game being played where they can.
+  function openSettings(entry) {
+    settingsGame = view.game;
+    setText(settingsTitle, entry.title + ' Settings');
+    settingsNote.hidden = true;
+    settingsStatus.hidden = false;
+    setText(settingsStatus, 'Loading…');
+    settingsForm.dataset.key = '';
+    settingsForm.replaceChildren();
+    settingsDialog.showModal();
+    socket.timeout(5000).emit('party_settings_form', { game: view.game }, (error, queued) => {
+      if (settingsGame !== view?.game || !settingsDialog.open || (!error && queued)) return;
+      setText(settingsStatus, error ? 'Connection interrupted. Try again.' : 'Could not load the settings.');
+    });
+  }
+  socket.on('party_settings_form', form => {
+    if (!settingsDialog.open || form?.game !== settingsGame || form.game !== view?.game) return;
+    settingsStatus.hidden = true;
+    setText(settingsStatus, '');
+    const later = form.fields.some(field => field.next_game) ? ' Settings marked Next game wait for the next game.' : '';
+    setText(settingsNote, (form.lobby ? 'Changes apply to this game, and the next game keeps them.'
+      : 'Changes apply straight away, and the next game keeps them. Changing the time of a clock that’s running moves that clock.') + later);
+    settingsNote.hidden = false;
+    fillSettings(settingsForm, form.fields);
+  });
+
+  // The host's lobby box: how the game ends, and the button that starts it (a short countdown first).
+  function renderHost(entry) {
+    let box = entry.panel.querySelector('.pp-lobby-host');
+    if (!box) {
+      box = document.createElement('div');
+      box.className = 'pp-lobby-host';
+      box.innerHTML = '<h4>Game settings</h4><div class="pp-settings"></div><button type="button" class="pp-start"></button>';
+      entry.panel.querySelector('.pp-head').append(box);
+    }
+    const fields = view.settings_form;
+    box.hidden = view.phase !== 'lobby' || !Array.isArray(fields);
+    if (box.hidden) return;
+    fillSettings(box.querySelector('.pp-settings'), fields);
     const start = box.querySelector('.pp-start');
     const missing = view.min_players - view.active_players;
     start.disabled = !socket.connected || missing > 0;
@@ -312,34 +518,64 @@ HTML = r"""
       index % 2 ? Object.assign(document.createElement('strong'), { textContent: part }) : part));
   }
 
+  function renderRulesDialog(entry) {
+    const rules = entry.panel.querySelector('.pp-rules');
+    if (rulesBody.innerHTML !== rules.innerHTML) {
+      rulesBody.replaceChildren(...Array.from(rules.childNodes, child => child.cloneNode(true)));
+    }
+  }
+
   function secondsLeft() {
     return view.remaining === null ? null
       : Math.max(0, Math.ceil(view.remaining - (view.paused ? 0 : (performance.now() - receivedAt) / 1000)));
   }
   function updateClock() {
     const entry = current();
-    if (!entry) return;
+    if (!entry || receivedAt === null) return;
     const seconds = secondsLeft();
-    const clock = entry.panel.querySelector('.pp-clock');
-    setText(clock, view.paused ? 'Paused' : seconds === null ? '' : seconds + 's');
     const acting = entry.acting ? entry.acting(view) : false;
-    clock.classList.toggle('pp-warning', acting && !view.paused && seconds !== null && seconds <= 5);   // red only when you have something to do
+    _setPartyTimer({ seconds, paused: view.paused, warning: acting && !view.paused && seconds !== null && seconds <= 5 });
   }
 
+  // ── the box to type in: a mode names it (typing: view => the element, or null), and the page puts the cursor
+  //    there when it's needed, so a player at a keyboard can just type. It never takes the cursor from another
+  //    box being typed in, or from under an open dialog. ──
+  let typingBox = null;
+  const TEXT_BOX = 'textarea, select, input:not([type=checkbox], [type=radio], [type=range], [type=button], [type=submit])';
+  const usable = element => Boolean(element?.isConnected && !element.disabled && element.offsetParent);
+  const typingFor = entry => (entry?.typing && view ? entry.typing(view) : null);
+  function focusTyping(box = typingFor(current())) {
+    const active = document.activeElement;
+    if (!usable(box) || active === box || document.querySelector('dialog[open]')) return;
+    if (active?.matches(TEXT_BOX) && usable(active)) return;
+    box.focus({ preventScroll: true });
+    box.scrollIntoView({ block: 'nearest' });
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) focusTyping(); });
+  window.addEventListener('focus', () => focusTyping());
+
   socket.on('party_state', snapshot => {
+    if (snapshot?.game !== view?.game) {
+      closePlayerDialogs();
+      if (rulesDialog.open) rulesDialog.close();
+    }
     view = snapshot;
+    if (endDialog.open && (!view?.can_end_after_round || view.game !== endGame)) endDialog.close('cancel');
+    if (sitOutDialog.open && view?.phase === 'finished') sitOutDialog.close('cancel');
     receivedAt = performance.now();
     const entry = current();
     panels.forEach(other => { other.panel.hidden = other !== entry; });
     question.classList.toggle('party-active', Boolean(entry));
     if (!entry) {
+      _setPartyTimer(null);
       if (zoom.open) zoom.close();
       phaseKey = '';
       pendingAction = null;
+      typingBox = null;
       panels.forEach(other => other.reset && other.reset());
       return;
     }
-    const newPhase = [view.mode, view.game, view.turn, view.phase].join('/');
+    const newPhase = [view.mode, view.game, view.turn, view.phase, view.role_revision].join('/');
     const fresh = phaseKey !== newPhase;
     if (fresh) {
       phaseKey = newPhase;
@@ -349,34 +585,78 @@ HTML = r"""
     entry.render(view, fresh);
     const info = entry.panel.querySelector('.pp-info');
     if (view.sitting_out) setText(info, entry.sittingOut || 'You’re sitting out. Your score is kept for when you come back.');
-    else if (view.tiebreak && !info.textContent.startsWith('Tiebreak')) {
-      info.textContent = 'Tiebreak: the lead is tied, so it plays on until someone’s ahead. ' + info.textContent;
+    else {
+      if (view.skipped && !info.textContent.includes(view.skipped)) {       // why the last round was skipped
+        info.textContent = (view.skipped + ' ' + info.textContent).trim();
+      }
+      if (view.tiebreak && !info.textContent.startsWith('Tiebreak')) {
+        info.textContent = 'Tiebreak: the lead is tied, so it plays on until someone’s ahead. ' + info.textContent;
+      }
     }
     entry.panel.querySelector('.pp-rules').hidden = view.phase !== 'lobby';
     renderEnds(entry);
+    if (rulesDialog.open) renderRulesDialog(entry);
     renderHost(entry);
+    renderRoundEnd(entry);
     renderSeat(entry);
     renderManage(entry);
     renderStandings(entry);
     updateClock();
+    const box = typingFor(entry);
+    if (fresh || box !== typingBox) focusTyping(box);
+    typingBox = box;
   });
   socket.on('disconnect', () => {
+    receivedAt = null;
+    typingBox = null;
+    _setPartyTimer(null);
+    if (endDialog.open) endDialog.close('cancel');
+    closePlayerDialogs();
     pendingAction = null;
     showStatus('');
     const entry = current();
     if (!entry) return;
     entry.panel.querySelector('.pp-info').textContent = 'Reconnecting…';
-    entry.panel.querySelectorAll('button:not(.pp-zoom-btn)').forEach(button => { button.disabled = true; });
+    entry.panel.querySelectorAll('button:not(.pp-zoom-btn, .pp-rules-btn)').forEach(button => { button.disabled = true; });
   });
   setInterval(updateClock, 160);
 
   window.Party = {
     register(mode, entry) {
+      const actions = document.createElement('div');
+      actions.className = 'pp-header-actions';
+      actions.innerHTML = '<button type="button" class="pp-seat-btn pp-rules-btn" aria-haspopup="dialog" aria-controls="pp-rules-dialog">Rules</button>'
+        + '<button type="button" class="pp-seat-btn pp-self-seat-btn" hidden>Sit out</button>'
+        + '<div class="pp-host-actions" hidden>'
+        + '<button type="button" class="pp-seat-btn pp-settings-btn" aria-haspopup="dialog" aria-controls="pp-settings-dialog" hidden>Settings</button>'
+        + '<button type="button" class="pp-seat-btn pp-manage-btn" aria-haspopup="dialog" aria-controls="pp-manage-dialog" hidden>Manage Players</button>'
+        + '<div class="pp-round-end" hidden><button type="button" class="pp-seat-btn" aria-haspopup="dialog">End Game</button>'
+        + '<p class="pp-round-end-status" role="status" hidden></p></div></div>';
+      actions.querySelector('.pp-rules-btn').onclick = () => {
+        setText(rulesTitle, entry.title + ' Rules');
+        renderRulesDialog(entry);
+        rulesDialog.showModal();
+        rulesBody.scrollTop = 0;
+      };
+      const manageButton = actions.querySelector('.pp-manage-btn');
+      manageButton.onclick = () => {
+        manageDialog.showModal();
+        renderManage(entry);
+        manageList.parentElement.scrollTop = 0;
+      };
+      entry.settingsButton = actions.querySelector('.pp-settings-btn');
+      entry.settingsButton.onclick = () => openSettings(entry);
+      entry.panel.querySelector('.pp-header').append(actions);
+      entry.seatButton = actions.querySelector('.pp-self-seat-btn');
+      entry.manageButton = manageButton;
+      entry.hostActions = actions.querySelector('.pp-host-actions');
+      entry.roundEnd = actions.querySelector('.pp-round-end');
       panels.set(mode, entry);
       home.append(entry.panel);
     },
     get view() { return view; },
     send, chip, setText, preview, zoomButton, secondsLeft,
+    focusTyping: () => focusTyping(),
   };
 })();
 </script>

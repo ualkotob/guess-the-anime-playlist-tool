@@ -1,16 +1,25 @@
 """Modal dialog guard used by global keyboard handlers."""
 
+from contextlib import contextmanager
+
 modal_dialog_open = False
+
+
+@contextmanager
+def blocking_shortcuts():
+    global modal_dialog_open
+    previous = modal_dialog_open
+    modal_dialog_open = True
+    try:
+        yield
+    finally:
+        modal_dialog_open = previous
 
 
 def _wrap_modal_dialog(fn):
     def _wrapped(*args, **kwargs):
-        global modal_dialog_open
-        modal_dialog_open = True
-        try:
+        with blocking_shortcuts():
             return fn(*args, **kwargs)
-        finally:
-            modal_dialog_open = False
     return _wrapped
 
 

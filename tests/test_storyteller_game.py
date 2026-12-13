@@ -98,9 +98,13 @@ def test_reveal_shows_votes_then_each_owner_then_every_owner():
     assert game.view(10)["spotlight"]["id"] == fooled
     game.advance(11)
     assert game.view(11)["reveal_stage"] == "summary" and game.remaining(11) == REVEAL_SUMMARY
+    assert game.view(11)["playing"] == fooled
     assert cards(11)[unvoted]["owner"] == names[second]         # every owner, even with no votes
     game.advance(12)
     assert game.phase == "recap" and game.remaining(12) == RECAP_SECONDS
+    assert game.view(12)["playing"] == fooled and game.view(12)["spotlight"] is None
+    game.tick(12 + RECAP_SECONDS)
+    assert game.phase == "clue" and game.view(12 + RECAP_SECONDS)["playing"] is None
 
 
 def test_a_player_who_does_not_vote_is_left_out_of_all_or_nothing():
@@ -167,8 +171,10 @@ def test_the_host_starts_the_game_with_a_short_countdown():
     game.synchronize_players(names, 8)
     game.advance(8)                                  # the host's start
     assert game.deadline == 8 + START_SECONDS and game.view(8)["starting"]
+    assert game.view(8)["timer_duration"] == START_SECONDS
     game.synchronize_players({key: names[key] for key in keys[:2]}, 9)
     assert game.deadline is None                     # someone left: the countdown stops
+    assert game.view(9)["timer_duration"] is None
     game.synchronize_players(names, 10)
     game.advance(10)
     game.tick(10 + START_SECONDS - 1)
@@ -213,13 +219,14 @@ def test_the_host_changes_the_end_conditions_in_the_lobby(monkeypatch):
     saved = []
     monkeypatch.setattr(config_io, "save_config", lambda: saved.append(True))
     game, _names = make_game(start=False)
-    session = SimpleNamespace(mode=storyteller.MODE, game=game)
+    session = storyteller.Session.__new__(storyteller.Session)
+    session.mode, session.game, session.web_colors = storyteller.MODE, game, {}
     try:
-        storyteller.Session._change_settings(session, {"target": 15, "rounds": 5000, "clue": 9})
+        session._change_settings({"target": 15, "rounds": 5000, "clue": 1, "vote": 45.0}, 0)   # out of range, not a number
         assert game.settings.target == 15 and game.settings.rounds == 0 and game.settings.clue == Settings().clue
+        assert game.settings.vote == Settings().vote
         assert storyteller.settings_config()["target"] == 15 and saved   # kept for next time too
-        form = storyteller.Session._player_view(SimpleNamespace(game=game, mode=storyteller.MODE, web_colors={}),
-                                                 0, "seat0", True)["settings_form"]
+        form = session._player_view(0, "seat0", True)["settings_form"]
         assert [field["key"] for field in form] == ["rounds", "target", "tiebreak"] and form[1]["value"] == 15
         assert form[2]["type"] == "bool" and form[2]["value"] is False
     finally:
@@ -232,9 +239,36 @@ def test_everyone_in_shortens_the_clock_even_after_a_disconnect():
     assert submit(game, storyteller, game.seats[storyteller].hand[0], 1, "Rain")
     assert submit(game, first, game.seats[first].hand[0], 2)
     assert submit(game, second, game.seats[second].hand[0], 3)
-    assert game.deadline == 3 + Settings().decoy     # the regular clock while someone is still choosing
+    # The clock starts, but someone is still choosing: everyone gets at least decoy_least from the clue.
+    assert game.deadline == 1 + Settings().decoy_least
+    assert game.view(3)["timer_duration"] == 1 + game.settings.decoy_least - 3
     game.synchronize_players({key: names[key] for key in (storyteller, first, second)}, 4)
     assert game.deadline == 4 + ALL_IN_SECONDS       # the last one left, so everyone remaining is in
+    assert game.view(4)["timer_duration"] == 1 + game.settings.decoy_least - 3
+
+
+def test_everyone_gets_a_minimum_time_however_quick_the_first_two_are():
+    game, names = make_game(4)
+    storyteller, first, second, third = names
+    assert submit(game, storyteller, game.seats[storyteller].hand[0], 10, "Rain")
+    assert submit(game, first, game.seats[first].hand[0], 11)
+    assert submit(game, second, game.seats[second].hand[0], 12)
+    assert game.deadline == 10 + game.settings.decoy_least         # not 12 + 30: the others still get a minute
+    assert submit(game, third, game.seats[third].hand[0], 50)
+    assert game.deadline == 50 + ALL_IN_SECONDS                     # everyone's in: no need to wait
+    game.advance(game.deadline)
+    assert game.phase == "vote"
+    start = 50 + ALL_IN_SECONDS
+    for key, now in ((first, start + 1), (second, start + 2)):
+        assert submit(game, key, next(card for card in game.board if card != game.decoys[key]), now)
+    assert game.deadline == start + game.settings.vote_least
+    # Once the minimum has passed, the clock starts as it always did.
+    late, names = make_game(4)
+    storyteller, first, second, third = names
+    assert submit(late, storyteller, late.seats[storyteller].hand[0], 0, "Rain")
+    assert submit(late, first, late.seats[first].hand[0], 80)
+    assert submit(late, second, late.seats[second].hand[0], 81)
+    assert late.deadline == 81 + late.settings.decoy
 
 
 def test_paused_turn_and_reconnect_keep_the_same_hand():
@@ -326,12 +360,14 @@ def make_stage(monkeypatch, size=(960, 540)):
     monkeypatch.setattr(osd_text, "set_floating_text", lambda name, value, **_kwargs: labels.__setitem__(name, value))
     monkeypatch.setattr(osd_text, "osd_command", lambda *_args: None)
     frames = []
-    backend = SimpleNamespace(force_window=False, command=lambda *_args: None,
-                              create_image_overlay=lambda: SimpleNamespace(update=frames.append))
+    from mpv_fake import Player as FakeMpv
+    backend = FakeMpv(frames)
     return Stage(SimpleNamespace(_p=backend, get_osd_size=lambda: size)), frames, labels
 
 
 def test_public_board_uses_shared_labels_without_revealing_cards(monkeypatch):
+    from _app_scripts.queue_round.party_stage import EMPTY_EDGE
+
     stage, frames, labels = make_stage(monkeypatch)
     game, names = make_game()
     storyteller, ready, choosing = names
@@ -341,6 +377,8 @@ def test_public_board_uses_shared_labels_without_revealing_cards(monkeypatch):
     assert frames[-1].size == (960, 540)
 
     assert submit(game, storyteller, game.seats[storyteller].hand[0], 1, "An open door")
+    stage.render(game.view(1), 1, game.revision)
+    waiting_frame = frames[-1]
     assert submit(game, ready, game.seats[ready].hand[0], 2)
     public = game.view(2)
     assert public["board"] == public["hand"] == []
@@ -352,15 +390,85 @@ def test_public_board_uses_shared_labels_without_revealing_cards(monkeypatch):
     stage.render(public, 2, game.revision)
     assert labels["Storyteller"] == "Player 0’s CLUE"     # the clue itself is in the middle of the board
     assert labels["Storyteller Info"] == "2/3 CARDS IN"
-    assert frames[-1].tobytes() != frames[0].tobytes()
+    chips = [{"name": names[ready], "voted": True}, {"name": names[choosing], "voted": False}]
+    ready_rect, choosing_rect = (rect for _name, _voted, rect in stage._ballot_layout(chips))
+    assert waiting_frame.getpixel(ready_rect[:2]) == EMPTY_EDGE
+    assert waiting_frame.getpixel(choosing_rect[:2]) == frames[-1].getpixel(choosing_rect[:2]) == EMPTY_EDGE
+    x, y = ready_rect[:2]
+    assert frames[-1].getpixel((x + stage.border, y + stage.border)) == stage.colors(names[ready])[0]
 
 
-def test_countdown_ticks_do_not_repaint_the_board(monkeypatch):
+def test_party_timer_moves_the_bottom_progress_bar_without_repainting_the_board(monkeypatch):
+    from _app_scripts.playback import osd_text, progress_bar
+    from _app_scripts.queue_round import party, storyteller_stage
+    from core.game_state import state
+
+    monkeypatch.setattr(storyteller_stage, "_looking_at", lambda view, since: None)    # the fan holds still
+    monkeypatch.setattr(state.controls, "progress_bar_enabled", True)
+    monkeypatch.setattr(progress_bar, "_last_party_bar", None)
+    monkeypatch.setattr(party, "active", lambda: True)
     stage, frames, _labels = make_stage(monkeypatch)
+    commands = []
+    monkeypatch.setattr(osd_text, "osd_command", lambda *args: commands.append(args))
+    monkeypatch.setattr(osd_text, "get_osd_size", stage.player.get_osd_size)
     game, _names = make_game()
-    for now in (0, 1.2, 2.4):
+
+    def bar_commands():
+        return [command for command in commands if command[1] == progress_bar._PROGRESS_ASS_OSD_ID]
+
+    half = game.settings.clue / 2
+    for now in (0, half, half * 1.5):
         stage.render(game.view(now), now, game.revision)
     assert len(frames) == 1
+
+    empty, halfway, most = bar_commands()           # it fills from the left as the time runs out, like a song's
+    assert empty[2] == "none"
+    assert "m 0 536 l 480 536 480 540 0 540" in halfway[3]       # a 960-wide screen
+    assert "m 0 536 l 720 536 720 540 0 540" in most[3]
+    progress_bar._draw_progress_osd(0.5)
+    assert commands.pop() == halfway
+
+    game.pause(half * 1.5)
+    stage.render(game.view(half * 1.5 + 10), half * 1.5 + 10, game.revision)
+    progress_bar.update_progress_bar(500, 1000)
+    assert bar_commands() == [empty, halfway, most]     # the game is paused and owns the overlay
+
+    storyteller = game.storyteller
+    assert submit(game, storyteller, game.seats[storyteller].hand[0], half * 1.5 + 10, "Rain")
+    stage.render(game.view(half * 1.5 + 10), half * 1.5 + 10, game.revision)
+    assert bar_commands()[-1][2] == "none"         # the decoy phase starts without a timer
+
+
+def test_choosing_storyteller_browses_a_face_down_fan_until_paused_or_submitted(monkeypatch):
+    from PIL import ImageChops
+    from _app_scripts.queue_round.storyteller_stage import CLUE_APPEAR, LOOK_STEP, LOOKS
+
+    stage, frames, _labels = make_stage(monkeypatch)
+    game, _names = make_game()
+    assert LOOKS[:4] == (2, 2, 4, 1)
+    for beat in (0, 1.1, 2.1, 3.1, len(LOOKS) + .1):
+        now = beat * LOOK_STEP
+        stage.render(game.view(now), now, game.revision)
+    # Lingering on a card doesn't repaint; the browse loops.
+    first, second, third, looped = frames
+    assert ImageChops.difference(first, second).getbbox()
+    assert ImageChops.difference(second, third).getbbox()
+    assert not ImageChops.difference(first, looped).getbbox()
+
+    paused = (len(LOOKS) + 2) * LOOK_STEP
+    game.pause(paused)
+    stage.render(game.view(paused), paused, game.revision)
+    stage.render(game.view(paused + 3 * LOOK_STEP), paused + 3 * LOOK_STEP, game.revision)
+    assert len(frames) == 5
+
+    storyteller = game.storyteller
+    submitted = paused + 4 * LOOK_STEP
+    assert submit(game, storyteller, game.seats[storyteller].hand[0], submitted, "Rain")
+    stage.render(game.view(submitted), submitted, game.revision)
+    settled = submitted + CLUE_APPEAR + .1
+    stage.render(game.view(settled), settled, game.revision)
+    stage.render(game.view(settled + 3 * LOOK_STEP), settled + 3 * LOOK_STEP, game.revision)
+    assert len(frames) == 7
 
 
 def start_voting(players=4):
@@ -619,7 +727,8 @@ def test_saved_settings_ignore_the_removed_audio_switches():
 
     try:
         storyteller.load_settings({"clue": 60, "background": False, "clips": False})
-        assert storyteller.settings_config() == {"clue": 60, "decoy": 30, "vote": 30, "reveal": 6, "target": 0, "rounds": 0, "tiebreak": False,
+        assert storyteller.settings_config() == {"clue": 60, "decoy": 30, "decoy_least": 60, "vote": 30, "vote_least": 45,
+                                                 "reveal": 6, "target": 0, "rounds": 0, "tiebreak": False,
                                                  "version": storyteller.SETTINGS_VERSION}
     finally:
         storyteller.load_settings({})
@@ -715,7 +824,7 @@ def test_a_pause_stops_the_clock_but_not_the_players():
     assert game.phase == "decoy" and game.paused
     assert submit(game, first, game.seats[first].hand[0], clue_ends + 60)
     assert submit(game, second, game.seats[second].hand[0], clue_ends + 70)
-    assert game.remaining(clue_ends + 80) == Settings().decoy       # the decoy clock waits for the pause too
+    assert game.remaining(clue_ends + 80) == Settings().decoy_least     # the clock and its minimum wait for the pause
     game.pause(clue_ends + 90)
     game.synchronize_players(names, clue_ends + 90)
     assert game.remaining(clue_ends + 90) == ALL_IN_SECONDS        # everyone is in, so it hurries on resume
@@ -732,6 +841,101 @@ def play_to_recap(game, now):
         assert submit(game, key, game.answer if key != others[0] else game.decoys[others[1]], now)
     while game.phase != "recap":
         game.advance(now)
+
+
+def test_host_hands_off_the_clue_with_a_fresh_timer_and_keeps_the_rotation():
+    game, names = make_game(4)
+    storyteller, next_player, replacement, resting = names
+    game.sit_out(resting, True, 1)
+    request = {"game": game.id, "turn": game.turn, "phase": "clue", "role_revision": 0, "seat": 2}
+    assert game.turn_assignment(10) == {"label": "Storyteller", "seat": 0, "eligible": [1, 2]}
+    assert not game.assign_turn({**request, "seat": 3}, 10)
+    assert game.assign_turn(request, 10)
+    assert not game.assign_turn({**request, "seat": 1}, 11)
+    assert game.turn == 1 and game.remaining(10) == game.settings.clue
+    assert game.view(10, replacement)["can_clue"] and not game.view(10, storyteller)["can_clue"]
+    assert not submit(game, storyteller, game.seats[storyteller].hand[0], 11, "Rain")
+    game.sit_out(resting, False, 11)
+    play_to_recap(game, 12)
+    assert game.turn_assignment(12) is None
+    game.advance(13)
+    assert game.storyteller == next_player
+
+
+@pytest.mark.parametrize("skip_clue", [False, True])
+def test_host_can_end_after_the_current_turn_even_if_it_is_skipped(skip_clue):
+    game, _names = make_game(4)
+    clue_deadline = game.deadline
+    game.request_end_after_round(1)
+    assert game.phase == "clue" and game.deadline == clue_deadline
+    if skip_clue:
+        game.tick(clue_deadline)
+        assert game.rounds == 0
+    else:
+        play_to_recap(game, 2)
+        assert game.view(2)["last_turn"] and game.rounds == 1
+        scores = game.standings_record()
+        assert scores[0]["score"] > 0
+        game.tick(game.deadline)
+        assert game.standings_record() == scores
+    assert game.phase == "finished" and game.turn == 1
+
+
+def test_end_screen_finishes_the_party_round_and_keeps_the_final_standings(monkeypatch):
+    from _app_scripts.file import session_end
+    from _app_scripts.queue_round import storyteller
+
+    game, _names = make_game(4)
+    session = storyteller.Session.__new__(storyteller.Session)
+    session.game = game
+    session.resuming = False
+    monkeypatch.setattr(storyteller.MODE, "_session", session)
+    monkeypatch.setattr(session_end.state.controls, "autoplay_toggle", 0)
+    monkeypatch.setattr(session_end.state.controls, "video_stopped", True)  # set during ordinary party playback
+    monkeypatch.setattr(session_end, "end_message_window", None)
+    monkeypatch.setattr(session_end, "_end_msg_img_overlay", None)
+    monkeypatch.setattr(session_end, "_end_msg_slide_in", lambda: None)
+    monkeypatch.setattr(session_end, "_end_msg_slide_cancel", lambda: None)
+    monkeypatch.setattr(session_end.session_stats, "save_session_history", lambda **_kwargs: None)
+    monkeypatch.setattr(session_end.session_stats, "publish_final_session_history", lambda: None)
+    monkeypatch.setattr(session_end.bonus_answers, "_push_web_toggles", lambda: None)
+    monkeypatch.setattr(session_end.scoreboard_control, "send_command", lambda _command: None)
+
+    assert session._auto_resume()
+    deadline = game.deadline
+    session_end.end_session()
+    assert game.ending_after_round and game.phase == "clue" and game.deadline == deadline
+    play_to_recap(game, 2)
+    assert game.view(2)["last_turn"] and game.rounds == 1
+    scores = game.standings_record()
+    assert scores[0]["score"] > 0
+    game.tick(game.deadline)
+    assert game.phase == "finished" and game.turn == 1 and game.standings_record() == scores
+    assert not session._auto_resume()
+
+    stage, _frames, labels = make_stage(monkeypatch)
+    monkeypatch.setattr(stage, "preload", lambda _cards: None)
+    stage.render(game.view(20), 20, game.revision)
+    assert labels["Storyteller"] == "FINAL STANDINGS"
+
+    session_end.end_session()
+    assert game.phase == "finished" and game.turn == 1
+    assert session._auto_resume()
+
+
+def test_host_can_end_immediately_after_scheduling_the_end(monkeypatch):
+    from _app_scripts.queue_round.party_session import PartySession
+
+    game, _names = make_game()
+    session = PartySession.__new__(PartySession)
+    session.game = game
+    monkeypatch.setattr(session, "flush_scores", lambda: None)
+    monkeypatch.setattr(session, "_log_session", lambda: None)
+
+    session.request_end(1, immediate=False)
+    assert game.ending_after_round and game.phase == "clue"
+    session.request_end(2, immediate=True)
+    assert game.phase == "finished" and game.rounds == 0
 
 
 def test_skipped_turns_dont_count_as_rounds():

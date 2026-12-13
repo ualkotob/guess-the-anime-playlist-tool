@@ -70,6 +70,33 @@ def test_player_names_refresh_once_per_scoreboard_revision(monkeypatch, tmp_path
     assert emitted_scores == [{"players": []}] * 3
 
 
+def test_web_poll_refreshes_scores_when_preferences_change(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    data = tmp_path / "scoreboard_data"
+    data.mkdir()
+    scores = data / "scoreboard_scores.json"
+    prefs = data / "scoreboard_config.json"
+    emitted = []
+    monkeypatch.setattr(web_server, "push_scores", emitted.append)
+    monkeypatch.setattr(answers, "_scoreboard_scores_version", None)
+    monkeypatch.setattr(answers, "_last_pushed_scores_snapshot", {})
+    monkeypatch.setattr(answers, "_schedule_web_poll", lambda: None)
+    monkeypatch.setattr(answers, "_web_poll_job", None)
+    monkeypatch.setattr(state.lists, "list_loaded", "")
+    for getter in ("get_answers", "get_served", "get_removals", "get_emojis"):
+        monkeypatch.setattr(web_server, getter, list)
+
+    scores.write_text('{"players": []}', encoding="utf-8")
+    answers._poll_web_answers()
+    prefs.write_text('{"style": {"player_sort": {"selected": "az"}}}', encoding="utf-8")
+    answers._poll_web_answers()
+    answers._poll_web_answers()
+
+    assert len(emitted) == 2
+    assert emitted[0] == {"players": []}
+    assert emitted[1]["player_sort"] == "az"
+
+
 def test_new_session_and_reset_request_scoreboard_player_names(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(session_stats, "session_data", [])

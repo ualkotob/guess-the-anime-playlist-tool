@@ -27,7 +27,8 @@ import _app_scripts.queue_round.lightning_rounds.edge_overlay as edge_overlay
 import _app_scripts.queue_round.lightning_rounds.filter_overlay as filter_overlay
 import _app_scripts.queue_round.fixed_lightning as fixed_lightning
 import _app_scripts.queue_round.fixed_lightning_actions as fixed_lightning_actions
-from _app_scripts.queue_round import crossover, fake_title, higher_lower, imposter, majority, party, storyteller, timeline
+from _app_scripts.queue_round import (crossover, fake_title, fan_art, higher_lower, hot_takes, imposter, majority,
+                                      party, safe_bet, storyteller, timeline, whod_win)
 import _app_scripts.queue_round.lightning_rounds.grow_overlay as grow_overlay
 import _app_scripts.information.information_popup as information_popup
 import _app_scripts.queue_round.lightning_rounds.lightning_manager as lightning_manager
@@ -47,6 +48,7 @@ import _app_scripts.theme.media_ops as media_ops
 import _app_scripts.playlists.playlist_sources as playlist_sources
 import _app_scripts.popout.popout_window as popout_window
 import _app_scripts.playback.progress_bar as progress_bar_ops
+import _app_scripts.playback.projected_list as projected_list
 import _app_scripts.file.scoreboard_control as scoreboard_control
 import _app_scripts.search.search as search_ops
 from _app_scripts.file import session_end
@@ -631,27 +633,43 @@ def get_menu_registry():
          "toggle": lambda: party.queued() or party.active(),
          "tooltip": "Queue a game for the players on the web page, or change a game's settings.",
          "submenu": [
+             {"id": "party_end_game", "label": "End Game",
+              "condition": party.can_end_game, "command": party.open_end_game,
+              "tooltip": "Choose when to end the current party game."},
+             {"type": "separator", "condition": party.can_end_game},
             {"id": "crossover", "icon": "🔗", "label": crossover.TITLE,
              "command": crossover.toggle_queue, "toggle": crossover.queued,
              "tooltip": "Queue a game for the players on the web page: link two anime on a grid with a one-word clue."},
             {"id": "fake_title", "icon": "🎭", "label": fake_title.TITLE,
              "command": fake_title.toggle_queue, "toggle": fake_title.queued,
              "tooltip": "Queue a game for the players on the web page: make up a title for an obscure anime's cover, then pick the real one."},
+            {"id": "fan_art", "icon": "🎨", "label": fan_art.TITLE,
+             "command": fan_art.toggle_queue, "toggle": fan_art.queued,
+             "tooltip": "Queue a game for the players on the web page: one player draws an anime while everyone else guesses it."},
             {"id": "higher_lower", "icon": "↕", "label": higher_lower.TITLE,
              "command": higher_lower.toggle_queue, "toggle": higher_lower.queued,
              "tooltip": "Queue a game for the players on the web page: is the next anime's MAL score or member count higher or lower?"},
+            {"id": "hot_takes", "icon": "🔥", "label": hot_takes.TITLE,
+             "command": hot_takes.toggle_queue, "toggle": hot_takes.queued,
+             "tooltip": "Queue a game for the players on the web page: write funny answers to anime prompts, then vote on them head to head."},
             {"id": "imposter", "icon": "🕵", "label": imposter.TITLE,
              "command": imposter.toggle_queue, "toggle": imposter.queued,
              "tooltip": "Queue a game for the players on the web page: one-word clues, and spot who doesn't know the anime."},
             {"id": "majority", "icon": "👥", "label": majority.TITLE,
              "command": majority.toggle_queue, "toggle": majority.queued,
              "tooltip": "Queue a game for the players on the web page: everyone names an anime for a prompt, and the biggest group scores."},
+            {"id": "safe_bet", "icon": "🎯", "label": safe_bet.TITLE,
+             "command": safe_bet.toggle_queue, "toggle": safe_bet.queued,
+             "tooltip": "Queue a game for the players on the web page: one player names anime that fit a category while everyone else bets how many they'll name."},
             {"id": "storyteller", "icon": "🃏", "label": storyteller.TITLE,
              "command": storyteller.toggle_queue, "toggle": storyteller.queued,
              "tooltip": "Queue an anime card game for the players on the web page."},
             {"id": "timeline", "icon": "📅", "label": timeline.TITLE,
              "command": timeline.toggle_queue, "toggle": timeline.queued,
              "tooltip": "Queue a game for the players on the web page: place anime on a timeline by the year they aired."},
+            {"id": "whod_win", "icon": "🏆", "label": whod_win.TITLE,
+             "command": whod_win.toggle_queue, "toggle": whod_win.queued,
+             "tooltip": "Queue a game for the players on the web page: pick anime characters for a secret prompt, argue who'd win, and vote."},
             "---",
             {"id": "party_settings", "icon": "🛠", "label": "Settings",
              "tooltip": "Each party game's timers, points and how a game ends.",
@@ -662,23 +680,41 @@ def get_menu_registry():
                 {"id": "fake_title_settings", "icon": "🛠", "label": fake_title.TITLE,
                  "command": fake_title.open_settings,
                  "tooltip": "Set the timers, points, which anime it uses and how a game of Fake Title ends."},
+                {"id": "fan_art_settings", "icon": "🛠", "label": fan_art.TITLE,
+                 "command": fan_art.open_settings,
+                 "tooltip": "Set the timers, points, hints and how a game of Fan Art ends."},
                 {"id": "higher_lower_settings", "icon": "🛠", "label": higher_lower.TITLE,
                  "command": higher_lower.open_settings,
                  "tooltip": "Set the timers, points, measures and how a game of Higher or Lower ends."},
+                {"id": "hot_takes_settings", "icon": "🛠", "label": hot_takes.TITLE,
+                 "command": hot_takes.open_settings,
+                 "tooltip": "Set the timers, points, prompt types and how a game of Hot Takes ends."},
                 {"id": "imposter_settings", "icon": "🛠", "label": imposter.TITLE,
                  "command": imposter.open_settings,
                  "tooltip": "Set the timers, points and how a game of Imposter ends."},
                 {"id": "majority_settings", "icon": "🛠", "label": majority.TITLE,
                  "command": majority.open_settings,
                  "tooltip": "Set the timers, points, the banned answer, who picks the prompts and how a game of Majority ends."},
+                {"id": "safe_bet_settings", "icon": "🛠", "label": safe_bet.TITLE,
+                 "command": safe_bet.open_settings,
+                 "tooltip": "Set the timers, points and how a game of Safe Bet ends."},
                 {"id": "storyteller_settings", "icon": "🛠", "label": storyteller.TITLE,
                  "command": storyteller.open_settings,
                  "tooltip": "Set the phase timers and target score for Storyteller."},
                 {"id": "timeline_settings", "icon": "🛠", "label": timeline.TITLE,
                  "command": timeline.open_settings,
                  "tooltip": "Set the timers and how many cards a game of Timeline deals."},
+                {"id": "whod_win_settings", "icon": "🛠", "label": whod_win.TITLE,
+                 "command": whod_win.open_settings,
+                 "tooltip": "Set the timers, points, how long a champion can reign and how a game of Who'd Win? ends."},
              ]},
          ]},
+        "---",
+        {"id": "show_queue_on_screen", "icon": "🖥", "label": "Show Queue On Screen",
+         "button_label": "QUEUE SCREEN", "command": projected_list.toggle_show_queue_on_screen,
+         "toggle": lambda: state.controls.show_queue_on_screen,
+         "tooltip": "When you open the Lightning, YouTube, Fixed or Party list on the web host page, it shows on the "
+                    "screen too, so everyone can choose together. The list's own Show / Hide button still works."},
     ],
 
     # ── BONUS ─────────────────────────────────────────────────────────────────
@@ -928,7 +964,7 @@ def get_menu_registry():
          "button_label": "PROGRESS",
          "shortcut": True, "command": progress_bar_ops.toggle_progress_bar,
          "toggle":  lambda: state.controls.progress_bar_enabled,
-         "tooltip": "Toggle a subtle progress bar overlay showing the current playback position."},
+         "tooltip": "Show playback progress or the time left in a party game phase."},
          "---",
         {"id": "enable_shortcuts", "icon": "", "label": "Enable Shortcuts",
          "button_label": "SHORTCUTS",

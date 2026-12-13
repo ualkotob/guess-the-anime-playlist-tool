@@ -1,7 +1,8 @@
 """Rules for Timeline: one anime at a time, everyone places it on a shared timeline by the year it aired.
 
 The timeline is a row of years; anime from the same year stack in one column, so
-a repeat doesn't add a gap. The gaps between years are what players pick.
+a repeat doesn't add a gap. The gaps between years are what players pick. A card nobody places is skipped: it
+stays off the timeline and doesn't count.
 """
 
 from collections import Counter
@@ -50,6 +51,7 @@ class Card:
 class Game(PartyGame):
     MIN_PLAYERS = MIN_PLAYERS
     ROUND_NOUN = "card"
+    OPENING_PHASES = ("place",)
 
     def __init__(self, cards, settings, *, rng=None, recent=None):
         super().__init__(settings, rng=rng)
@@ -140,7 +142,10 @@ class Game(PartyGame):
 
     # ── turns ─────────────────────────────────────────────────────────────
     def round_number(self):
-        return self.turn            # every card dealt counts
+        """The card on show: every card dealt counts, but for skipped ones."""
+        if not self.turn:
+            return 0
+        return self.rounds + (self.phase in ("waiting", "place") or (self.phase == "reveal" and self.reveal_stage == "tokens"))
 
     def _round_limit(self):
         return self.settings.cards
@@ -168,7 +173,7 @@ class Game(PartyGame):
         self.reveal_stage = None
         self.correct = range(0)
         self._mark_played(eligible)
-        self._set_phase("place", now, self.settings.pick)
+        self._set_phase("place", now, setting="pick")
 
     def _hurry(self, now):
         """Cut the clock short once everyone playing has placed the card."""
@@ -203,6 +208,8 @@ class Game(PartyGame):
                 self._start_turn(now)
         elif self.phase == "waiting":
             self._start_turn(now)
+        elif self.phase == "place" and not self.picks:
+            self._skip_turn(now, "Card skipped: nobody placed it.")
         elif self.phase == "place":
             self._reveal(now)
         elif self.phase == "reveal" and self.reveal_stage == "tokens":
@@ -210,8 +217,7 @@ class Game(PartyGame):
         elif self.phase == "reveal" and any(self.results.values()):
             self._set_phase("recap", now, RECAP_SECONDS)     # points this card: the round scores, briefly
         else:
-            self._set_phase("waiting", now)
-            self._start_turn(now)
+            self._next_turn(now)
 
     def _reveal(self, now):
         """Every pick flies to its gap first; the answer follows."""
@@ -238,7 +244,7 @@ class Game(PartyGame):
         self.timeline.insert(at, self.current)
         self.rounds += 1
         self.reveal_stage = "answer"
-        self._set_phase("reveal", now, self.settings.reveal)
+        self._set_phase("reveal", now, setting="reveal")
 
     def finish(self, now):
         if self.phase == "finished":
