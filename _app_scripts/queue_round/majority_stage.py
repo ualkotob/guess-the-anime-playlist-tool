@@ -102,6 +102,8 @@ def info_text(view, join_url=""):
 
 class Stage(PartyStage):
     HEADER, INFO, TURN = HEADER, INFO, TURN
+    CLOCKED_PHASES = ("reveal",)
+    SOUNDS = ("ban",)
 
     def header_text(self, view):
         return header_text(view)
@@ -433,6 +435,8 @@ class Stage(PartyStage):
             self._draw_lonely_ban(canvas, view, self._lonely_home(after[len(groups)]), stamp=1.0, caught=True, dim=1.0)
         if rise <= 0 or back >= 1:
             return
+        if moment["stamp"] >= 1 and not moment["caught"]:
+            self.frame_sound = ("ban", 0)
         group = groups[banned] if banned is not None else None
         spot = self._ban_spot(area, len(group["players"]) if group else 0)
         if back > 0:        # back to its slot, wherever the growing grid has it now

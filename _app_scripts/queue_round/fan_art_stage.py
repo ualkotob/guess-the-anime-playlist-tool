@@ -15,6 +15,7 @@ import math
 from PIL import Image, ImageColor, ImageDraw
 
 from _app_scripts.queue_round.fan_art_game import CANVAS, PALETTE, SIZES, ordinal, stroke_points
+from _app_scripts.queue_round.party_sounds import GOT_IT_STEPS
 from _app_scripts.queue_round.party_stage import (
     CARD_ASPECT, RECAP_DONE, PartyStage, _fit, _font, _width,
 )
@@ -174,11 +175,13 @@ class Sketch:
 
 class Stage(PartyStage):
     HEADER, INFO, TURN = HEADER, INFO, TURN
+    SOUNDS = (*(f"got_it_{place}" for place in range(1, GOT_IT_STEPS + 1)), "hint", "tada", "nobody")
 
     def __init__(self, player):
         super().__init__(player)
         self.sketch = Sketch()
         self.now = 0.0
+        self.heard = None       # (turn, right guesses, hint, cue): what this turn's sounds have covered so far
 
     def render(self, view, now, revision):
         self.now = now          # strokes draw in by the board's clock
@@ -218,6 +221,7 @@ class Stage(PartyStage):
         elif phase in ("recap", "finished"):
             self._draw_table(canvas, view, area, since if phase == "recap" else RECAP_DONE)
         elif phase in ("pick", "draw", "result"):
+            self.frame_sound = self._latest_sound(view)
             paper, side = self._layout(area)
             self._draw_paper(canvas, view, paper)
             if phase == "result" and view.get("card"):
@@ -226,6 +230,23 @@ class Stage(PartyStage):
                 self._draw_feed(canvas, view, side)
             if phase in ("pick", "draw"):
                 self._draw_strip(canvas, view)
+
+    def _latest_sound(self, view):
+        """The turn's latest sound: a right guess (a step higher for each one after the first), a hint showing or
+        filling in a letter, then the answer. Wrong guesses are quiet. It stays the cue until the next one, so the
+        board repainting doesn't play it again."""
+        turn, right, hint = view["turn"], view.get("right") or 0, view.get("hint")
+        if self.heard is None or self.heard[0] != turn:
+            self.heard = (turn, 0, None, None)
+        _turn, heard_right, heard_hint, cue = self.heard
+        if view["phase"] == "result":
+            cue = ("tada" if right else "nobody", 0)
+        elif right > heard_right:
+            cue = (f"got_it_{min(right, GOT_IT_STEPS)}", right)
+        elif hint and hint != heard_hint:
+            cue = ("hint", hint)
+        self.heard = (turn, right, hint, cue)
+        return cue
 
     # ── layout ────────────────────────────────────────────────────────────
     @staticmethod

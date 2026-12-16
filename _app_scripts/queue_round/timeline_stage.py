@@ -98,6 +98,7 @@ def info_text(view, join_url=""):
 class Stage(PartyStage):
     HEADER, INFO, TURN = HEADER, INFO, TURN
     RULES = RULES
+    SOUNDS = ("slot_right", "slot_close", "slot_none")
 
     # ── frame hooks ───────────────────────────────────────────────────────
     def header_text(self, view):
@@ -439,6 +440,10 @@ class Stage(PartyStage):
                        card=card, caption=card["title"], thick=True, fast=True, wrap=3)
         else:
             self._year_column(canvas, column, tx, ty, layout, highlight=RIGHT_GREEN)
+            outcomes = {award["outcome"] for award in view.get("awards") or ()}
+            # It lands with two bells if anyone placed it right, one if only one off, an "aww" if nobody did.
+            self.frame_sound = ("slot_right" if "correct" in outcomes else "slot_close" if "close" in outcomes
+                                else "slot_none", 0)
         # Picks stay with their gaps, showing what each scored: green for correct, amber for one off.
         picks = {pick["name"]: pick for pick in view.get("picks") or []}
         labels = {name: f"{name} +{pick['points']}" for name, pick in picks.items() if pick.get("points")}

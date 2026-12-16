@@ -229,6 +229,7 @@ def finish_startup():
     root.after(1500, last_played.start)
     root.after(1000, transport.update_seek_bar)
     root.after(1000, audio_toggles.set_volume, state.controls.volume_level)
+    root.after(8000, music.measure_tracks)     # each track's loudness, in the background (new tracks only)
     root.after(1000, auto_update.cleanup_old_update_exes)
     if state.config.startup_check_updates:
         root.after(3000, auto_update.check_for_updates_on_startup)

@@ -1,7 +1,5 @@
 """Audio mute, volume, and test distortion toggle commands."""
 
-import pygame
-
 import _app_scripts.playback.streaming as streaming
 import _app_scripts.playback.music as music
 from core.game_state import state
@@ -37,14 +35,13 @@ def _set_main_volume_level(value):
     state.controls.volume_level = int(value)
 
 
-def bgm_volume(volume_level=None):
-    """Background-music mixer volume (0-1) for the app volume level."""
+def mixer_volume(volume_level=None):
+    """Master gain for sound effects played through pygame (the music has its own player: bgm_player)."""
     volume_level = state.controls.volume_level if volume_level is None else int(volume_level)
     if state.controls.disable_video_audio or volume_level == 0:
         return 0.0
     # dB-based curve: perceptually linear across the full scale.
-    bgm_db_range = 45
-    return state.controls.bgm_volume * (10 ** ((volume_level / 200 - 1) * bgm_db_range / 20))
+    return 10 ** ((volume_level / 200 - 1) * 45 / 20)
 
 
 def set_volume(value):
@@ -69,7 +66,9 @@ def set_volume(value):
         player.audio_set_volume(volume_level)
 
     if music.music_loaded:
-        pygame.mixer.music.set_volume(bgm_volume(volume_level))
+        from _app_scripts.playback import bgm_player
+
+        bgm_player.apply()      # the music follows VOL exactly as the themes do
 
     state.widgets.volume_label.config(text=str(state.controls.volume_level))
 

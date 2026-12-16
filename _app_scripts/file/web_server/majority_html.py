@@ -133,6 +133,7 @@ HTML = r"""
 
   function renderPick() {
     pickBox.hidden = !view.can_pick;
+    Party.reroll(offersBox, 'Three new prompts. These three won’t come back.');
     if (!view.can_pick) return;
     const key = JSON.stringify([view.turn, view.offers]);
     if (offersBox.dataset.key !== key) {
@@ -290,7 +291,7 @@ HTML = r"""
   }
 
   function renderRules() {
-    const key = JSON.stringify([view.scoring, view.ban_setting, view.host_picks]);
+    const key = JSON.stringify([view.scoring, view.ban_setting, view.host_picks, view.reroll]);
     const rules = panel.querySelector('.mj-rules');
     if (rules.dataset.key === key) return;
     rules.dataset.key = key;
@@ -302,6 +303,8 @@ HTML = r"""
     rules.replaceChildren(
       view.host_picks ? item('The host picks a ', bold('prompt'), ' each round, like “An anime with a vampire”, or writes one.')
         : item('Each round, one player picks a ', bold('prompt'), ' from three, like “An anime with a vampire”, or writes one.'),
+      ...(view.reroll ? [item('Once a round, the ' + (view.host_picks ? 'host' : 'picker') + ' can ', bold('re-roll'),
+        ' for three new prompts. The old ones don’t come back.')] : []),
       item('Everyone names ', bold('an anime'), ' that fits: search for it by name.'),
       item('Name what you think ', bold('most people'), ' will. Answers from the same franchise count as the same answer.'),
       ...(view.ban_setting ? [item(bold('Banned answer:'), ' another player secretly bans an anime instead of answering. '

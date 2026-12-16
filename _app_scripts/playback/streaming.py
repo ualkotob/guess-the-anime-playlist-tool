@@ -10,8 +10,12 @@ Owns:
   _cached_ost_clips    — same for OST clips
 """
 
+import math
+import os
 import random
 import re
+from dataclasses import dataclass
+from pathlib import Path
 
 from _app_scripts.queue_round.youtube import youtube_control
 from core.game_state import state
@@ -33,6 +37,7 @@ currently_streaming = None          # None | [name, url, channel]
 last_streamed = ["", "", "", ""]    # [filename, name, url, channel]
 _stream_theme_path = None           # full path to restore into player after stream ends
 _stream_wall_start = None           # True once seek-to-start_time has been performed
+_ost_timeline = None
 youtube_api_limited = False
 youtube_api_limited_count = 0
 _cached_clips = {}
@@ -53,17 +58,82 @@ def set_stream_wall_start(value):
     _stream_wall_start = value
 
 
+@dataclass(frozen=True)
+class _OSTTimeline:
+    url: str
+    clue_path: str
+    question_duration: float
+    theme_start: float
+
+
+def _edl_path(filename):
+    # mpv's EDL length prefix protects punctuation and counts UTF-8 bytes.
+    path = Path(filename).resolve().as_posix()
+    return f"%{len(path.encode('utf-8'))}%{path}"
+
+
+def _build_ost_timeline(clip_path, clip_length, theme_path, fixed_round, question_duration):
+    if (not fixed_round or fixed_round.get("type") != "ost"
+            or fixed_round.get("clip_for_answer")
+            or not isinstance(theme_path, (str, os.PathLike))
+            or not os.path.isfile(theme_path)):
+        return None
+    try:
+        clip_start = float(fixed_round["clip_start_time"])
+        theme_start = float(fixed_round["start_time"])
+        question_duration = float(question_duration)
+        clip_length = float(clip_length)
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
+    if (not all(math.isfinite(value) for value in (clip_start, theme_start, question_duration, clip_length))
+            or clip_start < 0 or theme_start < 0 or question_duration <= 0
+            or clip_start + question_duration > clip_length):
+        return None
+    try:
+        url = (
+            f"edl://!no_chapters;{_edl_path(clip_path)},{clip_start:.9f},{question_duration:.9f};"
+            f"{_edl_path(theme_path)},{theme_start:.9f}"
+        )
+    except OSError:
+        return None
+    return _OSTTimeline(url, clip_path, question_duration, theme_start)
+
+
+def is_ost_timeline():
+    return _ost_timeline is not None
+
+
+def theme_playback_time(time):
+    """Translate the revealed part of an OST timeline to the theme's clock."""
+    if _ost_timeline is not None and not currently_streaming:
+        return _ost_timeline.theme_start + max(0, time - _ost_timeline.question_duration)
+    return time
+
+
+def retry_ost_without_timeline():
+    """Retry the same clue with the separate-file player path after a load failure."""
+    global _ost_timeline, _stream_wall_start
+    if _ost_timeline is None or not currently_streaming:
+        return False
+    clip_path = _ost_timeline.clue_path
+    _ost_timeline = None
+    _stream_wall_start = None
+    state.widgets.player.set_media(clip_path)
+    return True
+
+
 # ---------------------------------------------------------------------------
 # Core streaming functions
 # ---------------------------------------------------------------------------
-def stream_url(url, name=None, channel=None, new_player=True):
-    global currently_streaming, last_streamed, _stream_theme_path
+def stream_url(url, name=None, channel=None, new_player=True, *, fixed_ost=False):
+    global currently_streaming, last_streamed, _stream_theme_path, _ost_timeline
 
     currently_playing = state.playback.currently_playing
+    _ost_timeline = None
 
     # Check for a locally cached file first (avoids live yt-dlp URL resolution)
     cache_path = youtube_control._get_yt_cache_path(url)
-    if cache_path and __import__('os').path.exists(cache_path) and not __import__('os').path.exists(cache_path + '.part'):
+    if cache_path and os.path.isfile(cache_path) and not os.path.exists(cache_path + '.part'):
         direct_stream = cache_path
         cached = youtube_control._cached_streams.get(url)
         if cached and len(cached) >= 4:
@@ -98,7 +168,12 @@ def stream_url(url, name=None, channel=None, new_player=True):
         currently_streaming = [name, url, channel]
         last_streamed = [currently_playing.get("filename"), name, url, channel]
         _stream_theme_path = state.playback.previous_media
-        state.widgets.player.set_media(direct_stream)
+        if fixed_ost and direct_stream == cache_path:
+            _ost_timeline = _build_ost_timeline(
+                cache_path, length, _stream_theme_path, state.lightning.fixed_current_round,
+                state.lightning.light_round_length,
+            )
+        state.widgets.player.set_media(_ost_timeline.url if _ost_timeline else direct_stream)
     else:
         currently_streaming = None
     return length
@@ -113,7 +188,7 @@ def fallback_to_theme(start_seconds=None):
     a later round can resolve it again, then reload the theme at the lightning
     round's question position.
     """
-    global currently_streaming, last_streamed, _stream_theme_path, _stream_wall_start
+    global currently_streaming, last_streamed, _stream_theme_path, _stream_wall_start, _ost_timeline
 
     failed_stream = currently_streaming
     restore_path = _stream_theme_path or state.playback.previous_media
@@ -127,6 +202,7 @@ def fallback_to_theme(start_seconds=None):
     currently_streaming = None
     _stream_wall_start = None
     _stream_theme_path = None
+    _ost_timeline = None
 
     if not restore_path:
         return False
@@ -141,13 +217,27 @@ def fallback_to_theme(start_seconds=None):
 
 
 def stop_stream(restore=True):
-    global currently_streaming, _stream_theme_path, _stream_wall_start
+    global currently_streaming, _stream_theme_path, _stream_wall_start, _ost_timeline
+
+    if not restore:
+        _ost_timeline = None
 
     if not currently_streaming:
         return  # no-op when no stream is active
 
     currently_streaming = None
     _stream_wall_start = None
+
+    if _ost_timeline is not None:
+        # The theme is already the next segment. Only an early reveal needs a seek.
+        _stream_theme_path = None
+        player = state.widgets.player
+        target_ms = round(_ost_timeline.question_duration * 1000)
+        if player.get_time() < target_ms:
+            player.set_time(target_ms)
+        if not player.is_playing():
+            player.play()
+        return
 
     if _stream_theme_path and restore:
         state.controls.video_stopped = True
@@ -217,6 +307,8 @@ def play_trailer(url=None):
 
 
 def get_stream_start_time(length):
+    if _ost_timeline is not None:
+        return 0
     fixed_current_round = state.lightning.fixed_current_round
     light_round_length = state.lightning.light_round_length
 

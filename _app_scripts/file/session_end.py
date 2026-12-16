@@ -220,7 +220,7 @@ def _end_msg_build_canvas(y_top, layout=None):
     rows.append(("text", "SESSION BREAKDOWN:", 40, True))
     rows.append(("text", f"{total_played} THEMES PLAYED", 55, True))
     rows.append(("text", f"{opening_count} OPENINGS  •  {ending_count} ENDINGS", 35, False))
-    if first_time_plays is not None:
+    if first_time_plays:
         rows.append(("text", f"{first_time_plays} FIRST-TIME PLAY{'S' if first_time_plays != 1 else ''}", 35, False))
     if lightning_count:
         rows.append(("text", f"{lightning_count} LIGHTNING ROUND{'S' if lightning_count != 1 else ''}", 35, False))

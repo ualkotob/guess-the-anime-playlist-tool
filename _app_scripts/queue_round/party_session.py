@@ -121,11 +121,13 @@ def tier_of(data, ranges):
 def collect_anime(source, one_per_series=True):
     """The playlist's anime for a deck, most popular first: (data, title, entry, themes).
 
-    Only anime with cover art and a title count; themes are its OP/ED entries, for clips.
+    Only anime with cover art and a title count. Prefer the playlist's OP/ED entries for clips,
+    using the anime's catalogued themes if the playlist only contains other material.
     one_per_series keeps only the best-known anime of each franchise. Runs on the deck worker.
     """
     from _app_scripts.file.metadata import metadata_display, metadata_fetch
     from _app_scripts.playlists import filters, infinite
+    from _app_scripts.queue_round.majority_search import theme_entries
 
     # The info popup reads AniList data. Load the deferred store on this
     # worker so the first popup doesn't stall the main thread.
@@ -161,7 +163,11 @@ def collect_anime(source, one_per_series=True):
             if series & used_series:
                 continue
             used_series.update(series)
-        anime.append((data, title, first_entry, tuple(dict.fromkeys(themes))))
+        tracks = tuple(dict.fromkeys(themes))
+        mal = data.get("mal") or data.get("mal_id")
+        if not tracks and mal:     # e.g. a playlist that contains only an insert song from this anime
+            tracks = theme_entries(mal)
+        anime.append((data, title, first_entry, tracks))
     return anime
 
 
@@ -550,6 +556,7 @@ class PartySession:
         self.reveal_key = None
         self.last_card = None       # the card whose theme was last asked for: it plays on under the final standings
         self.clips = {}
+        self.failed_clips = {}      # card -> turn it failed on, so another public card can supply the theme
         self.clip_worker = ThreadPoolExecutor(max_workers=2, thread_name_prefix=f"{mode.key}-clips")
         self.clip = None
         self.clip_state = ""
@@ -582,6 +589,15 @@ class PartySession:
     def _clip_cue(self, card):
         """What starts a theme over when it changes: by default a new turn or a new card."""
         return self.game.turn, card
+
+    def _clip_card(self, view):
+        """The public card to play on the TV."""
+        return view.get("playing")
+
+    def _first_theme(self, cards):
+        """The first eligible card with tracks that haven't failed this turn."""
+        return next((card for card in cards if card and self.game.cards[card].tracks
+                     and self.failed_clips.get(card) != self.game.turn), None)
 
     def _clip_span(self, view):
         """How much of the theme to leave for the current phase and round scores."""
@@ -721,13 +737,14 @@ class PartySession:
         from _app_scripts.information import information_popup
 
         card_id = None if self.stage.zoom else self._info_card(view)
-        if card_id:
+        if card_id and card_id == self.last_card:
             pending = self.clips.get(card_id)
             if self.clip_state in ("loading", "fading") or (pending is not None and not pending.done()):
                 return      # wait until the playing theme is known so the popup names the right song
         entry = None
         if card_id:
-            entry = (self.clip_entry if self.clip_state == "playing" else None) or self.game.cards[card_id].metadata_entry
+            entry = self.clip_entry if self.clip_state == "playing" and self.last_card == card_id else None
+            entry = entry or self.game.cards[card_id].metadata_entry
         key = (card_id, entry) if card_id else None
         if key == self.info_key:
             return
@@ -746,9 +763,7 @@ class PartySession:
     # ── audio ─────────────────────────────────────────────────────────────
     def _background(self, wanted, now=None, immediate=False):
         """Fade the background music in or out instead of cutting it."""
-        import pygame
-        from _app_scripts.playback import music
-        from _app_scripts.toggles import audio_toggles
+        from _app_scripts.playback import bgm_player, music
 
         now = time.monotonic() if now is None else now
         step = 1.0 if immediate or self.audio_time is None else (now - self.audio_time) / BGM_FADE
@@ -774,9 +789,8 @@ class PartySession:
                     music.play_background_music(False)
                     self.bgm_active = False
             if music.music_loaded:
-                # Leave the mixer at its normal volume whenever this round is not driving it.
-                level = self.bgm_level if self.bgm_active else 1.0
-                pygame.mixer.music.set_volume(audio_toggles.bgm_volume() * level)
+                # Leave the music at its normal volume whenever this round is not driving it.
+                bgm_player.set_fade(self.bgm_level if self.bgm_active else 1.0)
         except Exception:
             log_exception("Party game background audio failed")
         if self.bgm_active and music.music_loaded and music.music_files:
@@ -791,6 +805,13 @@ class PartySession:
             self.clip.command_async("stop")
         self.clip_state = ""
         self.clip_entry = None
+
+    def _clip_unavailable(self):
+        self._stop_clip()
+        self.clip_state = "unavailable"
+        if self.last_card:
+            self.failed_clips[self.last_card] = self.game.turn
+            self.clips.pop(self.last_card, None)     # resolve a fresh source when a later turn retries
 
     def _fade_out_clip(self, now):
         if self.clip_state == "playing":
@@ -810,7 +831,7 @@ class PartySession:
         if finished:        # the final standings: whatever was playing carries on, a theme or the music
             card, cue = self.last_card, self.reveal_key
         else:
-            card = self.last_card = view.get("playing")      # the card whose theme plays now
+            card = self.last_card = self._clip_card(view)
             cue = self._clip_cue(card)
         if cue != self.reveal_key:
             self.reveal_key = cue
@@ -828,7 +849,6 @@ class PartySession:
                 self.clip.volume = volume * level
         pending = self.clips.get(card)
         if pending and pending.done() and not self.clip_state and not game.paused:
-            self.clip_state = "unavailable"
             if resolved := pending.result():
                 source, self.clip_entry = resolved
                 import mpv
@@ -840,6 +860,8 @@ class PartySession:
                 self.clip.command_async("loadfile", source, "replace")
                 self.clip_state = "loading"
                 self.clip_started_at = now
+            else:
+                self._clip_unavailable()
         if self.clip_state == "loading":
             length = self.clip.duration
             if length and not self.clip.idle_active:
@@ -850,17 +872,16 @@ class PartySession:
                 self.clip_play_at = now
                 self.clip_level = 0.0
             elif now - self.clip_started_at > 2.5:
-                self._stop_clip()
-                self.clip_state = "unavailable"
+                self._clip_unavailable()
         if self.clip_state == "playing":
             if self.clip.idle_active:
-                self._stop_clip()
-                self.clip_state = "unavailable"
+                self._clip_unavailable()
             else:
                 self.clip_level = min(1.0, (now - self.clip_play_at) / CLIP_FADE_IN)
                 self.clip.volume = volume * self.clip_level
-                self.clip.mute = bool(state.controls.disable_video_audio)
-                self.clip.pause = game.paused
+        if self.clip_state in ("playing", "fading"):
+            self.clip.mute = bool(state.controls.disable_video_audio)
+            self.clip.pause = game.paused
         track_key = self._track_key()
         if track_key != self.track_turn and not finished:     # no new track for the final standings
             self.track_turn = track_key
@@ -1007,6 +1028,8 @@ class PartySession:
         if changed:
             self.stage.preload(self._preload_cards())
         public = game.view(now)
+        if game.phase in self.stage.CLOCKED_PHASES and game.clock_start is not None:
+            public["scene_elapsed"] = max(0, game._clock(now) - game.clock_start)
         if game.phase == "finished":
             if self.finish_time is None:
                 self.finish_time = now
@@ -1023,8 +1046,7 @@ class PartySession:
         try:
             self._audio(now, public)
         except Exception:
-            self._stop_clip()
-            self.clip_state = "unavailable"
+            self._clip_unavailable()
             log_exception(f"{self.mode.title} audio failed")
         try:
             self.stage.render(public, now, game.revision)

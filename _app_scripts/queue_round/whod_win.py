@@ -16,7 +16,7 @@ from _app_scripts.queue_round.party_session import PartyMode, PartySession
 from _app_scripts.queue_round.whod_win_game import (
     DECK_MINIMUM, IMAGE_BASE, TITLE, Card, Game, Settings, load_prompt_ages, save_played_prompts,
 )
-from _app_scripts.queue_round.whod_win_stage import Stage
+from _app_scripts.queue_round.whod_win_stage import BEAT, CARD_PIECES, PIECES, SLAM, Stage
 
 
 BANNER = "banners/whod_win_round.webp"      # drawn by tools/build_whod_win_banner.py
@@ -43,32 +43,38 @@ def _build_deck(source, ranges):
     from _app_scripts.file.metadata import metadata_display
     from _app_scripts.queue_round.lightning_rounds import character_roster
 
-    franchises = []         # [{"title", "tier", "characters"}], the best-known anime of each giving its title
+    franchises = []         # the best-known anime of each gives the franchise its title and tier
     found = {}              # series name -> its franchise
-    for data, title, _entry, _themes in party_session.collect_anime(source, one_per_series=False):
+    for data, title, _entry, themes in party_session.collect_anime(source, one_per_series=False):
         names = {str(name).casefold().strip() for name in metadata_display.series_list(data)} - IGNORED_SERIES
         names = names or {title.casefold()}
         index = next((found[name] for name in names if name in found), None)
         if index is None:
             index = len(franchises)
-            franchises.append({"title": title, "tier": party_session.tier_of(data, ranges), "characters": []})
+            franchises.append({"title": title, "tier": party_session.tier_of(data, ranges),
+                               "characters": [], "tracks": []})
         for name in names:
             found.setdefault(name, index)
         characters = data.get("characters")
+        franchise = franchises[index]
+        franchise["tracks"].extend(themes)
         if isinstance(characters, list):
-            franchises[index]["characters"].extend(item for item in characters if isinstance(item, (list, tuple)))
+            franchise["characters"].extend((*item[:3], themes) for item in characters
+                                           if isinstance(item, (list, tuple)) and len(item) >= 3 and item[2])
     cards, seen = [], set()
     for index, franchise in enumerate(franchises):
-        for character in character_roster.dedupe_characters_by_name(franchise["characters"]):
-            if len(character) < 3 or character[0] not in ("m", "s", "a") or not character[2]:
+        franchise_tracks = tuple(dict.fromkeys(franchise["tracks"]))
+        characters = character_roster.dedupe_characters_by_name(franchise["characters"])
+        for role, name, picture, tracks in characters:
+            if role not in ("m", "s", "a"):
                 continue
-            name = " ".join(str(character[1]).split())
-            card_id = f"anidb:{character[2]}"
+            name = " ".join(str(name).split())
+            card_id = f"anidb:{picture}"
             if not name or card_id in seen:
                 continue
             seen.add(card_id)
-            cards.append(Card(card_id, name, franchise["title"], IMAGE_BASE + str(character[2]), character[0],
-                              franchise["tier"], str(index)))
+            cards.append(Card(card_id, name, franchise["title"], IMAGE_BASE + str(picture), role,
+                              franchise["tier"], str(index), tracks or franchise_tracks))
     return cards
 
 
@@ -94,6 +100,36 @@ class Session(PartySession):
     def _track_key(self):
         return self.game.rounds         # a new background track each round, not each matchup
 
+    def _clip_card(self, view):
+        phase = view["phase"]
+        if phase == "recap":
+            return self.last_card
+        matchup = view.get("matchup")
+        if not matchup:
+            return None
+        elapsed = view.get("scene_elapsed", 0)
+        cards = [slot["card"]["id"] if slot["card"] else None for slot in matchup["slots"]]
+        if phase == "reveal":
+            # Keep the defending champion's music until a new fighter is actually on screen.
+            shown = [card for card, piece in zip(cards, CARD_PIECES) if elapsed >= PIECES[piece][0]]
+            if self.game.champion and len(shown) < len(cards):
+                shown.append(self.game.champion["card"])
+            return self._first_theme(shown)
+        if phase == "result" and elapsed >= BEAT + SLAM and matchup["outcome"]["winner"] == 1:
+            cards.reverse()
+        return self._first_theme(cards)
+
+    def _clip_cue(self, card):
+        return card     # a champion's theme can carry straight into their next defense
+
+    def _clip_span(self, view):
+        span = super()._clip_span(view)
+        if view["phase"] == "reveal":
+            span += self.game.settings.vote + self.game.settings.result
+        elif view["phase"] == "vote":
+            span += self.game.settings.result
+        return span
+
     def _after_tick(self, now):
         super()._after_tick(now)
         used = self.game.used_prompts
@@ -108,7 +144,9 @@ class Session(PartySession):
 
 POINTS = "Points:"
 MODE = PartyMode(
-    key="whod_win", title=TITLE, settings=Settings, version=1, old_defaults={},
+    key="whod_win", title=TITLE, settings=Settings,
+    version=2,      # 2: picking went from 25 seconds to 30, answering a pick and voting from 20 to 30
+    old_defaults={"pick": {1: 25}, "counter": {1: 20}, "vote": {1: 20}},   # by the version they were saved with
     labels={"pick": "Pick a character (seconds; the matchup's skipped when time's up)",
             "counter": "Answer the pick: counter, or keep or swap (seconds)",
             "vote": "Argue and vote (seconds; never ends early)",

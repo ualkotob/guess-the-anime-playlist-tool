@@ -54,6 +54,12 @@ class Session(PartySession):
         # The popup describes the card just revealed, in the spotlight and back on the row after it.
         return view.get("playing") if view.get("reveal_stage") in ("card", "board") else None
 
+    def _clip_card(self, view):
+        if view.get("playing"):
+            shown = self.game.reveals[:self.game.reveal_index + 1]
+            return self._first_theme(reveal.card for reveal in reversed(shown))
+        return None
+
     def _preload_cards(self):
         game = self.game
         played = [game.answer, *game.decoys.values()] if game.answer else []

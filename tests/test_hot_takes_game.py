@@ -549,6 +549,7 @@ def test_round_scores_after_the_last_matchup_then_a_new_round():
     game, _ = make_game()
     now = to_votes(game)
     while game.phase != "recap":
+        last_theme = game.view(now)["playing"]
         if game.phase == "vote":
             voters = [key for key in game.rotation if key not in game.sides]
             for voter in voters:
@@ -556,11 +557,13 @@ def test_round_scores_after_the_last_matchup_then_a_new_round():
         now += 20
         game.advance(now)
     assert game.rounds == 1 and game.deadline == now + RECAP_SECONDS
+    assert last_theme and game.view(now)["playing"] == last_theme
     standings = game.view(now)["standings"]
     assert sum(row["round_points"] for row in standings) == 3 * len(game.prompts)    # every one a sweep
     ring = list(game.ring)
     game.advance(now + RECAP_SECONDS)
     assert game.phase == "write" and game.turn == 2 and game.answers == {}
+    assert game.view(now + RECAP_SECONDS)["playing"] is None
     assert sorted(game.ring) == sorted(ring)
 
 

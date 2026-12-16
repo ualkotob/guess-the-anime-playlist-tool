@@ -2,7 +2,8 @@
 everyone else bets how many they'll manage.
 
 The namer secretly picks the category from three: one an easy one, the others of different kinds (see
-safe_bet_categories); only the chosen one is shown. The others then bet in secret: their bets show only at the
+safe_bet_categories); only the chosen one is shown. Once a round (a setting) the namer can re-roll, swapping all
+three for new ones; the old ones don't come back. The others then bet in secret: their bets show only at the
 end of the turn, and the board shows who has bet. Then a 3, 2, 1 countdown (the namer can start typing a search),
 and on GO the namer names anime through the answer search, against a clock that starts over with each right
 answer. Any season or spin-off of a show that fits counts, once per show;
@@ -21,7 +22,7 @@ skipped, uncounted: the namer picking no category in time (their go this time ro
 from collections import Counter
 from dataclasses import dataclass
 
-from _app_scripts.queue_round.party_game import ALL_IN_SECONDS, RECAP_SECONDS, PartyGame
+from _app_scripts.queue_round.party_game import ALL_IN_SECONDS, RECAP_SECONDS, REROLL, PartyGame
 
 
 TITLE = "Safe Bet"
@@ -37,6 +38,7 @@ READY_SECONDS = 3       # the countdown before the naming: 3, 2, 1, then GO and 
 @dataclass(frozen=True)
 class Settings:
     pick: int = 20          # seconds for the namer to choose a category
+    reroll: bool = True     # the namer can swap all three categories for new ones, once a round
     bet: int = 25           # seconds to bet
     answer: int = 15        # seconds for each answer: every right one starts the clock again
     result: int = 12        # seconds on the bets and the count
@@ -133,6 +135,7 @@ class Game(PartyGame):
         self.namer = self._scheduled_turn_player = namer
         self.round_players = [key for key in self.rotation if key in eligible]
         self.offers = self.pool.offer()
+        self.rerolled = False
         self.category = None
         self.bets, self.answers, self.mistake, self.ending, self.examples = {}, [], None, None, []
         self.last_answer, self.namer_gone, self.typing = None, None, None
@@ -145,8 +148,9 @@ class Game(PartyGame):
         return self.round_players
 
     def _on_turn_assigned(self, previous):
-        """A new namer: fresh categories to choose from (the old namer saw these)."""
+        """A new namer: fresh categories to choose from (the old namer saw these), and a re-roll of their own."""
         self.offers = self.pool.offer()
+        self.rerolled = False
         self.namer_gone = None
 
     def bettors(self):
@@ -207,9 +211,12 @@ class Game(PartyGame):
         if self.phase == "pick":
             if key != self.namer or key not in self._active():
                 return False
-            if event.get("role_revision", self.role_revision) != self.role_revision:
+            if event.get("role_revision", self.role_revision) != self.role_revision or self._stale_deal(event):
                 return False
             choice = event.get("choice")
+            if choice == REROLL:
+                return self._can_reroll() and self._reroll(
+                    now, self.pool.offer(avoid=[category.key for category in self.offers]))
             if choice not in [str(index) for index in range(len(self.offers))]:
                 return False
             self._choose(self.offers[int(choice)], self._clock(now))
@@ -308,6 +315,8 @@ class Game(PartyGame):
         self._score()
         self.examples = self.pool.examples(self.category, self.named_franchises() | (
             {self.mistake.franchise} if self.mistake else set()))
+        for example in self.examples:
+            self.cards[example.id] = self.catalog.get(example.id) or example
         self._set_phase("result", now, setting="result")
 
     def _score(self):
@@ -391,6 +400,9 @@ class Game(PartyGame):
             "offers": [{"text": category.text, "kind": category.kind} for category in self.offers]
             if namer and phase == "pick" else [],
             "can_pick": namer and phase == "pick" and key in active,
+            "can_reroll": namer and phase == "pick" and key in active and self._can_reroll(),
+            "deal": self.deal,
+            "reroll": self.settings.reroll,
             "can_bet": key in self.bettors() and key in active and phase == "bet",
             "can_search": namer and phase in ("ready", "run"),       # typing from the countdown...
             "can_name": namer and phase == "run",                       # ...answering from GO

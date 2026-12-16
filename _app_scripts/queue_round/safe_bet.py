@@ -89,11 +89,23 @@ class Session(PartySession):
         anime = list(game.answers) + ([game.mistake] if game.mistake else []) + list(game.examples)
         return [{"cover": each.cover} for each in anime]
 
+    def _clip_card(self, view):
+        game = self.game
+        if view["phase"] not in ("run", "result", "recap"):
+            return None
+        cards = [anime.id for anime in reversed(game.answers)]
+        if game.mistake:
+            cards.insert(0, game.mistake.id)
+        cards.extend(anime.id for anime in game.examples)
+        return self._first_theme(cards)
+
 
 POINTS = "Points:"
 MODE = PartyMode(
     key="safe_bet", title=TITLE, settings=Settings, version=1, old_defaults={},
-    labels={"pick": "Choose a category (seconds)", "bet": "Bet (seconds)",
+    labels={"pick": "Choose a category (seconds)",
+            "reroll": "Re-roll: the namer can swap all three categories for new ones, once a round",
+            "bet": "Bet (seconds)",
             "answer": "Each answer (seconds): every right one starts the clock again",
             "result": "Show the bets and the count (seconds)",
             "rounds": "Rounds per game: one namer each (0 for no limit)",
@@ -103,7 +115,8 @@ MODE = PartyMode(
             "not_over": "Closest without going over: a bet over the count scores nothing",
             "exact": f"{POINTS} more when that bet is exact",
             "beat": f"{POINTS} the namer, for every bet under their count"},
-    limits={"pick": (5, 120), "bet": (5, 120), "answer": (5, 60), "result": (3, 60), "rounds": (0, 999), "not_over": (0, 1),
+    limits={"pick": (5, 120), "reroll": (0, 1), "bet": (5, 120), "answer": (5, 60), "result": (3, 60),
+            "rounds": (0, 999), "not_over": (0, 1),
             "target": (0, 999), "tiebreak": (0, 1), "closest": (0, 10), "exact": (0, 10), "beat": (0, 10)},
     build_deck=_build_deck, minimum=lambda _settings: OFFERS, requirement="categories",
     count_noun="categories", make_game=_make_game, session=Session, coming_up=_coming_up, banner=BANNER,

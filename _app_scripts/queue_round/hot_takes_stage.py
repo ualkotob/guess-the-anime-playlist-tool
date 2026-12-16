@@ -156,6 +156,7 @@ def info_text(view, join_url=""):
 
 class Stage(PartyStage):
     HEADER, INFO, TURN = HEADER, INFO, TURN
+    SOUNDS = ("win", "sweep", "tie")
 
     def header_text(self, view):
         return header_text(view)
@@ -201,6 +202,9 @@ class Stage(PartyStage):
             layout = self._layout(area)
             self._draw_prompt(canvas, view, layout)
             appear = _smooth(since / APPEAR) if phase == "result" else 0.0
+            matchup = view["matchup"]
+            if phase == "result" and not matchup["forfeit"]:    # a win by default had no vote to cheer
+                self.frame_sound = ("tie" if matchup["tie"] else "sweep" if matchup["sweep"] else "win", 0)
             self._draw_answers(canvas, view, layout, appear)
             if phase == "vote":
                 self._draw_ballots(canvas, [{"name": p["name"], "voted": p["done"]}

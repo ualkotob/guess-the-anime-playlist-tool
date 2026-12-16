@@ -28,7 +28,7 @@ import _app_scripts.bonus.bonus as bonus
 import _app_scripts.queue_round.lightning_rounds.lightning_settings as lightning_settings
 import _app_scripts.queue_round.lightning_rounds.trivia_round as trivia_round
 from _app_scripts.queue_round import (crossover, fake_title, fan_art, higher_lower, hot_takes, imposter, majority,
-                                      safe_bet, storyteller, timeline, whod_win)
+                                      plot_points, safe_bet, storyteller, timeline, whod_win)
 from core.app_logging import log_exception
 from core.game_state import state
 from core.paths import (
@@ -70,7 +70,10 @@ _atomic_json_write = utils._atomic_json_write
 SETTINGS_SCHEMA = [
     {"key": "volume_level",                    "config_key": "volume_level",                    "label": "Volume Level:",              "type": "int",      "default": 100,   "width": 10, "min": 0, "max": 200, "state": "controls", "tooltip": "Master volume level for all audio playback (0-200)."},
     {"key": "stream_volume_boost",             "config_key": "stream_volume_boost",             "label": "Stream Volume Boost:",       "type": "int",      "default": 0,     "width": 10, "state": "controls", "tooltip": "Additional volume boost specifically for stream audio from YouTube clips/trailers."},
-    {"key": "bgm_volume","config_key": "bgm_volume","label": "BGM Volume:",     "type": "float",    "default": 1.0,   "width": 10, "min": 0.0, "max": 1.5, "state": "controls", "tooltip": "Volume multiplier for background music (0.0 - 1.5). Scales the dB curve output."},
+    {"key": "bgm_volume","config_key": "bgm_volume","label": "BGM Volume:",     "type": "float",    "default": 1.0,   "width": 10, "min": 0.0, "max": 1.5, "state": "controls", "tooltip": "Background music volume (0.0 - 1.5). At 1.0 the music plays 6 dB under a theme at any Volume Level, and every track is evened out to the same loudness."},
+    {"key": "party_effects_volume", "config_key": "party_effects_volume", "label": "Party Sound Effects Volume:",
+     "type": "float", "default": 1.0, "width": 10, "min": 0.0, "max": 1.0, "state": "controls",
+     "tooltip": "Volume of party game sound effects. Set to 0 to silence effects and keep the music playing."},
     {"key": "themes_cache_size",               "config_key": "themes_cache_size",               "label": "Themes Cache Size (MB):",    "type": "int",      "default": 500,   "width": 10, "min": 0,   "state": "config", "after_save": "trim_themes_cache", "tooltip": "Maximum size of the themes cache folder in MB. Downloaded themes are cached for faster playback."},
     {"key": "auto_download_themes",             "config_key": "auto_download_themes",             "label": "Auto-Download Themes:",       "type": "bool",     "default": False,          "state": "config", "tooltip": "When enabled, downloaded themes are saved directly to your themes directory as permanent files instead of the temporary cache."},
     {"key": "theme_online_source", "config_key": "theme_online_source", "label": "Online Source:", "type": "choice", "choices": source_preferences.SOURCE_CHOICES, "default": "prefer_animethemes", "state": "config", "after_save": "refresh_theme_sources", "tooltip": "Choose the preferred online source, with the other source as fallback, or restrict streaming and downloads to one source."},
@@ -96,7 +99,7 @@ SETTINGS_SCHEMA = [
     {"key": "startup_check_metadata", "config_key": "startup_check_metadata", "label": None,              "short_label": "Metadata", "type": "bool", "default": True, "group": "startup_group", "state": "config", "tooltip": "On startup, check for a newer metadata package and prompt to import it."},
     {"key": "startup_check_censors",  "config_key": "startup_check_censors",  "label": None,              "short_label": "Censors",  "type": "bool", "default": True, "group": "startup_group", "state": "config", "tooltip": "On startup, check for newer censors and prompt to import them."},
     # Rules file — special rendering: folder-scanned dropdown
-    {"key": "selected_rules_file", "config_key": "selected_rules_file", "state": "config", "label": "Rules File:",              "type": "rules_file", "default": "", "tooltip": "Select which rules file to use for the scoreboard. Files must end with 'rules.json'."},
+    {"key": "selected_rules_file", "config_key": "selected_rules_file", "state": "config", "label": "Rules File:",              "type": "rules_file", "default": "", "tooltip": "Select which rules file the scoreboard and player page show. Lists the .json files in the rules folder; copy Example Rules.json to make your own."},
     # API keys — password type (masked entry)
     {"key": "YOUTUBE_API_KEY", "config_key": "youtube_api_key", "label": "YouTube API Key:", "type": "password", "default": "", "width": 30, "state": "config", "tooltip": "API key for YouTube integration features. Required for Clip and Ost lightning rounds."},
     {"key": "OPENAI_API_KEY",  "config_key": "openai_api_key",  "label": "OpenAI API Key:",  "type": "password", "default": "", "width": 30, "state": "config", "tooltip": "API key for OpenAI/ChatGPT integration features. Required for Trivia and Emoji lightning rounds."},
@@ -302,6 +305,7 @@ def save_config():
         "hot_takes_settings": hot_takes.settings_config(),
         "whod_win_settings": whod_win.settings_config(),
         "safe_bet_settings": safe_bet.settings_config(),
+        "plot_points_settings": plot_points.settings_config(),
         "popout_layout": state.popout.layout if state.popout.layout is not None else [],
         "metadata_last_updated": state.update_timestamps.metadata_last_updated,
         "censors_last_updated": state.update_timestamps.censors_last_updated,
@@ -376,6 +380,7 @@ def load_config():
             hot_takes.load_settings(config.get("hot_takes_settings"))
             whod_win.load_settings(config.get("whod_win_settings"))
             safe_bet.load_settings(config.get("safe_bet_settings"))
+            plot_points.load_settings(config.get("plot_points_settings"))
             _loaded_playlist = copy.deepcopy(playlist_ops.BLANK_PLAYLIST)
             _saved_playlist = config.get("playlist")
             if isinstance(_saved_playlist, dict):
@@ -425,11 +430,13 @@ def load_config():
                 state.playback.bonus_settings.update(copy.deepcopy(presets.saved_bonus_settings[presets.selected_bonus_settings]))
 
             state.config.inverted_colors = config.get("inverted_colors", False)
-            # mpv players do not need per-load recreation
-            try:
-                audio_toggles.set_volume(state.controls.volume_level)
-            except Exception:
-                log_exception("load_config: failed to apply saved volume level")
+            # mpv players do not need per-load recreation. At launch there is no player yet: startup applies the
+            # volume a moment after the window is up.
+            if state.widgets.player is not None:
+                try:
+                    audio_toggles.set_volume(state.controls.volume_level)
+                except Exception:
+                    log_exception("load_config: failed to apply saved volume level")
             if presets.selected_light_mode_settings and presets.selected_light_mode_settings in presets.saved_lightning_mode_settings:
                 # A named template is selected — load it (overrides the inline saved settings)
                 state.playback.lightning_mode_settings.clear()

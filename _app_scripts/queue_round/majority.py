@@ -11,7 +11,7 @@ from core.app_logging import log_exception
 from core.game_state import state
 from _app_scripts.file.web_server import web_server
 from _app_scripts.queue_round import majority_prompts, majority_search, party_session
-from _app_scripts.queue_round.majority_game import OFFERS, TITLE, Game, Settings
+from _app_scripts.queue_round.majority_game import OFFERS, REVEAL_LEAD, TITLE, Game, Settings
 from _app_scripts.queue_round.majority_stage import Stage
 from _app_scripts.queue_round.party_session import PartyMode, PartySession
 
@@ -106,6 +106,21 @@ class Session(PartySession):
     def _info_card(self, view):
         return view.get("playing") if view["phase"] == "result" else None     # the biggest group's anime
 
+    def _clip_card(self, view):
+        groups = view["groups"]
+        if view["phase"] == "reveal":
+            elapsed = view.get("scene_elapsed", 0) - REVEAL_LEAD
+            if elapsed < 0:
+                return None
+            # Each group becomes eligible as its cover appears.
+            groups = groups[:int(elapsed / view["group_step"]) + 1]
+        elif view["phase"] not in ("result", "recap"):
+            return None
+        cards = [group["anime"]["id"] for group in reversed(groups)]
+        if view["phase"] in ("result", "recap") and view["ban"]:
+            cards.append(view["ban"]["id"])
+        return self._first_theme([view.get("playing"), *cards])
+
     def _preload_cards(self):
         return self.game.round_cards()      # covers load as answers come in, ready for the reveal
 
@@ -113,17 +128,19 @@ class Session(PartySession):
 POINTS = "Points:"
 MODE = PartyMode(
     key="majority", title=TITLE, settings=Settings,
-    version=2, old_defaults={"ban": {1: False}},        # 2: the banned answer went on by default
+    version=3,      # 2: the banned answer went on by default; 3: choosing the prompt went from 30 seconds to 45
+    old_defaults={"ban": {1: False}, "pick": {1: 30, 2: 30}},   # by the version they were saved with
     labels={"pick": "Pick or write a prompt (seconds)", "answer": "Name an anime (seconds)",
             "result": "Show the biggest group, with its theme (seconds)",
             "host_picks": "The host picks every prompt",
+            "reroll": "Re-roll: the picker can swap all three prompts for new ones, once a round",
             "ban": "Banned answer: another player secretly bans an anime (5+ players)",
             "rounds": "Rounds per game (0 for no limit)", "target": "Target score (0 for none)",
             "tiebreak": "Tie for the lead: play on until someone's ahead",
             "majority": f"{POINTS} each player in the biggest group",
             "banner": f"{POINTS} the banner, for each player who names the banned anime",
             "banner_most": f"{POINTS} the most the banner can get in a round"},
-    limits={"pick": (10, 300), "answer": (10, 300), "result": (2, 60), "host_picks": (0, 1), "ban": (0, 1),
+    limits={"pick": (10, 300), "answer": (10, 300), "result": (2, 60), "host_picks": (0, 1), "reroll": (0, 1), "ban": (0, 1),
             "rounds": (0, 999), "target": (0, 999), "tiebreak": (0, 1), "majority": (0, 10), "banner": (0, 10),
             "banner_most": (0, 20)},
     build_deck=_build_deck, deck_args=lambda: (_played_here(),),

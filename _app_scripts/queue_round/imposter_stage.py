@@ -79,6 +79,7 @@ def info_text(view, join_url=""):
 class Stage(GridStage):
     HEADER, INFO, TURN = HEADER, INFO, TURN
     RULES = RULES
+    SOUNDS = ("clue", "accuse", "caught", "cleared", "sneaky", "right")
 
     def header_text(self, view):
         return header_text(view)
@@ -206,6 +207,7 @@ class Stage(GridStage):
         if phase == "reveal" and spotlight:
             player = next((p for p in players if p["name"] == spotlight), None)
             if player is not None:
+                self.frame_sound = ("clue", 0)      # each clue is its own scene
                 if since < settle_at:
                     self._center_panel(canvas, view, layout, [("chip", spotlight), (player["clue"] or "", None, 1.6)],
                                        appear=since / ZOOM_IN)
@@ -224,6 +226,9 @@ class Stage(GridStage):
         quiet = _mid_ink()      # the smaller lines under a message
         if phase == "verdict" and stage in ("accuse", "verdict"):
             accused, imposter_name = view.get("accused"), view.get("imposter")
+            # A drum roll under "NAME is…", then the verdict: caught, the wrong player, or nobody accused at all.
+            self.frame_sound = ("accuse" if stage == "accuse" else "caught" if view.get("caught")
+                                else "cleared" if accused else "sneaky", 0)
             if stage == "accuse":
                 lines = ([("chip", accused), ("is…", None, 1)] if accused
                          else [("THE VOTE IS TIED" if view.get("votes") else "NO VOTES", None, 1),
@@ -246,6 +251,9 @@ class Stage(GridStage):
             outcome = {"guessed": ("guessed it!", None), "caught": ("guessed wrong", None),
                        "escaped": ("got away", IMPOSTER_RED), "unseen": ("got away without a vote", IMPOSTER_RED)}
             text, color = outcome.get(view.get("outcome"), ("", None))
+            # The last guess: the Imposter getting it sneaks the win, missing it is the crew's. Getting away
+            # already had its sound at the verdict.
+            self.frame_sound = {"guessed": ("sneaky", 0), "caught": ("right", 0)}.get(view.get("outcome"))
             self._center_panel(canvas, view, layout, [("chip", view.get("imposter") or "?"), (text, color, 1),
                                                        (f"It was {secret['title']}" if secret else "", quiet, .55)])
 

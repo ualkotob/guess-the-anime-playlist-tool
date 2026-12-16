@@ -247,6 +247,8 @@ def _outlined_text(draw, xy, text, font, fill, anchor="mm"):
 
 class Stage(PartyStage):
     HEADER, INFO, TURN = HEADER, INFO, TURN
+    CLOCKED_PHASES = ("reveal", "result")
+    SOUNDS = ("result",)
 
     def __init__(self, player):
         super().__init__(player)
@@ -267,6 +269,14 @@ class Stage(PartyStage):
 
     def info_text(self, view):
         return info_text(view, self.join_url, self.now - self.scene_start)
+
+    def turn_text(self, view):
+        if matchup := view.get("matchup"):
+            prefix = "TIEBREAK · " if view.get("tiebreak") else ""
+            return f"{prefix}MATCHUP {matchup['number']}"
+        if view["phase"] == "recap":
+            return f"ROUND {view['round']}"
+        return super().turn_text(view)
 
     def _scene(self, view):
         return view["turn"], view["phase"], view["role_revision"]
@@ -644,6 +654,8 @@ class Stage(PartyStage):
         elif result:
             self._draw_result_bar(canvas, layout["bar"], names, result, since)
             if since >= BEAT + SLAM:
+                if since < RESULT_DONE:
+                    self.frame_sound = ("result", 0)
                 self._draw_voters(canvas, result, alpha=_clamp((since - BEAT - SLAM) / .3))
         if phase == "reveal":
             self._show(canvas, view, layout, since)

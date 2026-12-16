@@ -83,6 +83,13 @@ HTML = r"""<!DOCTYPE html>
       color: #555; font-size: 0.78em; cursor: pointer; padding: 0 2px;
     }
     #history-btn:hover { color: #888; }
+    /* ── Player link button (host only, beside history): copies the link players join at ── */
+    #player-link-btn {
+      pointer-events: auto;
+      background: transparent; border: none;
+      color: #555; font-size: 0.78em; cursor: pointer; padding: 0 2px; margin-left: 12px;
+    }
+    #player-link-btn:hover { color: #888; }
     /* ── History modal ── */
     #history-overlay {
       display: none; position: fixed; inset: 0;
@@ -2637,6 +2644,7 @@ HTML = r"""<!DOCTYPE html>
   <div id="timer-bar"><div id="timer-player"></div><div id="timer-display" style="display:none">0</div><div id="timer-title"><span class="tt-desktop">Guess The Anime</span><span class="tt-mobile">GUESS<br>THE ANIME</span></div></div>
   <div id="top-bar">
     <button id="history-btn" onclick="_openHistory()" style="display:none">&#8635; SESSION HISTORY</button>
+    <button id="player-link-btn" onclick="_copyPlayerLink()" style="display:none">&#128279; PLAYER LINK</button>
     <div id="player-label" title="Click to change name">
       <span id="player-label-text" onclick="changeName()"></span>
       <span id="player-label-swatch" class="pl-swatch-empty" onclick="_openColorPicker(playerName)" title="Set your highlight color"></span>
@@ -3470,7 +3478,7 @@ HTML = r"""<!DOCTYPE html>
             <hr class="vol-sep">
             <div id="ctrl-bgm-row" class="vol-row">
               <span class="vol-hd" id="ctrl-bgm-label-hd">BGM</span>
-              <input id="ctrl-bgm-slider" class="vol-slider" type="range" min="0" max="200" value="100"
+              <input id="ctrl-bgm-slider" class="vol-slider" type="range" min="0" max="150" value="100"
                      oninput="_ctrlBgmChange(this.value)">
               <button class="vol-step-btn" onclick="_ctrlBgmStep(-1)" oncontextmenu="_ctrlBgmStep(-1,1);return false;">&#x2212;</button>
               <button class="vol-step-btn" onclick="_ctrlBgmStep(1)" oncontextmenu="_ctrlBgmStep(1,1);return false;">+</button>
@@ -3756,6 +3764,7 @@ HTML = r"""<!DOCTYPE html>
       // Ensure host-only UI is closed and state reset
       _isHost = false;
       _renderVoteSkip();
+      _setPlayerLink(_playerLink);
       try {
         // Hide host-specific controls/panels but keep metadata/info visible
         const ht = document.getElementById('host-toggle'); if (ht) ht.style.display = 'none';
@@ -4881,9 +4890,39 @@ HTML = r"""<!DOCTYPE html>
       if (drumHandle && drumHandle.markScoreTaken) drumHandle.markScoreTaken(s);
     });
 
+    // The server sends the players' join link when host access is granted.
+    let _playerLink = '';
+    function _setPlayerLink(url) {
+      _playerLink = url || '';
+      const btn = document.getElementById('player-link-btn');
+      if (!btn) return;
+      btn.style.display = _isHost && _playerLink ? 'block' : 'none';
+      btn.title = _playerLink ? 'Copy the link players open to join: ' + _playerLink : '';
+    }
+    function _copyPlayerLink() {
+      const link = _playerLink;
+      if (!link) return;
+      const copied = () => _showToast('Player link copied: ' + link);
+      const fallback = () => {
+        const area = document.createElement('textarea');
+        area.value = link;
+        area.setAttribute('readonly', '');
+        area.style.position = 'fixed';
+        area.style.opacity = '0';
+        document.body.appendChild(area);
+        area.select();
+        let ok = false;
+        try { ok = document.execCommand('copy'); } catch (e) {}
+        area.remove();
+        if (ok) copied(); else window.prompt('Player link', link);
+      };
+      if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(link).then(copied, fallback);
+      else fallback();
+    }
     socket.on('host_granted', data => {
       console.log('[GTA] host_granted received');
       _isHost = true;
+      _setPlayerLink(data.player_link);
       _renderVoteSkip();
       document.getElementById('host-toggle').style.display = 'block';
       try {
@@ -8721,13 +8760,13 @@ HTML = r"""<!DOCTYPE html>
 
     // The party games, alphabetical: tap one to queue it (or, if it's the queued one, to unqueue it).
     const _CTRL_PARTY_GAMES = [
-      { key: 'crossover',    label: 'Crossover' },
       { key: 'fake_title',   label: 'Fake Title' },
       { key: 'fan_art',      label: 'Fan Art' },
       { key: 'hot_takes',    label: 'Hot Takes' },
       { key: 'higher_lower', label: 'Higher or Lower' },
       { key: 'imposter',     label: 'Imposter' },
       { key: 'majority',     label: 'Majority' },
+      { key: 'plot_points',  label: 'Plot Points' },
       { key: 'safe_bet',     label: 'Safe Bet' },
       { key: 'storyteller',  label: 'Storyteller' },
       { key: 'timeline',     label: 'Timeline' },
@@ -10282,21 +10321,20 @@ HTML = r"""<!DOCTYPE html>
         'lt':      !!data.light_mode,
         'lt_stop': !!(data.light_mode || data.yt_queued || data.fl_queued || data.search_queued || data.fl_active ||
                       data.storyteller_queued || data.storyteller_active || data.timeline_queued || data.timeline_active ||
-                      data.imposter_queued || data.imposter_active || data.crossover_queued || data.crossover_active ||
+                      data.imposter_queued || data.imposter_active ||
                       data.higher_lower_queued || data.higher_lower_active || data.majority_queued || data.majority_active ||
                       data.fake_title_queued || data.fake_title_active || data.fan_art_queued || data.fan_art_active ||
                       data.hot_takes_queued || data.hot_takes_active || data.whod_win_queued || data.whod_win_active ||
-                      data.safe_bet_queued || data.safe_bet_active),
+                      data.safe_bet_queued || data.safe_bet_active || data.plot_points_queued || data.plot_points_active),
         'lt_dice': data.light_mode === 'variety',
         'yt':      !!data.yt_queued,
         'fl':      !!data.fl_queued,
-        'party': ['crossover', 'fake_title', 'fan_art', 'higher_lower', 'hot_takes', 'imposter', 'majority', 'safe_bet',
-                  'storyteller', 'timeline', 'whod_win'].some(
+        'party': ['fake_title', 'fan_art', 'higher_lower', 'hot_takes', 'imposter', 'majority', 'plot_points',
+                  'safe_bet', 'storyteller', 'timeline', 'whod_win'].some(
           key => data[key + '_queued'] || data[key + '_active']),
         'storyteller': !!data.storyteller_queued,
         'timeline': !!data.timeline_queued,
         'imposter': !!data.imposter_queued,
-        'crossover': !!data.crossover_queued,
         'higher_lower': !!data.higher_lower_queued,
         'majority': !!data.majority_queued,
         'search':  !!data.search_queued,
@@ -10483,7 +10521,6 @@ HTML = r"""<!DOCTYPE html>
       'storyteller':  { classes: 'ctrl-toggle-btn ctrl-sect-queue',           html: 'Storyteller', title: 'Queue or unqueue Storyteller' },
       'timeline':     { classes: 'ctrl-toggle-btn ctrl-sect-queue',           html: 'Timeline', title: 'Queue or unqueue Timeline' },
       'imposter':     { classes: 'ctrl-toggle-btn ctrl-sect-queue',           html: 'Imposter', title: 'Queue or unqueue Imposter' },
-      'crossover':    { classes: 'ctrl-toggle-btn ctrl-sect-queue',           html: 'Crossover', title: 'Queue or unqueue Crossover' },
       'higher_lower': { classes: 'ctrl-toggle-btn ctrl-sect-queue',           html: 'Higher/Lower', title: 'Queue or unqueue Higher or Lower' },
       'majority':     { classes: 'ctrl-toggle-btn ctrl-sect-queue',           html: 'Majority', title: 'Queue or unqueue Majority' },
       'search':       { classes: 'ctrl-toggle-btn ctrl-sect-queue',           html: '&#x1F50D;', title: 'Search themes' },
@@ -10500,7 +10537,7 @@ HTML = r"""<!DOCTYPE html>
       'bonus_studio': { classes: 'ctrl-sect-bonus',                           html: 'Studio',    title: 'Guess the studio that made this anime' },
       'bonus_artist': { classes: 'ctrl-sect-bonus',                           html: 'Artist',    title: 'Guess the artist who performed the theme' },
       'bonus_song':   { classes: 'ctrl-sect-bonus',                           html: 'Song',      title: 'Guess the name of the song' },
-      'bonus_chars':  { classes: 'ctrl-sect-bonus',                           html: 'Characters', title: 'Identify 2 characters from this anime out of 6 shown' },
+      'bonus_chars':  { classes: 'ctrl-sect-bonus',                           html: 'Characters', title: 'Pick the characters from this anime out of 6 shown' },
       'bonus_buzzer': { classes: 'ctrl-sect-bonus',                           html: 'Buzzer',    title: 'Open a buzzer-only web bonus round' },
       'buzz_lock':    { classes: 'ctrl-toggle-btn ctrl-sect-bonus',           html: 'Bz Lock', title: 'Toggle buzzer lock' },
       'buzz_reset':   { classes: 'ctrl-sect-bonus',                           html: 'Bz Reset', title: 'Reset buzzer order' },
@@ -10568,7 +10605,6 @@ HTML = r"""<!DOCTYPE html>
       'storyteller':  () => { _ctrlCloseExtrasPopup(); socket.emit('host_action',{action:'toggle_storyteller'}); },
       'timeline':     () => { _ctrlCloseExtrasPopup(); socket.emit('host_action',{action:'toggle_timeline'}); },
       'imposter':     () => { _ctrlCloseExtrasPopup(); socket.emit('host_action',{action:'toggle_imposter'}); },
-      'crossover':    () => { _ctrlCloseExtrasPopup(); socket.emit('host_action',{action:'toggle_crossover'}); },
       'higher_lower': () => { _ctrlCloseExtrasPopup(); socket.emit('host_action',{action:'toggle_higher_lower'}); },
       'majority':     () => { _ctrlCloseExtrasPopup(); socket.emit('host_action',{action:'toggle_majority'}); },
       'search':       () => { _ctrlCloseExtrasPopup(); _ctrlToggleSearchRow(); },
@@ -11193,7 +11229,7 @@ HTML = r"""<!DOCTYPE html>
       socket.emit('host_action', { action: 'set_bzz_modifier', modifier: _ctrlBzzPct / 100 });
     }
 
-    let _ctrlBgmPct = 100; // BGM modifier as percentage (0-200)
+    let _ctrlBgmPct = 100; // BGM modifier as percentage (0-150, the most the app takes)
     function _ctrlBgmRender() {
       const sl = document.getElementById('ctrl-bgm-slider');
       const lb = document.getElementById('ctrl-bgm-label');
@@ -11201,13 +11237,13 @@ HTML = r"""<!DOCTYPE html>
       if (lb) lb.textContent = _ctrlBgmPct + '%';
     }
     function _ctrlBgmChange(val) {
-      _ctrlBgmPct = Math.max(0, Math.min(200, Math.round(parseFloat(val) || 0)));
+      _ctrlBgmPct = Math.max(0, Math.min(150, Math.round(parseFloat(val) || 0)));
       const lb = document.getElementById('ctrl-bgm-label');
       if (lb) lb.textContent = _ctrlBgmPct + '%';
       socket.emit('host_action', { action: 'set_bgm_modifier', modifier: _ctrlBgmPct / 100 });
     }
     function _ctrlBgmStep(dir, step) {
-      _ctrlBgmPct = step ? Math.max(0, Math.min(200, _ctrlBgmPct + dir * step)) : _snap5(_ctrlBgmPct, dir, 0, 200);
+      _ctrlBgmPct = step ? Math.max(0, Math.min(150, _ctrlBgmPct + dir * step)) : _snap5(_ctrlBgmPct, dir, 0, 150);
       _ctrlBgmRender();
       socket.emit('host_action', { action: 'set_bgm_modifier', modifier: _ctrlBgmPct / 100 });
     }

@@ -30,7 +30,7 @@ _MOST_PLAYED_MIN_THEMES = 3
 PARTY_GAMES = {"storyteller": "Storyteller", "timeline": "Timeline", "imposter": "Imposter", "crossover": "Crossover",
                "higher_lower": "Higher or Lower", "majority": "Majority", "fake_title": "Fake Title",
                "fan_art": "Fan Art", "hot_takes": "Hot Takes",
-               "whod_win": "Who'd Win?", "safe_bet": "Safe Bet"}
+               "whod_win": "Who'd Win?", "safe_bet": "Safe Bet", "plot_points": "Plot Points"}
 
 
 # ---------------------------------------------------------------------------
@@ -661,6 +661,20 @@ def generate_text_from_session_data(data=None):
         elif entry_type == "safe_bet_end":
             standings = ", ".join(f"{row.get('name')} {row.get('score')}" for row in entry.get("standings", []))
             session_string = f"{session_string} [SAFE BET END] {standings or 'no players'}"
+        elif entry_type == "plot_points_start":
+            players = entry.get("players", [])
+            session_string = f"{session_string} [PLOT POINTS START] {len(players)} players: {', '.join(players)}"
+        elif entry_type == "plot_points_turn":
+            picks = "; ".join(f"{name}: {' + '.join(words)}" for name, words in entry.get("picks", {}).items()) or "none"
+            points = ", ".join(f"{name} +{pts}" for name, pts in entry.get("points", {}).items() if pts) or "none"
+            session_string = (
+                f"{session_string} [PLOT POINTS #{entry.get('turn')}] {entry.get('giver')}: "
+                f"{entry.get('anime', {}).get('title')} → {' + '.join(entry.get('words', []))} | Picks: {picks} | "
+                f"Points: {points}"
+            )
+        elif entry_type == "plot_points_end":
+            standings = ", ".join(f"{row.get('name')} {row.get('score')}" for row in entry.get("standings", []))
+            session_string = f"{session_string} [PLOT POINTS END] {standings or 'no players'}"
         elif entry_type == "timeline_end":
             standings = ", ".join(f"{row.get('name')} {row.get('score')}" for row in entry.get("standings", []))
             session_string = f"{session_string} [TIMELINE END] {standings or 'no players'}"

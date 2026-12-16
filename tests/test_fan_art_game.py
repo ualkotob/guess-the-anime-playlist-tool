@@ -636,3 +636,24 @@ def test_the_hint_keeps_its_gaps_between_words_on_the_tv():
     title = spaced(hint_text("That Time I Got Reincarnated as a Slime", set()))
     assert (osd_text._fit_floating_text(title, 1920, 1080, 80, .7, False)[0]
             == osd_text._fit_floating_text(title.replace("\\h", " "), 1920, 1080, 80, .7, False)[0])
+
+
+def test_the_artist_can_reroll_once_a_round_for_anime_from_other_franchises():
+    game, _ = make_game(players=3)
+    old = list(game.offers)
+    old_franchises = set().union(*(game.cards[offer].franchises for offer in old))
+    assert game.view(1, "seat0")["can_reroll"] and not game.view(1, "seat1")["can_reroll"]
+    assert act(game, "seat0", 2, choice="reroll", deal=0)
+    assert game.offers and not set(game.offers) & set(old)
+    assert not set().union(*(game.cards[offer].franchises for offer in game.offers)) & old_franchises
+    assert not game.view(2, "seat0")["can_reroll"] and not act(game, "seat0", 2, choice="reroll")
+    assert not act(game, "seat0", 2, choice="0", deal=0)            # tapped on the old ones: doesn't land
+    assert act(game, "seat0", 2, choice="0", deal=1) and game.card == game.offers[0]
+
+
+def test_a_late_reroll_leaves_time_to_choose_and_it_can_be_turned_off():
+    game, _ = make_game()
+    assert act(game, "seat0", 18, choice="reroll")
+    assert game.remaining(18) == 10
+    game, _ = make_game(reroll=False)
+    assert not game.view(1, "seat0")["can_reroll"] and not act(game, "seat0", choice="reroll")

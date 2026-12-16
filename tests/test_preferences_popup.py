@@ -56,6 +56,12 @@ def test_host_password_is_visible_without_tunnels(preferences):
     assert "Auto-start Web Server:" not in labels
 
 
+def test_web_server_settings_offer_configured_tunnels_without_a_selector(preferences):
+    labels = {widget["text"] for widget in _widgets(preferences) if isinstance(widget, tk.Label)}
+    assert {"Auto-start Web Server:", "Ngrok Domain:", "Cloudflare Tunnel Token:", "Cloudflare Public URL:"} <= labels
+    assert "Web Server Tunnel:" not in labels
+
+
 def test_source_choices_enable_download_exception_only_for_only_modes(preferences):
     widgets = list(_widgets(preferences))
     source = next(widget for widget in widgets if isinstance(widget, ttk.Combobox)

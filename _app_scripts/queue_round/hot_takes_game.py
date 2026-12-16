@@ -528,7 +528,8 @@ class Game(PartyGame):
                 self._set_phase("vote", now, setting="vote")
                 self._hurry(now)
             return
-        self.current, self.sides, self.votes, self.outcome = None, [], {}, None
+        # Keep the last matchup's index so its theme carries through the round scores.
+        self.sides, self.votes, self.outcome = [], {}, None
         self.rounds += 1
         self._set_phase("recap", now, RECAP_SECONDS)
 
@@ -652,7 +653,7 @@ class Game(PartyGame):
             "matchup": self._matchup_view(key, name),
             # The matchup's anime, whose theme plays under it.
             "playing": (self.prompts[self.order[self.current]]["card"]
-                        if phase in ("vote", "result") and self.current is not None else None),
+                        if phase in ("vote", "result", "recap") and self.current is not None else None),
             "writers": len(writers),
             "done": len(done),
             "countdown": self.countdown_on,

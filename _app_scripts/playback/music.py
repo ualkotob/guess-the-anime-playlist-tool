@@ -1,8 +1,8 @@
 """Background music for lightning rounds.
 
 Loads `./music/*.{mp3,wav,ogg}` into a shuffled playlist, picks the next track
-with a configurable recent-track cooldown, and pumps pygame.mixer.music for
-play/pause/random-start. The visual "Now Playing" floating label is rendered
+with a configurable recent-track cooldown, and drives the music player
+(bgm_player: its own mpv, evened out per track) for play/pause/random-start. The visual "Now Playing" floating label is rendered
 via the injected ``set_floating_text`` (a main-resident overlay primitive).
 
 State owned here (read reassigned scalars through this module, never cache):
@@ -25,12 +25,13 @@ from tinytag import TinyTag
 from core.game_state import state
 from _app_scripts.queue_round.lightning_rounds import frame_round, peek_dispatch, lightning_settings
 from _app_scripts.toggles import audio_toggles
+from _app_scripts.playback import bgm_player, music_loudness
 import _app_scripts.playback.osd_text as osd_text
 
 
 # ---------------------------------------------------------------------------
-# Module init — ensure the music folder exists and the mixer is up before
-# play_background_music tries to touch pygame.mixer.music.
+# Module init — ensure the music folder exists, and the pygame mixer is up for
+# the sound effects (the music itself plays through bgm_player).
 # ---------------------------------------------------------------------------
 # When frozen by PyInstaller (--onefile), __file__ points into a temp extraction
 # dir (_MEIPASS) that gets wiped, so the music folder would resolve to the wrong
@@ -68,6 +69,17 @@ def load_music_files():
         music_files.extend(os.path.join(_MUSIC_DIR, f) for f in os.listdir(_MUSIC_DIR) if f.endswith(valid_music_ext))
         random.shuffle(music_files)
         current_music_index = 0
+        # Each track's loudness, so they all play at one level: measured once, in the background.
+        music_loudness.use_folder(_MUSIC_DIR)
+        music_loudness.sweep(list(music_files))
+
+
+def measure_tracks():
+    """At startup: measure the loudness of any tracks not measured yet, in the background."""
+    if music_files:
+        music_loudness.sweep(list(music_files))
+    else:
+        load_music_files()
 
 
 def get_repeat_protection_count(total_tracks):
@@ -142,6 +154,7 @@ def next_background_track():
             current_music_index = (original_index + 1) % total_tracks
 
         music_changed = True
+        music_loudness.request(music_files[current_music_index], urgent=True)   # ready before it plays
 
 
 # ---------------------------------------------------------------------------
@@ -180,17 +193,16 @@ def play_background_music(toggle, *, show_title=False):
 
     if music_loaded and not music_changed:
         if toggle and not disable_video_audio:
-            pygame.mixer.music.unpause()
+            bgm_player.resume()
             now_playing_background_music(music_files[current_music_index], show_title=show_title)
         else:
-            pygame.mixer.music.pause()
+            bgm_player.pause()
             now_playing_background_music()
     else:
         if toggle:
             music_loaded = True
             track_path = music_files[current_music_index]
-            pygame.mixer.music.load(track_path)
-
+            start = 0.0
             if lightning_mode_settings.get("_misc_settings", {}).get("background_music", {}).get("random_start", False):
                 try:
                     # Get track duration using tinytag
@@ -200,15 +212,10 @@ def play_background_music(toggle, *, show_title=False):
                     # Start at random position (leave 10 seconds at end to avoid abrupt restart)
                     play_length = lightning_settings.LIGHT_ROUND_LENGTH_DEFAULT * 2 * lightning_mode_settings["_misc_settings"]["background_music"]["rounds_per_track"]
                     if duration > play_length:
-                        max_start = duration - play_length
-                        random_start_pos = random.uniform(0, max_start)
-                        pygame.mixer.music.play(-1, start=random_start_pos)  # -1 loops indefinitely
-                    else:
-                        pygame.mixer.music.play(-1)  # -1 loops indefinitely
+                        start = random.uniform(0, duration - play_length)
                 except Exception:
-                    pygame.mixer.music.play(-1)  # -1 loops indefinitely
-            else:
-                pygame.mixer.music.play(-1)  # -1 loops indefinitely
+                    start = 0.0
+            bgm_player.play(track_path, start)  # loops indefinitely
 
             audio_toggles.set_volume(volume_level)
             music_changed = False

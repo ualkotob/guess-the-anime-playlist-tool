@@ -4,9 +4,10 @@ Players open the public URL on any device and submit answers in real time.
 The host's Python app polls get_answers() to print/display submitted answers.
 
 Quick start:
-  1. Set WEB_SERVER_ENABLED = True and NGROK_DOMAIN in config.
-  2. Run the app normally — the server and ngrok start automatically.
-  3. Players visit your ngrok URL, enter their name, and submit answers.
+  1. Start the web server from the File menu (WEB_SERVER_ENABLED starts it with the app).
+  2. Configure a named Cloudflare tunnel or ngrok domain for public access. With neither configured,
+     players can join on the same network.
+  3. Players open the link, enter their name, and submit answers.
 """
 
 import gzip
@@ -73,8 +74,7 @@ if FLASK_AVAILABLE:
 # Tunnel availability (resolved at import time in web_tunnels)
 # ---------------------------------------------------------------------------
 from _app_scripts.file.web_server import web_tunnels
-# Re-export availability flags: external modules read web_server.NGROK_AVAILABLE
-# / web_server.CLOUDFLARED_AVAILABLE to gate tunnel menu/settings entries.
+
 NGROK_AVAILABLE = web_tunnels.NGROK_AVAILABLE
 CLOUDFLARED_AVAILABLE = web_tunnels.CLOUDFLARED_AVAILABLE
 
@@ -185,7 +185,7 @@ public_url = None          # Readable from main app after start()
 
 
 def get_url():
-    """Return the current browser URL, or an empty string while stopped."""
+    """Return the current browser URL, or an empty string while the server is stopped."""
     listener = _server_listener
     if listener is None:
         return ""
@@ -1697,6 +1697,11 @@ def is_local_running():
     return listener is not None and listener.host == '127.0.0.1'
 
 
+def player_link():
+    """Return the join address for a server open to players."""
+    return get_url() if is_running() and not is_local_running() else ""
+
+
 def party_connections():
     return {sid: (key, name) for sid, key in _party_connections.copy().items()
             if (name := _connected_players.get(sid))
@@ -1835,9 +1840,11 @@ def _build_app(*, local_only=False, using_ngrok=False):
         from _app_scripts.file.web_server.hot_takes_html import HTML as hot_takes_html
         from _app_scripts.file.web_server.whod_win_html import HTML as whod_win_html
         from _app_scripts.file.web_server.safe_bet_html import HTML as safe_bet_html
+        from _app_scripts.file.web_server.plot_points_html import HTML as plot_points_html
         # The shared party-game code first: each game's panel registers with it.
         panels = (party_html + storyteller_html + timeline_html + imposter_html + crossover_html + higher_lower_html
-                  + majority_html + fake_title_html + fan_art_html + hot_takes_html + whod_win_html + safe_bet_html)
+                  + majority_html + fake_title_html + fan_art_html + hot_takes_html + whod_win_html + safe_bet_html
+                  + plot_points_html)
         return render_template_string(_HTML.replace('</body>', panels + '</body>', 1))
 
     @_app.route('/')
@@ -2040,17 +2047,18 @@ def _build_app(*, local_only=False, using_ngrok=False):
             return False
         # Only these fields go through, so a player can't pass for one of the host's sit-out requests.
         # phase is required; a card and clue (Storyteller), a gap on the timeline (Timeline), a choice
-        # (Higher or Lower) or stars (a review in Hot Takes) as the game needs.
+        # (Higher or Lower) or stars (a review in Hot Takes) as the game needs, and the deal a choice was made
+        # on (a re-roll swaps the choices).
         texts = (('phase', 12), ('card', 64), ('clue', 160), ('choice', 12), ('action_id', 32))
         if not isinstance(data.get('phase'), str) or any(
                 field in data and (not isinstance(data[field], str) or len(data[field]) > limit)
                 for field, limit in texts):
             return False
         if any(field in data and (type(data[field]) is not int or not 0 <= data[field] <= 100000)
-               for field in ('turn', 'gap', 'stars', 'seat', 'role_revision')):
+               for field in ('turn', 'gap', 'stars', 'seat', 'role_revision', 'deal')):
             return False
         data = {field: data[field] for field in ('game', 'turn', 'phase', 'card', 'clue', 'choice', 'gap', 'stars',
-                                                 'seat', 'action_id', 'role_revision') if field in data}
+                                                 'seat', 'action_id', 'role_revision', 'deal') if field in data}
         try:
             _party_actions.put_nowait((request.sid, data, time.monotonic()))
         except queue.Full:
@@ -2231,7 +2239,7 @@ def _build_app(*, local_only=False, using_ngrok=False):
                 _playback_watchers.discard(_req.sid)
             else:
                 _playback_watchers.add(_req.sid)
-            emit('host_granted', {'answers': list(_submitted_answers)})
+            emit('host_granted', {'answers': list(_submitted_answers), 'player_link': player_link()})
             if _current_metadata:
                 emit('metadata_update', _current_metadata)
             if _playback_state:

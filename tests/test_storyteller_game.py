@@ -524,9 +524,10 @@ def test_each_turn_fades_to_a_new_background_track_in_the_shared_history(monkeyp
     from _app_scripts.queue_round import storyteller
     from _app_scripts.toggles import audio_toggles
 
-    mixer = SimpleNamespace(loaded=[], load=lambda path: mixer.loaded.append(path), play=lambda *_a, **_k: None,
-                            pause=lambda: None, unpause=lambda: None, set_volume=lambda _v: None)
-    monkeypatch.setattr(music.pygame.mixer, "music", mixer)
+    mixer = SimpleNamespace(loaded=[], play=lambda path, _start=0.0: mixer.loaded.append(path), pause=lambda: None,
+                            resume=lambda: None, set_fade=lambda _level: None)
+    for name in ("play", "pause", "resume", "set_fade"):
+        monkeypatch.setattr(music.bgm_player, name, getattr(mixer, name))
     monkeypatch.setattr(music, "now_playing_background_music", lambda *_a, **_k: None)
     monkeypatch.setattr(audio_toggles, "set_volume", lambda *_a: None)
     monkeypatch.setattr(music, "music_files", [f"music/track{i}.mp3" for i in range(4)])

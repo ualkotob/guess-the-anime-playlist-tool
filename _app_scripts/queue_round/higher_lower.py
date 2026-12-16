@@ -60,6 +60,13 @@ class Session(PartySession):
         # Only an anime whose number is out: the popup shows its score and members.
         return view.get("playing") if view["phase"] in ("guess", "reveal") else None
 
+    def _clip_card(self, view):
+        if view["phase"] == "guess":
+            return self._first_theme((self.game.anchor, self.game.challenger))
+        if view["phase"] in ("reveal", "recap"):
+            return self._first_theme((self.game.challenger, self.game.anchor))
+        return None
+
     def _preload_cards(self):
         game = self.game
         return [game.card_view(card, shown=False)

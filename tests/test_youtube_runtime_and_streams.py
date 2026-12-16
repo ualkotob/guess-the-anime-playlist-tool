@@ -1,3 +1,7 @@
+from unittest.mock import Mock
+
+import pytest
+
 from _app_scripts.playback.media_player import MediaPlayer
 from _app_scripts.playback import streaming
 from _app_scripts.queue_round.youtube import youtube_control
@@ -200,3 +204,68 @@ def test_failed_stream_fallback_restores_theme_and_evicts_direct_url(monkeypatch
     assert streaming.get_stream_wall_start() is None
     assert streaming.state.controls.video_stopped is False
     assert source_url not in youtube_control._cached_streams
+
+
+@pytest.fixture
+def cached_ost(monkeypatch, tmp_path):
+    clip_url = "https://www.youtube.com/watch?v=abcdefghijk"
+    clue = tmp_path / "abcdefghijk.mp4"
+    theme = tmp_path / "テーマ, opening.webm"
+    clue.touch()
+    theme.touch()
+    round_data = {"type": "ost", "clip_start_time": 10, "start_time": 47.5}
+    monkeypatch.setattr(youtube_control, "YOUTUBE_CACHE_FOLDER", str(tmp_path))
+    monkeypatch.setattr(youtube_control, "_cached_streams", {
+        clip_url: (str(clue), 120, "Clue", "Artist"),
+    })
+    player = Mock()
+    monkeypatch.setattr(streaming.state.widgets, "player", player)
+    monkeypatch.setattr(streaming.state.playback, "previous_media", str(theme))
+    monkeypatch.setattr(streaming.state.playback, "currently_playing", {"filename": theme.name})
+    monkeypatch.setattr(streaming.state.lightning, "fixed_current_round", round_data)
+    monkeypatch.setattr(streaming.state.lightning, "light_round_length", 15)
+    monkeypatch.setattr(streaming, "currently_streaming", None)
+    monkeypatch.setattr(streaming, "last_streamed", None)
+    monkeypatch.setattr(streaming, "_stream_theme_path", None)
+    monkeypatch.setattr(streaming, "_stream_wall_start", None)
+    monkeypatch.setattr(streaming, "_ost_timeline", None)
+    return player, clip_url, clue, theme
+
+
+@pytest.mark.parametrize(("position", "seek_expected"), [(15005, False), (7500, True)])
+def test_cached_ost_reveals_theme_without_loading_another_file(cached_ost, position, seek_expected):
+    player, url, clue, theme = cached_ost
+    player.get_time.return_value = position
+    player.is_playing.return_value = True
+
+    length = streaming.stream_url(url, fixed_ost=True)
+    assert streaming.get_stream_start_time(length) == 0
+    theme_path = theme.resolve().as_posix()
+    assert player.set_media.call_args.args[0] == (
+        f"edl://!no_chapters;%{len(clue.resolve().as_posix().encode('utf-8'))}%"
+        f"{clue.resolve().as_posix()},10.000000000,15.000000000;"
+        f"%{len(theme_path.encode('utf-8'))}%{theme_path},47.500000000"
+    )
+
+    streaming.stop_stream()
+
+    player.set_media.assert_called_once()
+    if seek_expected:
+        player.set_time.assert_called_once_with(15000)
+    else:
+        player.set_time.assert_not_called()
+    assert streaming.currently_streaming is None
+    assert streaming.theme_playback_time(16.25) == 48.75
+
+    streaming.stop_stream(restore=False)
+    assert streaming.theme_playback_time(16.25) == 16.25
+
+
+def test_failed_ost_timeline_retries_at_the_original_clue_cue(cached_ost):
+    player, url, clue, _theme = cached_ost
+    length = streaming.stream_url(url, fixed_ost=True)
+
+    assert streaming.retry_ost_without_timeline() is True
+    player.set_media.assert_called_with(str(clue))
+    assert streaming.get_stream_start_time(length) == 10
+    assert streaming.retry_ost_without_timeline() is False

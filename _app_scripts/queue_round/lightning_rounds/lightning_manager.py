@@ -923,6 +923,7 @@ def update_light_round(time):
                     else:
                         top_info_data = None
                     if (state.lightning.light_mode == 'ost' and streaming.currently_streaming
+                            and not streaming.is_ost_timeline()
                             and not (state.lightning.fixed_current_round and state.lightning.fixed_current_round.get("clip_for_answer"))):
                         ost_overlay._show_ost_cover()  # hide video during transition; removed by stop_stream
                     # Restore answer audio before nonessential answer UI work.  Only
@@ -931,6 +932,9 @@ def update_light_round(time):
                     clean_up_light_round()
                     state.lightning._showed_lightning_answer = True
                     information_popup.toggle_title_popup(True)
+                    if streaming.is_ost_timeline():
+                        player = state.widgets.player
+                        censors.apply_censors(player.get_time() / 1000, player.get_length() / 1000)
                     blind_screen.set_black_screen(False)
                     update_light_round_number()
                     if _should_keep_characters():
@@ -1483,7 +1487,9 @@ def update_light_round(time):
                 if state.lightning.fixed_current_round:
                     url, name, channel = state.lightning.fixed_current_round.get("clip_url"), state.lightning.fixed_current_round.get("clip_title"), state.lightning.fixed_current_round.get("clip_author")
                     if _fixed_youtube_media_ready(url, _always_dl_clip):
-                        length = streaming.stream_url(url, name, channel)
+                        length = streaming.stream_url(
+                            url, name, channel, fixed_ost=state.lightning.light_mode == 'ost',
+                        )
                     else:
                         _skip_unavailable_fixed_media(
                             state.playback.currently_playing.get("filename"), url
@@ -1521,13 +1527,17 @@ def update_light_round(time):
                         streaming.test_print(F"Waiting...{count}")
                         if filename != state.playback.currently_playing.get("filename") or not streaming.currently_streaming:
                             return
-                        elif state.widgets.player.is_playing() and state.widgets.player.get_length() > 0:
+                        media_length = state.widgets.player.get_length() / 1000
+                        ready = state.widgets.player.is_playing() and media_length > 0
+                        if ready and streaming.is_ost_timeline() and media_length <= state.lightning.light_round_length:
+                            ready = False
+                            count = LIGHTNING_STREAM_READY_TIMEOUT_MS
+                        if ready:
                             # If length was unknown when stream started, calculate start time now
-                            actual_length = state.widgets.player.get_length() / 1000
                             _cst = state.lightning.fixed_current_round.get("clip_start_time") if state.lightning.fixed_current_round else None
                             if state.lightning.stream_start_time == 0 and not (state.lightning.fixed_current_round and _cst is not None):
-                                state.lightning.stream_start_time = streaming.get_stream_start_time(actual_length)
-                                streaming.test_print(f"Deferred stream start time: {state.lightning.stream_start_time} (length={actual_length})")
+                                state.lightning.stream_start_time = streaming.get_stream_start_time(media_length)
+                                streaming.test_print(f"Deferred stream start time: {state.lightning.stream_start_time} (length={media_length})")
                             def stream_overlay():
                                 from _app_scripts.playback import blind_screen as _blind_screen
                                 if state.lightning.light_answer_wall_start is not None or not state.lightning.light_round_started:
@@ -1609,7 +1619,11 @@ def update_light_round(time):
                             for time in [500, 1000, 1500, 2000]:
                                 round_start_guard.after(time, stream_overlay)
                         elif count >= LIGHTNING_STREAM_READY_TIMEOUT_MS:
-                            _fallback_failed_lightning_stream(filename)
+                            if streaming.retry_ost_without_timeline():
+                                state.lightning.stream_start_time = streaming.get_stream_start_time(length)
+                                wait_for_stream(filename, 0)
+                            else:
+                                _fallback_failed_lightning_stream(filename)
                         else:
                             count += 100
                             round_start_guard.after(

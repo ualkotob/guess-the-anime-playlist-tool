@@ -1,8 +1,8 @@
 """Hot Takes in the queue: its deck, settings and session (the shared parts are in party_session).
 
 The deck is the playlist's anime, one per franchise, each in its popularity group: prompts that need an anime the
-room knows take well-known ones. Each matchup plays its anime's theme; writing and the round scores have the
-background music. The phones only ever get text: their own prompts while writing, then each matchup's answers.
+room knows take well-known ones. Each matchup plays its anime's theme, with the last one continuing through the
+round scores. The phones only ever get text: their own prompts while writing, then each matchup's answers.
 """
 
 from core.game_state import state

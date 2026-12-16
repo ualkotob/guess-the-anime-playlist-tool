@@ -582,6 +582,7 @@ HTML = r"""
   function renderPick() {
     const picking = Boolean(view.can_pick);
     offersBox.hidden = !picking;
+    Party.reroll(offersBox, 'Three new anime. These three won’t come back.');
     if (!picking) return;
     const key = JSON.stringify([view.turn, view.role_revision, view.offers]);
     if (offersBox.dataset.key !== key) {
@@ -700,7 +701,7 @@ HTML = r"""
   }
 
   function renderRules() {
-    const key = JSON.stringify([view.scoring, view.hints]);
+    const key = JSON.stringify([view.scoring, view.hints, view.reroll]);
     const rules = panel.querySelector('.fa-rules');
     if (rules.dataset.key === key) return;
     rules.dataset.key = key;
@@ -711,6 +712,7 @@ HTML = r"""
     };
     rules.replaceChildren(
       item('Each round, one player is the ', bold('artist'), ': they choose one of three anime, from well known to obscure, and draw it.'),
+      ...(view.reroll ? [item('Once a round, the artist can ', bold('re-roll'), ' for three new anime. The old ones don’t come back.')] : []),
       item('Everyone else ', bold('guesses the anime'), ': search for it by name and tap it. Any season or spin-off of the right show counts.'),
       item('Wrong guesses show for everyone; a right one only shows a check mark. ', bold('No writing'), ' the title in the drawing!'),
       ...(view.hints ? [item('At half time the title shows as ', bold('blanks'), ', and a couple of its letters fill in near the end.')] : []),

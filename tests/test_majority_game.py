@@ -146,6 +146,30 @@ def test_answers_group_by_franchise_and_the_biggest_group_scores():
     assert view["own_group"] is None and game.view(10, "seat3")["own_group"] == 1
 
 
+def test_reveal_music_starts_with_a_visible_group_then_the_winner_takes_over():
+    from _app_scripts.queue_round.majority import Session
+    from _app_scripts.queue_round.majority_game import REVEAL_LEAD
+
+    game, _ = make_game(4, ban=False)
+    session = Session.__new__(Session)
+    session.game, session.failed_clips = game, {}
+    pick_first(game)
+    for key, show in zip(game.rotation, ("frieren", "bleach", "naruto", "naruto")):
+        assert answer(game, key, show)
+    assert session._clip_card(game.view(1)) is None
+    game.advance(2)
+    view = game.view(2)
+    assert session._clip_card({**view, "scene_elapsed": 0}) is None
+    assert session._clip_card({**view, "scene_elapsed": REVEAL_LEAD}) == ANIME["bleach"].id
+    assert session._clip_card({**view, "scene_elapsed": REVEAL_LEAD + 2 * view["group_step"] + .01}) == ANIME["naruto"].id
+    game.advance(game.deadline)
+    result = game.view(10)
+    assert session._clip_card(result) == ANIME["naruto"].id
+    session.failed_clips[ANIME["naruto"].id] = game.turn
+    assert session._clip_card(result) == ANIME["bleach"].id
+    assert session._info_card(result) == ANIME["naruto"].id
+
+
 def test_tied_groups_all_score_and_a_lone_answer_never_does():
     game, _names = make_game(4)
     play_round(game, {"seat0": "naruto", "seat1": "naruto", "seat2": "bleach", "seat3": "bleach"})
@@ -469,3 +493,24 @@ def test_the_ban_repaints_only_while_something_moves(monkeypatch):
         at += .065
         asked += 1
     assert len(frames) - painted < asked * .55
+
+
+def test_the_picker_can_reroll_once_a_round_for_three_new_prompts():
+    game, _ = make_game()
+    old = list(game.offers)
+    assert game.view(1, "seat0")["can_reroll"] and not game.view(1, "seat1")["can_reroll"]
+    assert act(game, "seat0", 2, choice="reroll", deal=0)
+    assert len(game.offers) == 3 and not {prompt.key for prompt in game.offers} & {prompt.key for prompt in old}
+    assert not act(game, "seat0", 2, choice="reroll")               # once a round
+    assert not act(game, "seat0", 2, choice="0", deal=0)            # tapped on the old ones: doesn't land
+    assert act(game, "seat0", 2, clue="An anime with a dragon", deal=0)     # a written prompt doesn't mind
+    assert game.prompt == "An anime with a dragon"
+
+
+def test_the_host_rerolls_when_the_host_picks_and_a_late_one_leaves_time():
+    game, _ = make_game(host_picks=True, pick=30)
+    assert game.view(1, None, host=True)["can_reroll"]
+    assert act(game, "nobody", 25, choice="reroll", host=True)      # 5 seconds left: at least 10 to choose
+    assert game.remaining(25) == 10
+    game, _ = make_game(reroll=False)
+    assert not game.view(1, "seat0")["can_reroll"] and not act(game, "seat0", choice="reroll")

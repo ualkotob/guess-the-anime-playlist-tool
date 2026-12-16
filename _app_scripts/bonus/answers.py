@@ -510,7 +510,7 @@ def _push_web_scores(*, to_sid=None):
 def _push_web_toggles():
     """Push current toggle states to all web host clients."""
     from _app_scripts.queue_round import (crossover, fake_title, fan_art, higher_lower, hot_takes, imposter, majority,
-                                          safe_bet, storyteller, timeline, whod_win)
+                                          plot_points, safe_bet, storyteller, timeline, whod_win)
 
     # Kept in sync even while stopped so preset changes reach the buzz gate.
     web_server.set_multi_buzz(bool(state.playback.bonus_settings.get(
@@ -587,6 +587,8 @@ def _push_web_toggles():
         "whod_win_active": whod_win.active(),
         "safe_bet_queued": safe_bet.queued(),
         "safe_bet_active": safe_bet.active(),
+        "plot_points_queued": plot_points.queued(),
+        "plot_points_active": plot_points.active(),
         "difficulty":    state.metadata.playlist.get("difficulty", 2),
         "auto_bonus_start": state.controls.auto_bonus_start,
         "auto_reveal_start": state.controls.auto_reveal_start or "",
@@ -709,6 +711,7 @@ def toggle_web_server(*, local_only=False):
     if web_server.is_running():
         if web_server.is_local_running() == local_only:
             web_server.stop()
+            _close_player_link()
             print("[Web Server] Stopped.")
         return
 
@@ -723,3 +726,51 @@ def toggle_web_server(*, local_only=False):
             messagebox.showinfo("Local Server", "Set Host Password in File → Configuration Settings to unlock browser controls.")
         if not webbrowser.open(url):
             messagebox.showinfo("Local Server", f"Open {url} in your browser.")
+
+
+# ── Player link ──────────────────────────────────────────────────────────────
+_player_link_window = None
+
+
+def show_player_link():
+    """File menu: the link players open to join, with a Copy button."""
+    global _player_link_window
+    import tkinter as tk
+
+    link = web_server.player_link()
+    if not link:
+        return
+    _close_player_link()
+    root = state.widgets.root
+    window = _player_link_window = tk.Toplevel(root)
+    window.title("Player Link")
+    window.configure(bg="black")
+    window.resizable(False, False)
+    window.transient(root)
+    window.protocol("WM_DELETE_WINDOW", _close_player_link)
+    windowing.get_window_position_and_setup(window, offset_x=100, offset_y=100)
+    tk.Label(window, text="Players join the web server at this link.", bg="black", fg="white",
+             font=("Arial", 11)).pack(padx=20, pady=(16, 8), anchor="w")
+    entry = tk.Entry(window, font=("Arial", 12, "bold"), width=len(link) + 2, justify="center",
+                     relief="flat", readonlybackground="black", fg=state.colors.HIGHLIGHT_COLOR)
+    entry.insert(0, link)
+    entry.configure(state="readonly")
+    entry.pack(padx=20, pady=(0, 10))
+    buttons = tk.Frame(window, bg="black")
+    buttons.pack(pady=(0, 16))
+    copy = tk.Button(buttons, text="Copy", bg="black", fg="white", width=10)
+    copy.configure(command=lambda: (root.clipboard_clear(), root.clipboard_append(link),
+                                    copy.configure(text="Copied")))
+    copy.pack(side="left", padx=4)
+    tk.Button(buttons, text="Close", bg="black", fg="white", width=10,
+              command=_close_player_link).pack(side="left", padx=4)
+
+
+def _close_player_link():
+    global _player_link_window
+    window, _player_link_window = _player_link_window, None
+    if window is not None:
+        try:
+            window.destroy()
+        except Exception:
+            pass

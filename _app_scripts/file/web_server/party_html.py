@@ -61,6 +61,10 @@ HTML = r"""
     color: #fff; font: inherit; text-align: right }
   .party-panel .pp-setting input:focus { outline: none; border-color: #3a7abf }
   .party-panel .pp-setting input[type="checkbox"] { width: 20px; height: 20px; flex: none; accent-color: #3a7abf }
+  .party-panel .pp-reroll { display: flex; align-items: center; gap: 10px; margin-top: 10px; color: #888; font-size: .85em;
+    line-height: 1.4 }
+  .party-panel .pp-reroll[hidden] { display: none }
+  .party-panel .pp-reroll .pp-seat-btn { flex: none; color: #fff; font-weight: 700 }
   .party-panel .pp-start { width: 100%; padding: 12px 18px; background: #2a6a2a; border: none; border-radius: 8px; color: #fff;
     font: inherit; font-size: 1em; font-weight: 700; cursor: pointer; transition: background .15s }
   .party-panel .pp-start:hover:not(:disabled) { background: #3a8a3a }
@@ -248,13 +252,14 @@ HTML = r"""
     setText(status, text);
   }
 
-  // ── actions: each names the game, turn, phase and role assignment ──
+  // ── actions: each names the game, turn, phase and role assignment (and the deal, in a game with re-rolls) ──
   function send(fields, event = 'party_action') {
     const actionId = String(++actionNumber);
     pendingAction = actionId;
     showStatus('Submitting…');
     socket.timeout(5000).emit(event, {
       game: view.game, turn: view.turn, phase: view.phase, role_revision: view.role_revision,
+      ...(Number.isInteger(view.deal) ? { deal: view.deal } : {}),
       ...fields, action_id: actionId
     }, (error, queued) => {
       if (pendingAction !== actionId || (!error && queued)) return;
@@ -621,6 +626,23 @@ HTML = r"""
   });
   setInterval(updateClock, 160);
 
+  // ── re-roll: under the chooser's choices, a button that swaps all three for new ones, once a round ──
+  function reroll(box, text) {
+    let row = box.nextElementSibling;
+    if (!row?.classList.contains('pp-reroll')) {
+      row = document.createElement('div');
+      row.className = 'pp-reroll';
+      const button = Object.assign(document.createElement('button'),
+                                   { type: 'button', className: 'pp-seat-btn', textContent: 'Re-roll' });
+      button.onclick = () => { if (view.can_reroll) send({ choice: 'reroll' }); };
+      row.append(button, document.createElement('span'));
+      box.after(row);
+    }
+    row.hidden = !view.can_reroll;
+    setText(row.querySelector('span'), text);
+    row.querySelector('button').disabled = !socket.connected;
+  }
+
   window.Party = {
     register(mode, entry) {
       const actions = document.createElement('div');
@@ -655,7 +677,7 @@ HTML = r"""
       home.append(entry.panel);
     },
     get view() { return view; },
-    send, chip, setText, preview, zoomButton, secondsLeft,
+    send, chip, setText, preview, zoomButton, secondsLeft, reroll,
     focusTyping: () => focusTyping(),
   };
 })();

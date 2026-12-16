@@ -68,6 +68,7 @@ def info_text(view, join_url=""):
 class Stage(PartyStage):
     HEADER, INFO, TURN = HEADER, INFO, TURN
     RULES = RULES
+    SOUNDS = ("count", "higher", "lower")
 
     def header_text(self, view):
         return header_text(view)
@@ -223,6 +224,7 @@ class Stage(PartyStage):
         self._anime(canvas, layout, anchor, round(bx + (ax - bx) * slide), ay, anchor["text"])
         number = "?"
         if phase == "reveal" and since >= tokens_end:
+            self.frame_sound = (answer, 0) if counted else ("count", 0)      # rolling up, then which way it went
             progress = _smooth((since - tokens_end) / COUNT_UP)
             target = challenger["value"]
             number = value_text(measure, target * progress if measure == "score" else round(target * progress))

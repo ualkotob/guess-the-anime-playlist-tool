@@ -27,8 +27,8 @@ import _app_scripts.queue_round.lightning_rounds.edge_overlay as edge_overlay
 import _app_scripts.queue_round.lightning_rounds.filter_overlay as filter_overlay
 import _app_scripts.queue_round.fixed_lightning as fixed_lightning
 import _app_scripts.queue_round.fixed_lightning_actions as fixed_lightning_actions
-from _app_scripts.queue_round import (crossover, fake_title, fan_art, higher_lower, hot_takes, imposter, majority,
-                                      party, safe_bet, storyteller, timeline, whod_win)
+from _app_scripts.queue_round import (fake_title, fan_art, higher_lower, hot_takes, imposter, majority,
+                                      party, plot_points, safe_bet, storyteller, timeline, whod_win)
 import _app_scripts.queue_round.lightning_rounds.grow_overlay as grow_overlay
 import _app_scripts.information.information_popup as information_popup
 import _app_scripts.queue_round.lightning_rounds.lightning_manager as lightning_manager
@@ -150,7 +150,7 @@ def get_menu_registry():
               "tooltip": "Imports metadata from a remote GitHub.\nDownloads a zip package and merges all metadata with your existing data."},
              {"id": "import_censors", "label": "Import Censors (Ramun's)",
               "button_label": "IMPORT CENSORS", "command": updates_io.import_censors,
-              "tooltip": "Downloads and imports Ramun's censors from GitHub.\nSaved as 'ramuns_censors.json' in your files folder."},
+              "tooltip": "Downloads and imports Ramun's censors from GitHub.\nSaved as 'ramuns_censors.json' in your censors folder."},
          ]},
         {"id": "export_data", "icon": "📤", "label": "Export Data",
          "button_label": "EXPORT", "command": updates_io.export_metadata_package,
@@ -190,7 +190,12 @@ def get_menu_registry():
             "toggle": lambda: web_server.is_running(),
             "condition": lambda: web_server.FLASK_AVAILABLE and not web_server.is_local_running()
                 and (web_server.NGROK_AVAILABLE or web_server.CLOUDFLARED_AVAILABLE),
-            "tooltip": "Start or stop the web answer server that lets players submit bonus answers from their browser."
+            "tooltip": "Start or stop the web server that players join from their browser."
+        },
+        {"icon": "🔗", "label": "Show Player Link",
+            "command": bonus_answers.show_player_link,
+            "condition": lambda: web_server.is_running() and not web_server.is_local_running(),
+            "tooltip": "Show the link players open to join the web server, with a button to copy it."
         },
         {"icon": "🌐",
             "label": lambda: "Stop Local Server" if web_server.is_local_running() else "Start Local Server",
@@ -637,9 +642,6 @@ def get_menu_registry():
               "condition": party.can_end_game, "command": party.open_end_game,
               "tooltip": "Choose when to end the current party game."},
              {"type": "separator", "condition": party.can_end_game},
-            {"id": "crossover", "icon": "🔗", "label": crossover.TITLE,
-             "command": crossover.toggle_queue, "toggle": crossover.queued,
-             "tooltip": "Queue a game for the players on the web page: link two anime on a grid with a one-word clue."},
             {"id": "fake_title", "icon": "🎭", "label": fake_title.TITLE,
              "command": fake_title.toggle_queue, "toggle": fake_title.queued,
              "tooltip": "Queue a game for the players on the web page: make up a title for an obscure anime's cover, then pick the real one."},
@@ -658,6 +660,9 @@ def get_menu_registry():
             {"id": "majority", "icon": "👥", "label": majority.TITLE,
              "command": majority.toggle_queue, "toggle": majority.queued,
              "tooltip": "Queue a game for the players on the web page: everyone names an anime for a prompt, and the biggest group scores."},
+            {"id": "plot_points", "icon": "📖", "label": plot_points.TITLE,
+             "command": plot_points.toggle_queue, "toggle": plot_points.queued,
+             "tooltip": "Queue a game for the players on the web page: one player picks an anime and the two words on a board it fits, and everyone else finds the words."},
             {"id": "safe_bet", "icon": "🎯", "label": safe_bet.TITLE,
              "command": safe_bet.toggle_queue, "toggle": safe_bet.queued,
              "tooltip": "Queue a game for the players on the web page: one player names anime that fit a category while everyone else bets how many they'll name."},
@@ -674,9 +679,6 @@ def get_menu_registry():
             {"id": "party_settings", "icon": "🛠", "label": "Settings",
              "tooltip": "Each party game's timers, points and how a game ends.",
              "submenu": [
-                {"id": "crossover_settings", "icon": "🛠", "label": crossover.TITLE,
-                 "command": crossover.open_settings,
-                 "tooltip": "Set the timers, points and how a game of Crossover ends."},
                 {"id": "fake_title_settings", "icon": "🛠", "label": fake_title.TITLE,
                  "command": fake_title.open_settings,
                  "tooltip": "Set the timers, points, which anime it uses and how a game of Fake Title ends."},
@@ -695,6 +697,9 @@ def get_menu_registry():
                 {"id": "majority_settings", "icon": "🛠", "label": majority.TITLE,
                  "command": majority.open_settings,
                  "tooltip": "Set the timers, points, the banned answer, who picks the prompts and how a game of Majority ends."},
+                {"id": "plot_points_settings", "icon": "🛠", "label": plot_points.TITLE,
+                 "command": plot_points.open_settings,
+                 "tooltip": "Set the timers, points, how often the board changes and how a game of Plot Points ends."},
                 {"id": "safe_bet_settings", "icon": "🛠", "label": safe_bet.TITLE,
                  "command": safe_bet.open_settings,
                  "tooltip": "Set the timers, points and how a game of Safe Bet ends."},
@@ -785,7 +790,7 @@ def get_menu_registry():
         {"id": "bonus_studio",   "icon": "🏢", "label": "Studio",            "button_label": "STUDIO",     "shortcut": True, "command": lambda: bonus.guess_extra("studio"),     "toggle": lambda: bonus.guessing_extra == "studio",     "cycle_pos": ("cycle_guess_other", 2), "condition": lambda: state.playback.bonus_settings.get("studio", {}).get("show_in_menu", True), "tooltip": "Guess the studio that made this anime."},
         {"id": "bonus_artist",   "icon": "🎤", "label": "Artist",            "button_label": "ARTIST",     "shortcut": True, "command": lambda: bonus.guess_extra("artist"),     "toggle": lambda: bonus.guessing_extra == "artist",     "cycle_pos": ("cycle_guess_other", 4), "condition": lambda: state.playback.bonus_settings.get("artist", {}).get("show_in_menu", True), "tooltip": "Guess the artist who performed the theme."},
         {"id": "bonus_song",     "icon": "🎵", "label": "Song Title",        "button_label": "SONG",       "shortcut": True, "command": lambda: bonus.guess_extra("song"),       "toggle": lambda: bonus.guessing_extra == "song",       "cycle_pos": ("cycle_guess_other", 3), "condition": lambda: state.playback.bonus_settings.get("song", {}).get("show_in_menu", True), "tooltip": "Guess the name of the song."},
-        {"id": "bonus_chars",    "icon": "👤", "label": "Characters",        "button_label": "CHARACTERS", "shortcut": True, "command": lambda: bonus.guess_extra("characters"), "toggle": lambda: bonus.guessing_extra == "characters", "condition": lambda: state.playback.bonus_settings.get("characters", {}).get("show_in_menu", True), "tooltip": "Identify 2 characters from this anime out of 6 shown."},
+        {"id": "bonus_chars",    "icon": "👤", "label": "Characters",        "button_label": "CHARACTERS", "shortcut": True, "command": lambda: bonus.guess_extra("characters"), "toggle": lambda: bonus.guessing_extra == "characters", "condition": lambda: state.playback.bonus_settings.get("characters", {}).get("show_in_menu", True), "tooltip": "Pick the characters from this anime out of 6 shown.\nBonus Settings sets how many are right (1 by default)."},
         "---",
         {"label": "Bonus Settings", "icon": "⚙️", "button_label": "BONUS SETTINGS", "command": settings_actions.open_bonus_settings_editor, "tooltip": "Configure points, lightning points, and random eligibility for each bonus type."},
     ],

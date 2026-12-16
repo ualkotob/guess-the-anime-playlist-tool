@@ -1,6 +1,7 @@
 import json
 import random
 from collections import Counter
+from dataclasses import replace
 
 from _app_scripts.queue_round.party_game import RECAP_SECONDS
 from _app_scripts.queue_round.whod_win_game import (
@@ -276,20 +277,102 @@ def test_a_champion_steps_down_undefeated_after_enough_wins():
 
 
 def test_a_round_ends_once_everyone_has_fought():
+    from _app_scripts.queue_round.whod_win_stage import Stage
+
     game, _ = make_game(players=3)
+    stage = Stage.__new__(Stage)
+    assert stage.turn_text(game.view(0)) == "MATCHUP 1"
     to_vote(game)
     decide(game, 0)
     assert len(game.fought) == 2
     game.advance(5)
     assert game.phase == "pick" and game.picker not in game.fought
+    assert stage.turn_text(game.view(5)) == "MATCHUP 2"
+    assert game.player_view(5, game.picker)["matchup"]["number"] == 2
     to_vote(game)
     decide(game, 1)
     game.advance(6)
     assert game.phase == "recap" and game.rounds == 1 and game.deadline == 6 + RECAP_SECONDS
+    assert stage.turn_text(game.view(6)) == "ROUND 1"
     assert game.turn_record()["turn"] == 1 and len(game.turn_record()["matchups"]) == 2
     game.advance(7)
     assert game.phase == "pick" and game.round_number() == 2 and game.fought == set()
+    assert stage.turn_text(game.view(7)) == "MATCHUP 3"
     assert game.champion and game.picker != game.champion["player"]
+
+
+def test_character_theme_follows_the_season_of_the_selected_role(monkeypatch):
+    from _app_scripts.file.metadata import metadata_fetch
+    from _app_scripts.queue_round import majority_search, whod_win
+
+    base = {"series": ["Show"], "cover": "https://example.com/cover.png"}
+    entries = {
+        "first-op": {**base, "title": "Show", "mal": 1, "slug": "OP1",
+                     "characters": [["s", "Hero", "old.jpg"], ["m", "Friend", "friend.jpg"]]},
+        "sequel-insert": {**base, "title": "Show 2", "mal": 2, "slug": "IN1", "characters": [["m", "Hero", "new.jpg"]]},
+        "special": {**base, "title": "Special", "mal": 3, "characters": [["m", "Guest", "guest.jpg"]]},
+    }
+    monkeypatch.setattr(metadata_fetch, "get_metadata", entries.get)
+    monkeypatch.setattr(majority_search, "theme_entries", {2: ("second-ed",), 3: ()}.__getitem__)
+    cards = {card.name: card for card in whod_win._build_deck({"playlist": list(entries)}, [(0, 100)])}
+    assert cards["Hero"].id == "anidb:new.jpg" and cards["Hero"].tracks == ("second-ed",)
+    assert cards["Friend"].tracks == ("first-op",)
+    assert cards["Guest"].tracks == ("first-op", "second-ed")
+
+
+def test_theme_waits_for_a_public_fighter_then_follows_the_winner_and_champion():
+    from _app_scripts.queue_round import whod_win
+    from _app_scripts.queue_round.whod_win_stage import BEAT, PIECES, SLAM
+
+    game, _ = make_game(cards=[replace(card, tracks=(card.series + "-OP",)) for card in deck()])
+    session = whod_win.Session.__new__(whod_win.Session)
+    session.game, session.failed_clips = game, {}
+    assert session._clip_card(game.view(0)) is None
+    assert pick(game)
+    assert session._clip_card(game.view(1)) is None     # the fighter's phone already knows the pick
+    assert pick(game)
+    left, right = (side["card"] for side in game.sides)
+    reveal = game.view(1)
+    assert session._clip_card({**reveal, "scene_elapsed": 0}) is None
+    assert session._clip_card({**reveal, "scene_elapsed": PIECES["first"][0]}) == left
+    session.failed_clips[left] = game.turn
+    assert session._clip_card({**reveal, "scene_elapsed": PIECES["first"][0]}) is None
+    assert session._clip_card({**reveal, "scene_elapsed": PIECES["answer"][0]}) == right
+    game.advance(2)
+    assert session._clip_card(game.view(2)) == right
+    session.failed_clips.clear()
+    decide(game, 1, 1)
+    assert session._clip_card({**game.view(3), "scene_elapsed": 0}) == left
+    assert session._clip_card({**game.view(3), "scene_elapsed": BEAT + SLAM}) == right
+    cue = session._clip_cue(right)
+    game.advance(10)
+    assert session._clip_card(game.view(10)) == right and session._clip_cue(right) == cue
+
+
+def test_battle_audio_tries_the_other_fighter_then_returns_to_background_music():
+    from concurrent.futures import Future
+    from unittest.mock import Mock
+    from _app_scripts.queue_round.whod_win import Session
+
+    game, _ = make_game(cards=[replace(card, tracks=("missing",)) for card in deck()])
+    to_vote(game)
+    session = Session.__new__(Session)
+    session.game, session.failed_clips, session.clips = game, {}, {}
+    session.clip, session.reveal_key, session.clip_state = None, None, ""
+    session.track_turn = session._track_key()
+    session._background = Mock()
+    for side in game.sides:
+        missing = Future()
+        missing.set_result(None)
+        session.clips[side["card"]] = missing
+    view = game.view(2)
+    session._audio(2, view)
+    assert session.last_card == game.sides[0]["card"]
+    session._audio(2.1, view)
+    assert session.last_card == game.sides[1]["card"]
+    session._audio(2.2, view)
+    assert session.last_card is None
+    session._background.assert_called_with(True, 2.2)
 
 
 def test_the_challenger_line_prefers_who_fought_longest_ago():

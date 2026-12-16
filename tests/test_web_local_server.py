@@ -6,8 +6,10 @@ from urllib.request import urlopen
 
 import pytest
 
+from _app_scripts.bonus import answers
 from _app_scripts.file.web_server import web_server
 from _app_scripts.ui import menu_registry
+from core.game_state import state
 
 
 def test_local_file_menu_available_without_tunnels(monkeypatch):
@@ -23,6 +25,44 @@ def test_local_file_menu_available_without_tunnels(monkeypatch):
     }
     assert "Start Local Server" in visible
     assert "Start Web Server" not in visible
+
+
+@pytest.mark.skipif(not web_server.FLASK_AVAILABLE, reason="Web server dependencies are unavailable")
+def test_player_web_server_uses_the_local_network_without_tunnel_config(monkeypatch):
+    def unexpected_tunnel(*args):
+        pytest.fail("The server launched a tunnel without a configured endpoint")
+
+    listener = web_server._WebListener
+
+    def bind_on_loopback(host, port, app):
+        bound = listener("127.0.0.1", port, app)
+        bound.host = host
+        return bound
+
+    start = web_server.start
+    monkeypatch.setattr(web_server, "start", lambda **options: start(port=0, **options))
+    monkeypatch.setattr(web_server, "_WebListener", bind_on_loopback)
+    monkeypatch.setattr(web_server, "_app", None)
+    monkeypatch.setattr(web_server, "_socketio", None)
+    monkeypatch.setattr(web_server, "_host_password", "test-host")
+    monkeypatch.setattr(web_server, "CLOUDFLARED_AVAILABLE", True)
+    monkeypatch.setattr(web_server.web_tunnels, "start_cloudflared", unexpected_tunnel)
+    monkeypatch.setattr(web_server.web_tunnels, "start_ngrok", unexpected_tunnel)
+    monkeypatch.setattr(answers, "_schedule_web_poll", lambda: None)
+    monkeypatch.setattr(state.config, "NGROK_DOMAIN", "")
+    monkeypatch.setattr(state.config, "CLOUDFLARE_TUNNEL_TOKEN", "")
+    monkeypatch.setattr(state.config, "CLOUDFLARE_PUBLIC_URL", "")
+
+    try:
+        answers.toggle_web_server()
+        link = web_server.player_link()
+        assert link.startswith("http://") and link.endswith(f":{web_server._server_listener.port}")
+        host = web_server._socketio.test_client(web_server._app)
+        host.emit("claim_host", {"password": "test-host"})
+        granted = next(event for event in host.get_received() if event["name"] == "host_granted")
+        assert granted["args"][0]["player_link"] == link
+    finally:
+        web_server.stop()
 
 
 @pytest.mark.skipif(not web_server.FLASK_AVAILABLE, reason="Web server dependencies are unavailable")

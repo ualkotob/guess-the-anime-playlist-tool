@@ -24,7 +24,7 @@ import _app_scripts.file.metadata.metadata_display as metadata_display
 import os
 import _app_scripts.playback.playpause_icon as playpause_icon
 import _app_scripts.popout.popout_window as popout_window
-import pygame
+import _app_scripts.playback.bgm_player as bgm_player
 import _app_scripts.file.scoreboard_control as scoreboard_control
 import _app_scripts.file.session_stats as session_stats
 from tkinter import simpledialog
@@ -994,9 +994,9 @@ def play_pause(*, source="manual"):
         return
     elif state.lightning.light_mode and state.playback.lightning_mode_settings.get(state.lightning.light_mode, {}).get("muted") and state.lightning.light_mode not in ['clip', 'ost']:
         if state.widgets.player.is_playing():
-            pygame.mixer.music.pause()
+            bgm_player.pause()
         elif state.lightning.light_round_start_time and ((state.widgets.player.get_time()/1000) < (state.lightning.light_round_start_time+state.lightning.light_round_length)):
-            pygame.mixer.music.unpause()
+            bgm_player.resume()
     if state.widgets.player.is_playing():
         state.controls.video_stopped = True
         state.widgets.player.pause()

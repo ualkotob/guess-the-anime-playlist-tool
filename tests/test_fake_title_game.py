@@ -375,13 +375,62 @@ def provide_covers(stage, game):
         stage.provide(game.cover_key(card_id), Image.new("RGBA", (70, 100), (40, 40, 40, 255)))
 
 
+def test_theme_runs_from_the_first_reveal_through_scores_without_giving_the_card_away(monkeypatch):
+    from concurrent.futures import Future
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    import sys
+
+    from _app_scripts.queue_round import fake_title, party_session
+    from _app_scripts.queue_round.party_game import RECAP_SECONDS
+
+    game = reveal_game()
+    session = fake_title.Session.__new__(fake_title.Session)
+    session.game, session.track_turn = game, game.turn
+    session.clip_state, session.clip, session.reveal_key = "", None, None
+    pending = Future()
+    pending.set_result(("opening.webm", "opening.webm"))
+    session.clips = {game.card: pending}
+    clip = SimpleNamespace(duration=120, idle_active=False, command_async=Mock())
+    monkeypatch.setitem(sys.modules, "mpv", SimpleNamespace(MPV=lambda **_args: clip))
+    monkeypatch.setattr(session, "_background", lambda *_args: None)
+    monkeypatch.setattr(party_session.random, "uniform", lambda _low, high: high)
+
+    view = game.view(3)
+    session._audio(3, view)
+    assert view["playing"] is view["remaining"] is session._info_card(view) is None
+    assert game.player_view(3, "seat0")["card"]["id"] != game.card
+    span = max(party_session.CLIP_SPAN, game.remaining(3) + game.settings.result + RECAP_SECONDS)
+    load, seek = clip.command_async.call_args_list
+    assert load.args == ("loadfile", "opening.webm", "replace")
+    assert float(seek.args[1]) == pytest.approx(clip.duration - span)
+    for phase in ("result", "recap"):
+        now = game.deadline
+        game.advance(now)
+        assert game.phase == phase
+        session._audio(now, game.view(now))
+    assert clip.command_async.call_count == 2 and session.clip_state == "playing"
+
+
 def test_the_board_plays_the_reveal_out_title_by_title_and_rests_while_a_title_is_held(monkeypatch):
+    from unittest.mock import Mock
+
+    from _app_scripts.queue_round import party_sounds
     from _app_scripts.queue_round.fake_title_game import reveal_plan
     from _app_scripts.queue_round.fake_title_stage import reveal_counts
+    from _app_scripts.toggles import audio_toggles
 
     game = reveal_game()
     stage, frames = make_stage(monkeypatch)
     provide_covers(stage, game)
+    impacts = []
+
+    def record_sound(name):
+        return Mock(play=lambda: impacts.append((name, t)), get_num_channels=lambda: 0)
+
+    monkeypatch.setattr(party_sounds, "_sound", record_sound)
+    monkeypatch.setattr(party_sounds.pygame.mixer, "get_init", lambda: (44100, -16, 2))
+    monkeypatch.setattr(audio_toggles, "mixer_volume", lambda: 1.0)
     view = game.view(3)
     steps, end = reveal_plan(reveal_counts(view))
     assert end == pytest.approx(game.remaining(3))         # the board and the game time the reveal alike
@@ -393,6 +442,9 @@ def test_the_board_plays_the_reveal_out_title_by_title_and_rests_while_a_title_i
     while t < end:
         stage.render(view, t, game.revision)
         t += .065
+    assert [name for name, _at in impacts] == ["stamp", "stamp", "real_stamp"]
+    for (_name, at), step in zip(impacts, steps):
+        assert step["hold"] <= at < step["hold"] + .1   # the frame where the stamp reaches the board
     repaints = len(frames) - painted
     assert 20 < repaints < end / .065 * .8         # painted while things move, not while a title is held up
     # Held up for its beat, a title paints once.
@@ -403,6 +455,21 @@ def test_the_board_plays_the_reveal_out_title_by_title_and_rests_while_a_title_i
     assert len(frames) - before <= 1
     moment = stage._moment(view, steps[-1]["verdict"] + .5)
     assert moment["index"] == len(steps) - 1 and moment["verdict"] == 1 and moment["flights"] == [1.0]
+
+
+@pytest.mark.parametrize("label", ["FAKE", "REAL", "OTHER\nANIME"])
+def test_verdict_stamp_keeps_its_centre_as_it_lands(monkeypatch, label):
+    from PIL import Image
+    from _app_scripts.queue_round.fake_title_stage import WHITE
+
+    stage, _ = make_stage(monkeypatch)
+    box = (386, 86, 482, 162)
+    for progress in (.1, .5, 1.0):
+        frame = Image.new("RGBA", (500, 180))
+        stage._stamp(frame, label, WHITE, {"stamp": box}, progress)
+        left, top, right, bottom = frame.getbbox()
+        assert (left + right) / 2 == pytest.approx((box[0] + box[2]) / 2, abs=1)
+        assert (top + bottom) / 2 == pytest.approx((box[1] + box[3]) / 2, abs=1)
 
 
 def test_titles_still_to_come_look_just_as_they_did_at_the_vote(monkeypatch):

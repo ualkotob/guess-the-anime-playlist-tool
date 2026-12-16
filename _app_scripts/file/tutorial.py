@@ -74,7 +74,7 @@ TUTORIAL_CONTENT = [
                             "It may work on other platforms but I haven't tested it."),
                     ("ul",  [
                         "(Optional) FFMPEG installed and added to PATH for youtube video downloading and file editing.",
-                        "(Optional) Cloudflare or ngrok for using the Web Server (Players join online)."
+                        "(Optional) Cloudflare or ngrok for using the Web Server online. See FILE → Web Server."
                     ]),
                 ],
             },
@@ -132,7 +132,7 @@ TUTORIAL_CONTENT = [
                             "you can use THEME → Fetch Theme Data to grab metadata for that theme. It must follow the rules below to succeed."),
                     ("h2",  "Files from animethemes.moe"),
                     ("ul",  [
-                        "Use FILE â†’ Refresh Metadata â†’ Refresh AnimeThemes Catalog once to download the complete playable catalog.",
+                        "Use FILE → Refresh Metadata → Refresh AnimeThemes Catalog once to download the complete playable catalog.",
                         "The refresh works without imported metadata or local files. Use a playlist option that includes streaming themes to browse and play the remote catalog.",
                         "Downloaded AnimeThemes files are compatible without any further changes, as long as you keep their original filenames."
                     ]),
@@ -187,7 +187,18 @@ TUTORIAL_CONTENT = [
         "title": "FILE [🛠]", "icon": "📁",
         "content": [
             ("h1", "FILE [🛠]"),
-            ("p", "[WORK IN PROGRESS] File management, metadata import/export, web server, scoreboard, and app settings."),
+            ("p", "The FILE menu has everything around the game itself: where your themes are, the metadata that describes them, "
+                  "the web server players join, the scoreboard, your session history and the app's settings."),
+            ("ul", [
+                "Choose Theme Directory: the folder with your local theme files.",
+                "Import and Export Data: get the shared metadata package and censors, or save your own metadata.",
+                "Fetch All Missing Metadata and Refresh Metadata: fill in or update metadata from its sources.",
+                "Start Web Server, Show Player Link and Start Local Server: the player page.",
+                "Open Scoreboard and the other scoreboard items: the Universal Scoreboard program.",
+                "Reset Session History: start a fresh session log.",
+                "Configuration Settings: volume, colors, API keys, the web server and more.",
+                "Help & Tutorial opens this window. View on GitHub, Check for Updates and Exit do what they say.",
+            ]),
         ],
         "subs": [
             {
@@ -216,16 +227,30 @@ TUTORIAL_CONTENT = [
                         "title": "Import Data (from GitHub) [🛠]",
                         "content": [
                             ("h1", "Import Data (from GitHub) [🛠]"),
-                            ("p", "[WORK IN PROGRESS] Imports metadata from a remote GitHub. "
-                                 "Downloads a zip package and merges all metadata with your existing data."),
+                            ("p", "Downloads the metadata package from this program's GitHub page and merges it into your metadata. "
+                                  "It has titles, songs, artists, scores, tags, characters and more, so you don't have to fetch them all yourself."),
+                            ("ul", [
+                                "An entry in the package replaces the same entry in your metadata. Entries only you have are kept.",
+                                "Your own corrections (the metadata override files) are never changed, and still apply on top.",
+                                "On startup the app checks for a newer package and offers to import it. Turn this off under Startup Checks in FILE → Configuration Settings.",
+                                "To import a package someone exported for you, put it in the metadata folder as metadata_package.zip and start the app. "
+                                "It offers to import it, and deletes the zip once it has.",
+                            ]),
                         ],
                     },
                     {
                         "title": "Import Censors (Ramun's) [🛠]",
                         "content": [
                             ("h1", "Import Censors (Ramun's) [🛠]"),
-                            ("p", "[WORK IN PROGRESS] Downloads and imports Ramun's censors from GitHub. "
-                                 "Saved as 'ramuns_censors.json' in your files folder."),
+                            ("p", "Censors are boxes drawn over parts of a theme's video that would give the answer away, like a title card in an opening. "
+                                  "They show while TOGGLES → Censors Toggle is on."),
+                            ("ul", [
+                                "This downloads Ramun's censors and saves them as ramuns_censors.json in the censors folder, replacing the last copy. "
+                                "Ramun's cover censors come with them.",
+                                "Your own censors are in their own file (censors.json) and aren't changed.",
+                                "Every .json file in the censors folder is used, so censor files someone shares with you can go there too.",
+                                "On startup the app checks for newer censors and offers to import them (Startup Checks in FILE → Configuration Settings).",
+                            ]),
                         ],
                     },
                 ],
@@ -234,42 +259,105 @@ TUTORIAL_CONTENT = [
                 "title": "Export Data [🛠]",
                 "content": [
                     ("h1", "Export Data [🛠]"),
-                    ("p", "[WORK IN PROGRESS] Exports all metadata files into a zip package for backup or sharing."),
+                    ("p", "Saves all your metadata into one zip file (metadata_package.zip by default), as a backup or to give to someone."),
+                    ("ul", [
+                        "It holds the same files as the GitHub package: the anime, AniList, AniDB, AnimeThemes, AniSongDB and AI metadata, and your metadata overrides.",
+                        "Themes, playlists, censors and settings aren't included.",
+                        "To load it on another PC, see FILE → Import → Import Data (from GitHub).",
+                    ]),
                 ],
             },
             {
                 "title": "Fetch All Missing Metadata [🛠]",
                 "content": [
                     ("h1", "Fetch All Missing Metadata [🛠]"),
-                    ("p", "[WORK IN PROGRESS] Check all files in the directory for missing metadata and fetch any that are absent."),
+                    ("p", "Finds every theme missing its MyAnimeList, AniList or AniDB data and fetches it. "
+                          "This covers your local files and the streaming themes from the catalogs."),
+                    ("ul", [
+                        "Before it starts, it shows how many entries each source is missing. "
+                        "AniDB only allows about one request every 5 seconds, so a big fetch can take hours. It says how long before you start.",
+                        "It runs in the background while you use the app, and saves as it goes. If it's stopped, run it again to carry on.",
+                        "Entries a source confirmed it doesn't have are skipped for 30 days, then tried again.",
+                        "To fetch just the theme that's playing, use THEME → Fetch Theme Data. "
+                        "Auto Fetch Missing in FILE → Configuration Settings fetches missing data for each theme as it plays.",
+                    ]),
                 ],
             },
             {
                 "title": "Refresh Metadata [🛠]",
                 "content": [
                     ("h1", "Refresh Metadata [🛠]"),
-                    ("p", "[WORK IN PROGRESS] Refresh metadata from external sources."),
+                    ("p", "Fetching only fills in what's missing. Refreshing downloads the data again even if you have it, "
+                          "to pick up new themes and numbers that change, like scores and members."),
+                    ("ul", [
+                        "Refresh AnimeThemes Catalog and Refresh AniSongDB Catalog: the full list of themes each site has, for streaming and downloading.",
+                        "Refresh Tenrai (MAL), Refresh AniList and Refresh IGDB: the details for the themes in your theme directory.",
+                    ]),
+                    ("tip", "If you import the metadata package, you mostly don't need these. They're for keeping up to date between packages."),
                 ],
                 "subs": [
+                    {
+                        "title": "Refresh AnimeThemes Catalog [🛠]",
+                        "content": [
+                            ("h1", "Refresh AnimeThemes Catalog [🛠]"),
+                            ("p", "Downloads the full AnimeThemes catalog: every anime, song, artist, theme version and video they host. "
+                                  "These themes can then be played from playlists that include streaming themes, "
+                                  "even with no local files and no imported metadata."),
+                            ("ul", [
+                                "It takes about 50 requests to AnimeThemes.",
+                                "Your local, manual and AniSongDB metadata is kept.",
+                                "Run it again now and then to add newly released themes.",
+                            ]),
+                        ],
+                    },
+                    {
+                        "title": "Refresh AniSongDB Catalog [🛠]",
+                        "content": [
+                            ("h1", "Refresh AniSongDB Catalog [🛠]"),
+                            ("p", "Downloads AniSongDB's full catalog. It's used to recognise AniSongDB and Anime Music Quiz files, "
+                                  "and fills gaps in the AnimeThemes catalog."),
+                            ("ul", [
+                                "Themes AnimeThemes doesn't have are added for playlists and streaming.",
+                                "For themes that AnimeThemes or a local file already covers, the AniSongDB video is offered as another version in the theme's version list.",
+                                "The full catalog is kept in its own compressed metadata file.",
+                            ]),
+                        ],
+                    },
                     {
                         "title": "Refresh Tenrai (MAL) [🛠]",
                         "content": [
                             ("h1", "Refresh Tenrai (MAL) [🛠]"),
-                            ("p", "[WORK IN PROGRESS] Refresh Tenrai (MAL) metadata — score and members — for files in your directory."),
+                            ("p", "Downloads the MyAnimeList data again, through the Tenrai API, for the anime in your theme directory: "
+                                  "score, members, popularity and the rest of the basic anime information."),
+                            ("ul", [
+                                "It asks how many years back to refresh. For example, 2 refreshes anime that aired from two years ago onwards. "
+                                "Leave it empty to refresh everything.",
+                                "Scores and members change all the time, so this keeps the Score, Members and Popularity Rank bonus questions accurate.",
+                                "It runs in the background.",
+                            ]),
                         ],
                     },
                     {
                         "title": "Refresh AniList [🛠]",
                         "content": [
                             ("h1", "Refresh AniList [🛠]"),
-                            ("p", "[WORK IN PROGRESS] Refresh AniList metadata — scores, rankings, tags, characters — for files in your directory."),
+                            ("p", "Downloads the AniList data again for the anime in your theme directory: scores, rankings, tags and characters."),
+                            ("ul", [
+                                "Like Refresh Tenrai, it asks how many years back to refresh. Leave it empty for everything.",
+                                "AniList allows about 30 requests a minute, so the app spaces them out.",
+                            ]),
                         ],
                     },
                     {
                         "title": "Refresh IGDB [🛠]",
                         "content": [
                             ("h1", "Refresh IGDB [🛠]"),
-                            ("p", "[WORK IN PROGRESS] Refresh IGDB metadata for game files in your directory."),
+                            ("p", "Downloads the IGDB data again for the game themes in your theme directory "
+                                  "(files tagged [IGDB], see Metadata & Import → Fetching Metadata)."),
+                            ("ul", [
+                                "It needs an IGDB Client ID and Client Secret in FILE → Configuration Settings. Get them for free at dev.twitch.tv.",
+                                "When it's done, it says how many games it refreshed and how many failed.",
+                            ]),
                         ],
                     },
                 ],
@@ -278,28 +366,102 @@ TUTORIAL_CONTENT = [
                 "title": "Web Server [🛠]",
                 "content": [
                     ("h1", "Web Server [🛠]"),
-                    ("p", "[WORK IN PROGRESS] Start or stop the web answer server that lets players submit bonus answers from their browser."),
+                    ("p", "The web server is the player page: a web page players open on their own device to answer bonus questions, "
+                          "buzz in, send reactions and play the party games. The host can use it too, to run the game from a browser."),
+                    ("h2", "Starting it"),
+                    ("ul", [
+                        "FILE → Start Web Server starts it, and Stop Web Server stops it. Auto-start Web Server in FILE → Configuration Settings starts it with the app.",
+                        "Start Web Server and Auto-start Web Server are available when cloudflared or ngrok is installed.",
+                        "The link also shows on the screen while a party game waits for players, and in the scoreboard rules if your rules file has a server footer.",
+                        "FILE → Show Player Link opens the link while the server runs. On the host page, the PLAYER LINK button at the top copies it.",
+                    ]),
+                    ("h2", "How players connect"),
+                    ("p", "Players on your network can join at this PC's local address if you leave the tunnel settings blank. "
+                          "For online play, configure a Cloudflare tunnel or ngrok domain in FILE → Configuration Settings. "
+                          "If you configure both, Cloudflare takes priority."),
+                    ("ul", [
+                        "Cloudflare Tunnel: needs a Cloudflare account and your own domain on Cloudflare. Create a tunnel in the Cloudflare Zero Trust dashboard "
+                        "(Networks → Tunnels) with a public hostname pointing at http://localhost:8080. Then paste its token into Cloudflare Tunnel Token "
+                        "and the address into Cloudflare Public URL. These settings show once cloudflared is next to the program.",
+                        "ngrok: needs an ngrok account, ngrok.exe next to the program (or on PATH) and your authtoken added (ngrok config add-authtoken). "
+                        "Put your free static domain in Ngrok Domain. The free plan allows 1 GB of data and 20,000 requests a month, "
+                        "and shows players a warning page on their first visit.",
+                    ]),
+                    ("h2", "The host page"),
+                    ("p", "Set a Host Password in FILE → Configuration Settings. On the player page, click 🔒 Host under the Join button and enter it "
+                          "to get the host controls. FILE → Start Local Server opens the host page on this PC only, without letting players in."),
                 ],
             },
             {
                 "title": "Scoreboard [🛠]",
                 "content": [
                     ("h1", "Scoreboard [🛠]"),
-                    ("p", "[WORK IN PROGRESS] Launch, close, update, or control the Universal Scoreboard — a companion overlay for tracking scores during sessions."),
+                    ("p", "The Universal Scoreboard is a separate program that shows your players' scores in its own window. "
+                          "Points players win on the player page are added to it for you, and you can change scores in it yourself. "
+                          "It also keeps past sessions."),
+                    ("h2", "Getting it"),
+                    ("ul", [
+                        "FILE → Download Scoreboard downloads universal_scoreboard.exe (about 45 MB) from GitHub and saves it next to this program. "
+                        "The item goes away once it's there.",
+                        "FILE → Open Scoreboard starts it, and Close Scoreboard closes it. "
+                        "Auto-start Scoreboard and Auto-exit Scoreboard in FILE → Configuration Settings open and close it with the app.",
+                        "Update Scoreboard asks it to check for a newer version and install it.",
+                    ]),
+                    ("h2", "Scoreboard Actions"),
+                    ("p", "These show in the FILE menu while the scoreboard runs:"),
+                    ("ul", [
+                        "Toggle Visibility: show or hide it.",
+                        "Flip Alignment: move it between the left and right side. If you keep it on the right, "
+                        "turn on Inverted Positions in FILE → Configuration Settings so the app's displays move out of its way.",
+                        "Toggle Extended Stats: show or hide its extended statistics.",
+                        "Grow and Shrink: make it bigger or smaller.",
+                    ]),
+                    ("h2", "Rules"),
+                    ("ul", [
+                        "The scoreboard can show the rules of your game. Pick a rules file with Rules File in FILE → Configuration Settings.",
+                        "The rules folder next to the program has Example Rules.json. Copy it, rename it and edit it.",
+                        "A rules file has lines for normal play and for the anime, character and trivia lightning rounds. "
+                        "The scoreboard shows the set for the current round, and the player page shows them too.",
+                        "Lines under server_footer show under the rules while the web server is online, with [URL] replaced by the player link.",
+                    ]),
+                    ("tip", "Sync Scoreboard Colors in FILE → Configuration Settings keeps the scoreboard's colors matching the app's Background Color and Text Color."),
                 ],
             },
             {
                 "title": "Reset Session History [🛠]",
                 "content": [
                     ("h1", "Reset Session History [🛠]"),
-                    ("p", "[WORK IN PROGRESS] Clear the current session history. Starts a fresh session from this point."),
+                    ("p", "The session history is the log of your game: every theme played, and the bonus answers and points. "
+                          "The menu item shows how many themes it has, like Reset Session History [42]."),
+                    ("ul", [
+                        "Resetting clears it and starts a new session. It can't be undone.",
+                        "It also clears the score changes the scoreboard logged for the session.",
+                        "If you close the app and open it again within 3 hours, the session carries on. After that, a new one starts.",
+                        "A text copy is saved in the sessions folder every 100 themes and when you show INFORMATION → End Screen.",
+                        "Players can read it with the SESSION HISTORY button on the player page.",
+                        "PLAYLIST → Create Playlist → From Session Log makes a playlist from a session's themes.",
+                    ]),
                 ],
             },
             {
                 "title": "Configuration Settings [🛠]",
                 "content": [
                     ("h1", "Configuration Settings [🛠]"),
-                    ("p", "[WORK IN PROGRESS] Open settings to configure volume, colors, API keys, scaling, and more."),
+                    ("p", "Opens the settings window. Hover over a setting to see what it does, then press SAVE SETTINGS. "
+                          "Some settings only show when they apply, like the scoreboard settings once the scoreboard is downloaded."),
+                    ("ul", [
+                        "Sound: Volume Level, Stream Volume Boost (for YouTube clips and trailers) and BGM Volume.",
+                        "Online themes: Themes Cache Size, Auto-Download Themes, Online Source (AnimeThemes or AniSongDB first, or only one), "
+                        "Downloaded Files and Excluded Downloads.",
+                        "Skip Play Settings: play a set number of seconds of each theme, then jump forward, with fades.",
+                        "Look: Background Color and Text Color for the displays on the screen, Inverted Positions, and Scale Main UI (needs a restart).",
+                        "Game: Auto Fetch Missing, Special Round Warning, Special Round Playlist, Title Only Info Text, End Session Text and Keep Set Toggles.",
+                        "Startup Checks: check for a new version of the app, a new metadata package and new censors when the app starts.",
+                        "API keys: YouTube (Clip and OST lightning rounds), OpenAI (Trivia and Emoji lightning rounds), "
+                        "SerpAPI (Image lightning round) and IGDB (game metadata). All are optional; only the features that use them need them.",
+                        "Scoreboard: Auto-start, Auto-exit, Sync Scoreboard Colors and Rules File. See FILE → Scoreboard.",
+                        "Web server: Auto-start, Web Server Tunnel, your own tunnel's details and Host Password. See FILE → Web Server.",
+                    ]),
                 ],
             },
         ],
@@ -852,111 +1014,547 @@ TUTORIAL_CONTENT = [
                     ("p", "[WORK IN PROGRESS] Create and manage curated fixed lightning round playlists."),
                 ],
             },
+            {
+                "title": "Party Games [🛠]",
+                "content": [
+                    ("h1", "Party Games [🛠]"),
+                    ("p", "Party games are played on the player page: everyone joins from their own device, and the game shows on the screen. "
+                          "They need the online web server (see FILE → Web Server). The Party Games menu only appears while it's running."),
+                    ("h2", "Starting a game"),
+                    ("ul", [
+                        "Click QUEUE → Party Games and pick a game. The app builds the game's deck from the current playlist, "
+                        "and says so if the playlist doesn't have enough for it.",
+                        "The game starts when the next theme would play, after any queued YouTube videos, searches or fixed lightning rounds. "
+                        "Click it again to take it out of the queue. Only one party game can be queued at a time.",
+                        "The screen shows the game's rules and the link to join. Players open the player page, enter a name, and are seated.",
+                        "As host, press Start game on the player page, or Next in the app. A 5-second countdown starts; press it again to start at once. "
+                        "Each game needs a minimum number of players, listed on its page below.",
+                        "Before starting, the host can change the number of rounds, the target score and a few other settings on the player page.",
+                    ]),
+                    ("h2", "During a game"),
+                    ("ul", [
+                        "Players who join mid-game are seated and join in by the next round.",
+                        "Sit out on the player page takes a player out of the turns without losing their score; Deal me back in brings them back.",
+                        "The host's Manage Players button sits anyone out or deals them back in. In games with a turn role, "
+                        "like the artist in Fan Art, it can also give the role to someone else while they're still choosing.",
+                        "The host's Settings button on the player page changes timers and points mid-game; the next clocks and rounds use them.",
+                        "In the app, Play/Pause pauses the game's clock, Next skips to the next step, and Stop ends the game.",
+                        "A round nobody plays, like a clue giver who runs out of time, is skipped and doesn't count.",
+                        "Points go to the scoreboard as they're won.",
+                    ]),
+                    ("h2", "Ending a game"),
+                    ("ul", [
+                        "A game ends after its set number of rounds or when someone reaches the target score. With neither set, it plays on until the host ends it.",
+                        "With Tie for the lead on, a tie for first plays on a round at a time until someone's ahead.",
+                        "QUEUE → Party Games → End Game, or End Game on the player page, ends it after this round or immediately.",
+                        "The final standings stay on the screen with music playing. Press Play or Next to go back to the playlist.",
+                    ]),
+                    ("tip", "Each game's timers, points and how it ends are under QUEUE → Party Games → Settings."),
+                ],
+                "subs": [
+                    {
+                        "title": "End Game [🛠]",
+                        "content": [
+                            ("h1", "End Game [🛠]"),
+                            ("p", "Shows while a party game is running. Choose to end the game after the current round, or immediately. "
+                                  "The final standings then show on the screen. The host can do the same with End Game on the player page."),
+                        ],
+                    },
+                    {
+                        "title": "Fake Title [🛠]",
+                        "content": [
+                            ("h1", "Fake Title [🛠]"),
+                            ("p", "Each round shows the cover of an anime you probably haven't seen, with its title hidden. "
+                                  "Everyone makes up a title for it, then picks the real one from among the fakes. Players: 3 or more."),
+                            ("h2", "How a round goes"),
+                            ("ul", [
+                                "Everyone writes a fake title on the player page.",
+                                "All the titles are shown without names, and everyone picks the one they think is real.",
+                                "The reveal goes one title at a time: who picked it, then whose fake it was. The real title comes last, with its theme.",
+                                "With few players, real titles of other obscure anime are mixed in with the fakes.",
+                                "While everyone's writing, the host can swap a cover they recognise for another.",
+                            ]),
+                            ("h2", "Scoring"),
+                            ("ul", [
+                                "Picking the real title scores.",
+                                "Your fake title scores for each player it fools.",
+                            ]),
+                            ("h2", "Which anime it uses"),
+                            ("p", "Fake Title draws from all the anime in your metadata, not just the playlist, and only uses covers that have been checked "
+                                  "for title censors. The shipped set comes with FILE → Import → Import Censors (Ramun's). In Settings you can leave out recent "
+                                  "or very popular series, or use only series in the playlist."),
+                        ],
+                    },
+                    {
+                        "title": "Fan Art [🛠]",
+                        "content": [
+                            ("h1", "Fan Art [🛠]"),
+                            ("p", "Each round, one player (the artist) draws an anime on the player page while everyone else guesses it. "
+                                  "The drawing shows on the screen as it's made. Players: 3 or more."),
+                            ("h2", "How a round goes"),
+                            ("ul", [
+                                "The artist picks one of three anime from the playlist: one well known, one middling and one obscure. They only see the titles.",
+                                "With Re-roll on, the artist can swap all three for new ones once a round. The old ones don't come back.",
+                                "Everyone else guesses by searching for the anime on the player page. Any season of the right show counts.",
+                                "Wrong guesses show in the feed; a right one only shows a check mark.",
+                                "With letter hints on, the title shows as blanks at half time, and a couple of letters fill in near the end.",
+                                "The round ends when time's up or everyone has it. Then the drawing, the anime's cover and title, and its theme.",
+                                "Guessers watch the drawing on the screen; it's hidden on their player page unless they open it.",
+                                "Each round the next player draws, and everyone draws once before anyone draws twice.",
+                            ]),
+                            ("h2", "Scoring"),
+                            ("ul", [
+                                "The first right guess scores the most, and each later right guess scores less.",
+                                "The artist scores for every two right guesses (rounded up).",
+                            ]),
+                        ],
+                    },
+                    {
+                        "title": "Higher or Lower [🛠]",
+                        "content": [
+                            ("h1", "Higher or Lower [🛠]"),
+                            ("p", "One anime's MAL score (or member count) is on the screen, and the next one's is hidden. "
+                                  "Everyone calls whether it's higher or lower. The new one then becomes the one to beat. Players: 1 or more."),
+                            ("h2", "How it goes"),
+                            ("ul", [
+                                "Calls come in rounds; Calls per round in Settings sets how many.",
+                                "With both MAL score and MAL members on in Settings, rounds take turns between them.",
+                            ]),
+                            ("h2", "Scoring"),
+                            ("ul", [
+                                "At the end of each round, the players with the most, second most and third most right calls score.",
+                            ]),
+                        ],
+                    },
+                    {
+                        "title": "Hot Takes [🛠]",
+                        "content": [
+                            ("h1", "Hot Takes [🛠]"),
+                            ("p", "Everyone writes funny answers to anime prompts, like \"Write a review of Bleach\" or \"A rejected title for Frieren\". "
+                                  "Then the answers go head to head, without names, and everyone who didn't write them votes for the one they like best. "
+                                  "Players: 4 or more."),
+                            ("h2", "How a round goes"),
+                            ("ul", [
+                                "Each prompt goes to two players. By default everyone writes one answer. With an odd number of players, "
+                                "the player left over gets a prompt of their own, which anyone who's done can take on as a bonus prompt.",
+                                "Set Prompts each player writes to 2, and everyone writes two answers and every prompt gets two.",
+                                "A review comes with the star rating its writer gives it.",
+                                "Writing has no clock until most writers are done, or it's gone on a while; then the rest get a countdown.",
+                                "The matchups are then shown one at a time, and everyone else votes for their favourite.",
+                                "The prompt types can be switched on or off in Settings.",
+                            ]),
+                            ("h2", "Scoring"),
+                            ("ul", [
+                                "Winning a matchup scores, and a clean sweep (every vote) scores more.",
+                                "The loser scores a little if anyone voted for them. A tie scores both.",
+                                "An answer left blank loses without a vote.",
+                            ]),
+                        ],
+                    },
+                    {
+                        "title": "Imposter [🛠]",
+                        "content": [
+                            ("h1", "Imposter [🛠]"),
+                            ("p", "A grid of 15 anime that share a theme. Everyone is told which one is the secret anime, except the Imposter. "
+                                  "Everyone gives a one-word clue, then the room votes on who's bluffing. Players: 3 or more."),
+                            ("h2", "How a round goes"),
+                            ("ul", [
+                                "Everyone writes a one-word clue for the secret anime. The Imposter has to bluff one.",
+                                "Discuss out loud, then vote for who you think the Imposter is.",
+                                "A caught Imposter gets one last guess at the anime.",
+                                "A round with fewer than two clues or two votes is skipped, and the Imposter stays a secret.",
+                            ]),
+                            ("h2", "Scoring"),
+                            ("ul", [
+                                "Voting for the Imposter scores.",
+                                "When the Imposter is caught, each innocent player scores.",
+                                "A caught Imposter who guesses the anime scores.",
+                                "An Imposter who escapes scores, and scores more if nobody voted for them at all.",
+                            ]),
+                        ],
+                    },
+                    {
+                        "title": "Majority [🛠]",
+                        "content": [
+                            ("h1", "Majority [🛠]"),
+                            ("p", "Each round has a prompt like \"An anime with a vampire\". Everyone names an anime that fits, and the biggest group scores. "
+                                  "Anime from the same franchise count as the same answer. Players: 3 or more."),
+                            ("h2", "How a round goes"),
+                            ("ul", [
+                                "One player picks the prompt from three, or writes their own. With The host picks every prompt on, the host picks each time.",
+                                "With Re-roll on, the picker can swap all three prompts for new ones once a round. The old ones don't come back.",
+                                "If the picker runs out of time, a prompt is picked at random.",
+                                "Everyone names an anime through the search on the player page.",
+                                "With Banned answer on (5 or more players), another player secretly bans an anime instead of answering. "
+                                "Anyone who names it scores nothing, and the banner scores for each of them, up to a limit.",
+                            ]),
+                            ("h2", "Scoring"),
+                            ("ul", [
+                                "Each player in the biggest group scores.",
+                            ]),
+                        ],
+                    },
+                    {
+                        "title": "Plot Points [🛠]",
+                        "content": [
+                            ("h1", "Plot Points [🛠]"),
+                            ("p", "Everyone sees a board of 16 words. Each round, one player (the Clue Giver) secretly chooses an anime and the two "
+                                  "words on the board it fits best. Everyone else sees the anime and picks the two words. Players: 3 or more."),
+                            ("h2", "How a round goes"),
+                            ("ul", [
+                                "The Clue Giver chooses from three anime from the playlist: one well known, one middling and one obscure. "
+                                "None has a board word in its title.",
+                                "With Re-roll on, the Clue Giver can swap all three for new ones once a round. The old ones don't come back.",
+                                "Everyone else picks two words on the player page. Picks can change until time's up.",
+                                "The anime counts as its whole franchise: every season, film and spin-off.",
+                                "Everyone's picks are shown on the screen, then the two words, with the anime's theme.",
+                                "The two words then leave the board and two new ones take their place. A word that's been on the board "
+                                "a while is swapped out too, one a round; Settings sets how long.",
+                                "Everyone gives a clue once before anyone gives one twice.",
+                            ]),
+                            ("h2", "Scoring"),
+                            ("ul", [
+                                "Each word a guesser finds scores.",
+                                "The Clue Giver scores for every two words the guessers find between them (rounded up), so a single word found counts too.",
+                            ]),
+                        ],
+                    },
+                    {
+                        "title": "Safe Bet [🛠]",
+                        "content": [
+                            ("h1", "Safe Bet [🛠]"),
+                            ("p", "Each round, one player (the namer) names as many anime as they can that fit a category, "
+                                  "and everyone else bets how many they'll manage. Players: 3 or more."),
+                            ("h2", "How a round goes"),
+                            ("ul", [
+                                "The namer secretly picks a category from three; only the chosen one is shown.",
+                                "With Re-roll on, the namer can swap all three for new ones once a round. The old ones don't come back.",
+                                "Everyone else bets in secret. Bets can change until betting ends and are shown at the end of the round.",
+                                "After a 3, 2, 1 countdown, the namer names anime through the search, against a clock that starts over with each right answer.",
+                                "Any season or spin-off of a show that fits counts, once per show.",
+                                "The round ends at the first anime that doesn't fit, when the clock runs out, or once the count passes every bet.",
+                                "Everyone names once before anyone names twice.",
+                            ]),
+                            ("h2", "Scoring"),
+                            ("ul", [
+                                "The closest bet scores, over or under, and all tied bets score. An exact bet scores more.",
+                                "A setting switches to the closest bet without going over, where a bet over the count scores nothing.",
+                                "The namer scores for every bet under their count.",
+                            ]),
+                        ],
+                    },
+                    {
+                        "title": "Storyteller [🛠]",
+                        "content": [
+                            ("h1", "Storyteller [🛠]"),
+                            ("p", "Everyone gets a secret hand of 6 anime cards. Each round, the storyteller picks one of theirs and gives a clue. "
+                                  "Everyone else adds an anime from their hand that fits the clue, then everyone votes for the storyteller's anime. "
+                                  "Players: 3 or more."),
+                            ("h2", "How a round goes"),
+                            ("ul", [
+                                "The storyteller picks a card from their hand and gives a clue for it.",
+                                "Everyone else picks a decoy from their hand that fits the clue.",
+                                "All the cards are shown together, and everyone except the storyteller votes for the one they think is the storyteller's.",
+                                "The reveal shows the votes on each card, then whose cards they were.",
+                                "The storyteller changes each round.",
+                            ]),
+                            ("h2", "Scoring"),
+                            ("ul", [
+                                "If some players find the storyteller's anime but not all, the storyteller and everyone who found it score 3.",
+                                "If everyone finds it, or nobody does, everyone except the storyteller scores 2.",
+                                "Each decoy scores 1 for its owner for every vote it gets.",
+                            ]),
+                            ("tip", "A good clue is one that some players get and some don't."),
+                        ],
+                    },
+                    {
+                        "title": "Timeline [🛠]",
+                        "content": [
+                            ("h1", "Timeline [🛠]"),
+                            ("p", "One anime at a time, everyone places it on a shared timeline by the year it aired, "
+                                  "picking the gap where it fits while its theme plays. Players: 1 or more."),
+                            ("h2", "How it goes"),
+                            ("ul", [
+                                "The timeline starts with a few anime on it (Cards on the timeline at the start in Settings).",
+                                "Anime from the same year stack in one column.",
+                                "Every card joins the timeline after its reveal, so the gaps get narrower.",
+                                "A card nobody places is skipped.",
+                                "The game ends after its set number of cards, or at the target score.",
+                            ]),
+                            ("h2", "Scoring"),
+                            ("ul", [
+                                "Placing an anime in the right gap scores. With Points for one off set, a gap next to the right one scores too.",
+                            ]),
+                        ],
+                    },
+                    {
+                        "title": "Who'd Win? [🛠]",
+                        "content": [
+                            ("h1", "Who'd Win? [🛠]"),
+                            ("p", "Two anime characters go head to head over a secret prompt, like \"Who'd make the best babysitter?\". "
+                                  "The two players argue it out, everyone else votes, and the winner stays on as champion. Players: 3 or more."),
+                            ("h2", "How a matchup goes"),
+                            ("ul", [
+                                "The challenger sees the prompt on their player page and picks a character for it from a hand of six, "
+                                "each from a different series: main, supporting and one-off characters, and a wild card.",
+                                "The champion, who doesn't see the prompt, keeps their character or swaps it for one from a new hand. "
+                                "With no champion yet, the next player picks a counter from a hand of six.",
+                                "The screen then reveals the prompt and both characters. The two argue it out loud while everyone else votes, "
+                                "changing their vote as often as they like until time's up.",
+                                "Meanwhile the two fighters can make their characters act up on the screen.",
+                                "The winner stays on as champion. A champion steps down undefeated after a set number of wins in a row.",
+                                "A round ends once everyone playing has fought.",
+                                "If the challenger or the counter-picker runs out of time, the matchup is skipped.",
+                            ]),
+                            ("h2", "Scoring"),
+                            ("ul", [
+                                "The winner scores. A clean sweep (every vote, at least two of them) scores more, "
+                                "and winning with a kept character a little more again.",
+                                "The loser scores a little if anyone voted for them. A tie scores both.",
+                                "Voting scores nothing, so nobody holds back a vote.",
+                            ]),
+                            ("p", "It uses characters from the playlist's anime that have pictures, from AniDB."),
+                        ],
+                    },
+                    {
+                        "title": "Settings [🛠]",
+                        "content": [
+                            ("h1", "Party Game Settings [🛠]"),
+                            ("p", "Each party game has its own settings window under QUEUE → Party Games → Settings:"),
+                            ("ul", [
+                                "Timers, in seconds, for each step of a round.",
+                                "Points for each way of scoring.",
+                                "How a game ends: Rounds per game (0 for no limit), Target score (0 for none), "
+                                "and Tie for the lead: play on until someone's ahead.",
+                                "A few games have more, like which anime Fake Title uses, Fan Art's letter hints, or Hot Takes's prompt types.",
+                            ]),
+                            ("p", "The host can also change most of these from the player page during a game. Changes made there apply to that game, "
+                                  "and the next game keeps them."),
+                        ],
+                    },
+                ],
+            },
         ],
     },
     {
         "title": "BONUS [🛠]", "icon": "🎲",
         "content": [
             ("h1", "BONUS [🛠]"),
-            ("p", "[WORK IN PROGRESS] Bonus question types for players to answer while a theme plays."),
+            ("p", "Bonus questions are extra questions about the theme that's playing, for extra points: "
+                  "the year it aired, its score, the studio, the song and more."),
+            ("h2", "Asking one"),
+            ("ul", [
+                "Pick a question from the BONUS menu. It shows on the screen with its rules and points, "
+                "and on the player page while the web server is running.",
+                "Without the web server, players answer out loud and you keep score.",
+                "With the web server, players answer on the player page. Each player gets one answer, and it locks once sent. "
+                "If a player picked something but didn't send it, it still counts when the question closes.",
+                "Answers come into the BONUS QUESTION ANSWERS list in the app, with the points each would score. "
+                "Click one to remove it, for example a joke answer.",
+            ]),
+            ("h2", "Closing it"),
+            ("ul", [
+                "Choose the same question again to close it. It also closes by itself when the next theme starts.",
+                "Closing scores the answers, shows the right answer and everyone's points on the player page, and adds the points to the scoreboard.",
+                "Opening a different question while one is open replaces it, and the first question's answers aren't scored. Close it first.",
+                "During a lightning round, questions are worth their lightning points (see Bonus Settings).",
+            ]),
+            ("tip", "Most questions need the theme's metadata to know the right answer. "
+                    "Import it with FILE → Import → Import Data (from GitHub), or fetch it with THEME → Fetch Theme Data."),
         ],
         "subs": [
             {
                 "title": "Auto Bonus at Start [🛠]",
                 "content": [
                     ("h1", "Auto Bonus at Start [🛠]"),
-                    ("p", "[WORK IN PROGRESS] Automatically start a bonus question at the beginning of each theme."),
+                    ("p", "Opens a bonus question by itself as each theme starts."),
+                    ("ul", [
+                        "Pick a question to ask it every theme, or Random for a different one each time. Pick it again, or Off, to stop.",
+                        "Random picks from Multiple Choice, Year, Score, Members, Popularity Rank, Tags, Studio, Artist and Song. "
+                        "Bonus Settings chooses which of these it uses and how it avoids repeats.",
+                        "With Buzzer, the buzzer stays open from theme to theme and is reset for each new one.",
+                        "Fixed lightning rounds with their own multiple choice question skip it.",
+                    ]),
                 ],
             },
             {
                 "title": "Free Form [🛠]",
                 "content": [
                     ("h1", "Free Form [🛠]"),
-                    ("p", "[WORK IN PROGRESS] Open a free-answer prompt."),
+                    ("p", "An open question: you ask it out loud, and players type their answer. "
+                          "The answer box suggests anime titles as they type, but any text is accepted."),
+                    ("ul", [
+                        "There's no stored right answer, so nothing is scored for you. "
+                        "Read the answers in the BONUS QUESTION ANSWERS list and give points on the scoreboard.",
+                        "Use it for anything: the anime's title, a character's name, what happens next...",
+                    ]),
                 ],
             },
             {
                 "title": "Buzzer [🛠]",
                 "content": [
                     ("h1", "Buzzer [🛠]"),
-                    ("p", "[WORK IN PROGRESS] Open a buzzer-only web bonus round."),
+                    ("p", "Players race to press BUZZ on the player page, then answer out loud in buzz order. "
+                          "It's in the BONUS menu while the web server is running."),
+                    ("ul", [
+                        "Each buzz shows on the screen with the player's place in the order, with a sound. The order also shows on the scoreboard.",
+                        "Points aren't given for you: judge the answers and give points on the scoreboard.",
+                    ]),
+                    ("h2", "While the buzzer is open"),
+                    ("p", "These show in the BONUS menu:"),
+                    ("ul", [
+                        "Lock: stops anyone buzzing until you unlock it.",
+                        "Reset: clears the buzzes so everyone can buzz again. It doesn't change the lock.",
+                        "Bz Pause: pauses the theme when someone buzzes.",
+                        "Bz Multi: lets a player buzz again once their earlier buzz has had its turn.",
+                        "Bz Timer: gives each player who buzzed a set number of seconds to answer, in buzz order, "
+                        "with a countdown on the screen and the player page. 0 turns it off. "
+                        "With Bz Pause on too, the theme carries on after the last player's turn.",
+                        "Next Answer: ends the current player's turn early and moves to the next.",
+                    ]),
                 ],
             },
             {
                 "title": "Multiple Choice [🛠]",
                 "content": [
                     ("h1", "Multiple Choice [🛠]"),
-                    ("p", "[WORK IN PROGRESS] Multiple-choice: guess the anime from 4 options."),
+                    ("p", "Guess the anime from 4 titles, labelled A to D. "
+                          "The wrong ones are similar anime (shared studios and tags), never from the same series."),
+                    ("ul", [
+                        "Worth 2 points, or 1 in lightning rounds.",
+                        "Good for players who know the anime but can't recall its name.",
+                    ]),
                 ],
             },
             {
                 "title": "Year [🛠]",
                 "content": [
                     ("h1", "Year [🛠]"),
-                    ("p", "[WORK IN PROGRESS] Guess the year this anime first aired."),
+                    ("p", "Guess the year the anime first aired."),
+                    ("ul", [
+                        "The closest guess gets 1 point, or 2 if it's the exact year. Players tied for closest all score.",
+                        "Each year can only be guessed once. On the player page, a year someone already took can't be picked.",
+                    ]),
                 ],
             },
             {
                 "title": "Score [🛠]",
                 "content": [
                     ("h1", "Score [🛠]"),
-                    ("p", "[WORK IN PROGRESS] Guess the MyAnimeList score (0.0–10.0)."),
+                    ("p", "Guess the anime's MyAnimeList score, from 0.0 to 10.0."),
+                    ("ul", [
+                        "The closest guess gets 1 point, or 2 if it's exact to one decimal place. Players tied for closest all score.",
+                        "Each score can only be guessed once.",
+                        "Scores change over time. FILE → Refresh Metadata → Refresh Tenrai (MAL) updates them.",
+                    ]),
                 ],
             },
             {
                 "title": "Members [🛠]",
                 "content": [
                     ("h1", "Members [🛠]"),
-                    ("p", "[WORK IN PROGRESS] Guess the number of MyAnimeList members."),
+                    ("p", "Guess how many MyAnimeList users have the anime on their list. Death Note, for example, has over 4 million."),
+                    ("ul", [
+                        "Players build their number with buttons on the player page, like +10 000 and +500 000.",
+                        "The closest guess gets 1 point, or 2 if it's within 10% of the real number. Players tied for closest all score.",
+                        "Members grow over time. FILE → Refresh Metadata → Refresh Tenrai (MAL) updates them.",
+                    ]),
                 ],
             },
             {
                 "title": "Popularity Rank [🛠]",
                 "content": [
                     ("h1", "Popularity Rank [🛠]"),
-                    ("p", "[WORK IN PROGRESS] Guess the popularity rank on MyAnimeList."),
+                    ("p", "Guess the anime's popularity rank on MyAnimeList, where #1 has the most members."),
+                    ("ul", [
+                        "Players pick it with a slider on the player page.",
+                        "The closest guess gets 1 point, or 2 if it's within 5% of the real rank. Players tied for closest all score.",
+                        "Each rank can only be guessed once.",
+                    ]),
                 ],
             },
             {
                 "title": "Tags [🛠]",
                 "content": [
                     ("h1", "Tags [🛠]"),
-                    ("p", "[WORK IN PROGRESS] Guess the genres/themes/demographics tags."),
+                    ("p", "Pick the anime's tags (genres, themes and demographic) from a list. "
+                          "The question says how many it has, and players can pick up to that many."),
+                    ("ul", [
+                        "1 point for each right tag, minus 1 for each wrong one. Nobody goes below 0.",
+                        "The list mixes the real tags with others from your library.",
+                    ]),
                 ],
             },
             {
                 "title": "Studio [🛠]",
                 "content": [
                     ("h1", "Studio [🛠]"),
-                    ("p", "[WORK IN PROGRESS] Guess the studio that made this anime."),
+                    ("p", "Pick the studio that made the anime, from 4. "
+                          "The wrong ones are other studios in your library, with the busier studios more likely. Worth 1 point."),
                 ],
             },
             {
                 "title": "Artist [🛠]",
                 "content": [
                     ("h1", "Artist [🛠]"),
-                    ("p", "[WORK IN PROGRESS] Guess the artist who performed the theme."),
+                    ("p", "Pick the artist or band who performs the theme, from 4. "
+                          "The wrong ones are artists from other anime, more likely from anime with the same tags. Worth 1 point."),
                 ],
             },
             {
                 "title": "Song Title [🛠]",
                 "content": [
                     ("h1", "Song Title [🛠]"),
-                    ("p", "[WORK IN PROGRESS] Guess the name of the song."),
+                    ("p", "Pick the theme's song title, from 4. "
+                          "One wrong choice is another song by the same artist when there is one, "
+                          "and the rest are songs from anime with the same tags. Worth 1 point."),
                 ],
             },
             {
                 "title": "Characters [🛠]",
                 "content": [
                     ("h1", "Characters [🛠]"),
-                    ("p", "[WORK IN PROGRESS] Identify 2 characters from this anime out of 6 shown."),
+                    ("p", "6 character pictures appear on the screen, labelled A to F. One is from this anime; the rest are from similar anime. "
+                          "Bonus Settings can make it up to 5 right ones."),
+                    ("ul", [
+                        "The player page shows the same pictures to pick from.",
+                        "Choose Characters again to show which were right. That also scores the answers. Choose it a third time to close it.",
+                        "The right ones are usually minor characters, so it's harder than spotting the lead.",
+                        "1 point for each right pick. It needs the anime's character data from AniDB.",
+                        "Random doesn't include it unless you turn it on in Bonus Settings.",
+                    ]),
                 ],
             },
             {
                 "title": "Bonus Settings [🛠]",
                 "content": [
                     ("h1", "Bonus Settings [🛠]"),
-                    ("p", "[WORK IN PROGRESS] Configure points, lightning points, and random eligibility for each bonus type."),
+                    ("p", "Opens the Bonus Round Settings Editor, a list of every question type and its settings."),
+                    ("ul", [
+                        "Double-click a True or False value to flip it. Double-click a number, type the new one and press Enter.",
+                        "Apply uses your changes. Save As keeps them under a name to Load later, and X deletes a saved set. "
+                        "Load Defaults goes back to the defaults.",
+                    ]),
+                    ("h2", "For each question"),
+                    ("ul", [
+                        "points and lightning_points: what a right answer is worth, normally and in lightning rounds. "
+                        "Year, Score, Members and Popularity Rank have points_close (closest guess) and points_exact instead. "
+                        "Tags use points_per_tag, and Characters points_per_correct.",
+                        "exact_pct: for Members and Popularity Rank, how close counts as exact. 0.10 means within 10%.",
+                        "popup: show the question on the screen.",
+                        "included_in_random: whether Auto Bonus at Start → Random can pick it.",
+                        "show_in_menu: hide a question you never use from the BONUS menu.",
+                        "Characters: num_correct is how many of the 6 are right (1 to 5), and scale is the size of the pictures.",
+                        "Buzzer: player_buzz_popup shows buzzes on the screen, sound and sound_volume set the buzz sound, "
+                        "and the Bz settings from the BONUS menu are here too.",
+                    ]),
+                    ("h2", "_global and random"),
+                    ("ul", [
+                        "_global popup turns off the on-screen question for every type at once. "
+                        "suppress_popup_when_top_info hides it in lightning rounds while the info line at the top of the screen shows.",
+                        "random no_repeat stops Random asking the same type twice in a row. "
+                        "cycle_all makes it go through every type before repeating one.",
+                    ]),
                 ],
             },
         ],

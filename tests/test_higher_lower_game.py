@@ -73,6 +73,21 @@ def test_member_counts_read_short_to_three_figures():
     assert value_text("score", 7.271) == "7.27"
 
 
+def test_both_anime_can_supply_music_while_only_the_revealed_value_gets_a_popup():
+    from _app_scripts.queue_round.higher_lower import Session
+
+    game, _ = make_game()
+    session = Session.__new__(Session)
+    session.game, session.failed_clips = game, {game.anchor: game.turn}
+    assert session._clip_card(game.view(0)) == game.challenger
+    assert session._info_card(game.view(0)) == game.anchor
+    assert call(game, "seat0", "higher")
+    game.advance(2)
+    session.failed_clips = {game.challenger: game.turn}
+    assert session._clip_card(game.view(2)) == game.anchor
+    assert session._info_card(game.view(2)) == game.challenger
+
+
 def test_calls_are_private_changeable_and_cut_the_clock_once_everyone_is_in():
     game, names = make_game()
     assert call(game, "seat0", "higher") and call(game, "seat0", "lower")

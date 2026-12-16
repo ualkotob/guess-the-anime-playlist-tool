@@ -2,7 +2,8 @@
 it, picking real anime from the search. The drawing shows on the TV and the phones as it's made.
 
 The artist chooses from three of the playlist's anime, one from each popularity group (well known, middling and
-obscure), seeing only the titles. Anime drawn lately on the playlist are offered last. A guess from the same franchise counts. Wrong guesses show in the feed; a right one only shows a check
+obscure), seeing only the titles. Anime drawn lately on the playlist are offered last. Once a round (a setting) the
+artist can re-roll, swapping all three for new ones; the old ones don't come back. A guess from the same franchise counts. Wrong guesses show in the feed; a right one only shows a check
 mark. With hints on, the title's letters show as blanks at half time and a couple fill in near the end. The turn
 ends when the time's up or everyone has it; then the drawing, the anime's cover and title, and its theme.
 
@@ -19,7 +20,7 @@ from dataclasses import dataclass
 import math
 
 from _app_scripts.queue_round import party_history
-from _app_scripts.queue_round.party_game import ALL_IN_SECONDS, RECAP_SECONDS, PartyGame
+from _app_scripts.queue_round.party_game import ALL_IN_SECONDS, RECAP_SECONDS, REROLL, PartyGame
 
 
 TITLE = "Fan Art"
@@ -48,6 +49,7 @@ class Settings:
     draw: int = 80          # seconds to draw (and guess)
     result: int = 8         # seconds on the answer, with its theme
     hints: bool = True      # the title's letters as blanks at half time, a couple filled in near the end
+    reroll: bool = True     # the artist can swap all three anime for new ones, once a round
     rounds: int = 0         # the game ends after this many rounds (one artist's drawing each); 0 for no limit
     target: int = 0         # ...or once someone reaches this score; 0 for none
     tiebreak: bool = False  # a tie for the lead at the end plays on until someone's ahead
@@ -167,11 +169,13 @@ class Game(PartyGame):
             order = self.rotation
         return next((key for key in order if key in eligible and key not in self.drawn), None)
 
-    def _offer(self):
+    def _offer(self, avoid=()):
         """Anime for the artist: one from each popularity group (the nearest group, when one runs out), each the
         freshest on the pile from a franchise nobody's drawn yet this game. Offered ones go to the bottom of the
-        pile, so the next artist sees others."""
+        pile, so the next artist sees others. None from the franchises of avoid (card ids): a re-roll's old ones."""
         offers, taken = [], set()
+        for card_id in avoid:
+            taken |= self.cards[card_id].franchises
         for tier in range(CHOICES):
             card_id = self._freshest(tier, self.dealt | taken)
             if card_id is None:
@@ -180,7 +184,7 @@ class Game(PartyGame):
             taken |= self.cards[card_id].franchises
         if len(offers) < CHOICES and self.dealt:       # nearly every franchise drawn: all back in
             self.dealt = set()
-            return self._offer()
+            return self._offer(avoid)
         self.deck = offers + [card_id for card_id in self.deck if card_id not in offers]
         self.rng.shuffle(offers)
         return offers
@@ -214,6 +218,7 @@ class Game(PartyGame):
         self.artist = self._scheduled_turn_player = artist
         self.round_players = [key for key in self.rotation if key in eligible]
         self.offers = self._offer()
+        self.rerolled = False
         self.card = None
         self._clear_turn()
         self.turn += 1
@@ -232,8 +237,9 @@ class Game(PartyGame):
         return self.round_players
 
     def _on_turn_assigned(self, previous):
-        """A new artist: fresh anime to choose from (the old artist saw these)."""
+        """A new artist: fresh anime to choose from (the old artist saw these), and a re-roll of their own."""
         self.offers = self._offer()
+        self.rerolled = False
         self.artist_gone = None
 
     def guessers(self):
@@ -314,9 +320,11 @@ class Game(PartyGame):
         if self.phase == "pick":
             if key != self.artist or key not in self._active():
                 return False
-            if event.get("role_revision", self.role_revision) != self.role_revision:
+            if event.get("role_revision", self.role_revision) != self.role_revision or self._stale_deal(event):
                 return False
             choice = event.get("choice")
+            if choice == REROLL:
+                return self._can_reroll() and self._reroll(now, self._offer(self.offers))
             if choice not in [str(index) for index in range(len(self.offers))]:
                 return False
             self._choose(self.cards[self.offers[int(choice)]], self._clock(now))
@@ -506,6 +514,9 @@ class Game(PartyGame):
             "offers": [self.card_view(card_id, cover=False) for card_id in self.offers]
             if artist and phase == "pick" else [],
             "can_pick": artist and phase == "pick" and key in active,
+            "can_reroll": artist and phase == "pick" and key in active and self._can_reroll(),
+            "deal": self.deal,
+            "reroll": self.settings.reroll,
             "can_draw": artist and phase == "draw",
             "can_guess": guessing,
             # The artist sees the titles they're drawing, never the cover; everyone sees it all at the answer.

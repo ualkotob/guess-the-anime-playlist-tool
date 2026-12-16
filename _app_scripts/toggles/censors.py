@@ -366,7 +366,9 @@ def apply_censors(time, length):
     """Apply Censors"""
     global censor_used, mute_censor_used
     if (censors_enabled or censors_nsfw_enabled) and not mismatch_round.mismatch_visuals and not streaming.currently_streaming:
-        check_file_censors(state.playback.currently_playing.get('filename'), time, True)
+        check_file_censors(
+            state.playback.currently_playing.get('filename'), streaming.theme_playback_time(time), True
+        )
     else:
         remove_all_censor_boxes()
         if mute_censor_used:

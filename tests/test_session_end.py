@@ -114,7 +114,7 @@ def test_end_screen_uses_regular_font_on_every_machine(monkeypatch, end_screen, 
     assert narrow_requests
     assert not any(narrow_requests)
     first_play_lines = [text for text in rendered_text if "FIRST-TIME" in text]
-    if first_plays is None:
+    if first_plays in (None, 0):
         assert first_play_lines == []
     else:
         suffix = "S" if first_plays != 1 else ""

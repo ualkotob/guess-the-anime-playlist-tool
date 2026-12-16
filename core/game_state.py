@@ -107,6 +107,7 @@ class GameState:
             mpv_always_on_top=False,
             volume_level=100,
             bgm_volume=1.0,
+            party_effects_volume=1.0,
             stream_volume_boost=0,
             disable_video_audio=False,
             light_muted=False,

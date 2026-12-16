@@ -1,5 +1,6 @@
 """Rules for Majority: a prompt like "An anime with a vampire", everyone names an anime, and the biggest group
-scores. Each round one player (or the host, every time) picks the prompt from three, or writes one.
+scores. Each round one player (or the host, every time) picks the prompt from three, or writes one. Once a round (a
+setting) the picker can re-roll, swapping all three for new ones; the old ones don't come back.
 
 With the banned answer on, another player secretly bans an anime instead of answering. Anyone who names it
 scores nothing, and the banner scores for each of them (up to a limit). The ban gets a moment of its own at the
@@ -12,7 +13,7 @@ out gets a prompt picked for them at random, since everyone else can still play 
 from collections import Counter
 from dataclasses import dataclass
 
-from _app_scripts.queue_round.party_game import ALL_IN_SECONDS, PartyGame
+from _app_scripts.queue_round.party_game import ALL_IN_SECONDS, REROLL, PartyGame
 
 
 TITLE = "Majority"
@@ -37,10 +38,11 @@ RECAP_SECONDS = 6
 
 @dataclass(frozen=True)
 class Settings:
-    pick: int = 30          # seconds to choose a prompt or write one
+    pick: int = 45          # seconds to choose a prompt or write one
     answer: int = 60        # seconds to name an anime
     result: int = 8         # seconds on the biggest group, with its theme
     host_picks: bool = False    # the host picks every prompt (and still answers, if they're playing)
+    reroll: bool = True     # the picker can swap all three prompts for new ones, once a round
     ban: bool = True        # another player secretly bans an anime each round (with 5 or more playing)
     rounds: int = 0         # the game ends after this many rounds; 0 for no limit
     target: int = 0         # ...or once someone reaches this score; 0 for none
@@ -133,6 +135,7 @@ class Game(PartyGame):
             self.picker = self._scheduled_turn_player = self._next_after(self._scheduled_turn_player, eligible)
             self.banner = self._next_after(self.picker, eligible) if self.ban_round(eligible) else None
         self.offers = self.pool.offer(OFFERS)
+        self.rerolled = False
         self.prompt, self.written = "", False
         self.answers, self.ban, self.groups = {}, None, []
         self.caught, self.winners, self.results, self.scored = set(), set(), {}, False
@@ -144,6 +147,7 @@ class Game(PartyGame):
         return self.round_players
 
     def _on_turn_assigned(self, previous):
+        self.rerolled = False       # the new picker gets a re-roll of their own
         if self.picker == self.banner:
             eligible = self._active().intersection(self.round_players)
             self.banner = previous if previous in eligible else self._next_after(self.picker, eligible, skip=(self.picker,))
@@ -200,8 +204,11 @@ class Game(PartyGame):
             if not picking or event.get("role_revision", self.role_revision) != self.role_revision:
                 return False
             choice = event.get("choice")
-            if choice is not None:
-                if choice not in [str(index) for index in range(len(self.offers))]:
+            if choice == REROLL:
+                return self._can_reroll() and self._reroll(
+                    now, self.pool.offer(OFFERS, avoid=[prompt.key for prompt in self.offers]))
+            if choice is not None:      # one of the offers, as they were dealt (a written prompt doesn't mind)
+                if choice not in [str(index) for index in range(len(self.offers))] or self._stale_deal(event):
                     return False
                 self._choose(self.offers[int(choice)], False, self._clock(now))
             else:
@@ -400,6 +407,9 @@ class Game(PartyGame):
             "ban_setting": self.settings.ban,
             "role": role,
             "can_pick": picking,
+            "can_reroll": picking and self._can_reroll(),
+            "deal": self.deal,
+            "reroll": self.settings.reroll,
             "can_answer": role in ("answerer", "picker") and key in active and phase == "answer",
             "can_ban": role == "banner" and key in active and phase == "answer",
             "own_answer": self.card_view(own) if own else None,

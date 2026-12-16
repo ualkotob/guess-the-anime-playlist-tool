@@ -15,6 +15,8 @@ ALL_IN_SECONDS = 3      # grace period once everyone has acted
 START_SECONDS = 5       # the countdown once the host starts the game
 RECAP_SECONDS = 8       # round scores, with time for the standings to settle
 MIN_LEFT = 5            # a clock shortened by a settings change mid-phase still leaves this long
+REROLL_LEFT = 10        # a re-roll leaves at least this long to choose from the new choices
+REROLL = "reroll"       # the choice a re-roll sends (Safe Bet, Fan Art, Majority)
 TOKEN_WAIT = 1.0        # vote tokens wait under the board, showing who voted
 TOKEN_MOVE_TIME = 0.8   # ...then fly one after another to where they voted
 TOKEN_MOVE_STEP = 0.25
@@ -108,6 +110,8 @@ class PartyGame:
         self.skip_note = ""         # why the last round was skipped: shown until the next one is under way
         self.revision = 0
         self.used_keys = []         # what the game has shown (anime, themes), for the playlist's history
+        self.rerolled = False       # the chooser has swapped this turn's choices for new ones (games with re-rolls)
+        self.deal = 0               # changes with every re-roll, so a choice tapped on the old ones doesn't land
 
     # ── hooks ─────────────────────────────────────────────────────────────
     @property
@@ -152,6 +156,28 @@ class PartyGame:
     def _round_limit(self):
         """How many rounds the game lasts; 0 for no limit."""
         return 0
+
+    # ── re-rolls ──────────────────────────────────────────────────────────
+    def _stale_deal(self, event):
+        """A choice made on choices a re-roll has since swapped out."""
+        return event.get("deal", self.deal) != self.deal
+
+    def _can_reroll(self):
+        return not self.rerolled and bool(getattr(self.settings, "reroll", False))
+
+    def _reroll(self, now, offers):
+        """The chooser swaps all their choices for new ones (once a round, see _can_reroll): the old ones don't come
+        back. The clock keeps going, with at least REROLL_LEFT seconds left to read the new ones."""
+        if not offers:
+            return False
+        self.offers = offers
+        self.rerolled = True
+        self.deal += 1
+        now = self._clock(now)
+        if self.deadline is not None and self.deadline - now < REROLL_LEFT:
+            self._set_timer(now, REROLL_LEFT, self.clock_setting)
+        self._touch()
+        return True
 
     # ── time ──────────────────────────────────────────────────────────────
     def _touch(self):

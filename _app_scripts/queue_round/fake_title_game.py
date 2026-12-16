@@ -42,7 +42,7 @@ LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 @dataclass(frozen=True)
 class Settings:
     write: int = 75         # seconds to write a fake title
-    vote: int = 30          # seconds to pick the real one
+    vote: int = 45          # seconds to pick the real one
     result: int = 8         # seconds on the real title and cover, with its theme
     rounds: int = 0         # the game ends after this many rounds; 0 for no limit
     target: int = 0         # ...or once someone reaches this score; 0 for none

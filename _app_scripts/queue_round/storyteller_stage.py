@@ -85,6 +85,7 @@ def _looking_at(view, since):
 class Stage(PartyStage):
     HEADER, INFO, TURN = HEADER, INFO, TURN
     RULES, SCORING = RULES, SCORING
+    SOUNDS = ("card_up", "storyteller_card")
 
     def __init__(self, player):
         super().__init__(player)
@@ -458,6 +459,7 @@ class Stage(PartyStage):
             self._draw_board(canvas, cards, area)
             self._draw_ballots(canvas, view.get("ballots") or [])
         elif phase == "reveal" and stage == "card" and spot_card is not None:
+            self.frame_sound = ("storyteller_card" if spot_card.get("answer") else "card_up", spot_card["id"])
             self._draw_reveal(canvas, spot_card, spotlight, area, cards, rise, shown)
         elif phase == "reveal" and not (stage == "tokens" and self._draw_token_flight(
                 canvas, cards, area, since, view.get("ballots") or [])):

@@ -67,10 +67,10 @@ REVEAL_SECONDS = 4 * (STEP_IN + STEP_MOVE) + PROMPT_HOLD + 2 * CARD_HOLD + VS_HO
 
 @dataclass(frozen=True)
 class Settings:
-    pick: int = 25          # seconds to pick a character for the prompt (the matchup's skipped when time's up)
-    counter: int = 20       # seconds to answer it: a counter-pick (skipped when time's up), or the champion's keep or
+    pick: int = 30          # seconds to pick a character for the prompt (the matchup's skipped when time's up)
+    counter: int = 30       # seconds to answer it: a counter-pick (skipped when time's up), or the champion's keep or
                             # swap (keeps when time's up)
-    vote: int = 20          # seconds to argue and vote; it never ends early, so votes can change until time's up
+    vote: int = 30          # seconds to argue and vote; it never ends early, so votes can change until time's up
     result: int = 6         # seconds on a matchup's result
     reign: int = 3          # a champion steps down undefeated after this many wins in a row; 0 for no limit
     rounds: int = 0         # the game ends after this many rounds (everyone fighting once); 0 for no limit
@@ -92,6 +92,7 @@ class Card:
     role: str = "s"         # "m" a main character, "s" supporting, "a" a one-off
     tier: int = 0           # its series' popularity group
     franchise: str = ""     # characters of one franchise never share a hand
+    tracks: tuple[str, ...] = ()    # openings and endings from the anime this character was dealt from
 
 
 @dataclass(frozen=True)

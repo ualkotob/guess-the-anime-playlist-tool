@@ -437,9 +437,10 @@ HTML = r"""
     const matchup = view.matchup;
     const titles = { lobby: 'Get ready', waiting: 'Next matchup', reveal: 'The reveal', result: 'The result',
       recap: 'Round scores', finished: 'Final standings' };
-    const title = view.phase === 'pick' && view.can_pick ? 'Your secret prompt'
+    const heading = view.phase === 'pick' && view.can_pick ? 'Your secret prompt'
       : view.phase === 'counter' && view.can_pick ? (view.keep ? 'Keep or swap?' : 'Pick a counter')
-      : titles[view.phase] || (matchup ? 'Matchup ' + matchup.number : 'Who’d Win?');
+      : titles[view.phase];
+    const title = matchup ? 'Matchup ' + matchup.number + (heading ? ' · ' + heading : '') : heading || 'Who’d Win?';
     setText(panel.querySelector('.pp-title'), title);
     setText(panel.querySelector('.pp-info'), infoText());
     renderPrompt();

@@ -250,6 +250,7 @@ HTML = r"""
   function renderOffers() {
     const picking = Boolean(view.can_pick);
     offersBox.hidden = !picking;
+    Party.reroll(offersBox, 'Three new categories. These three won’t come back.');
     if (!picking) return;
     const key = JSON.stringify([view.turn, view.role_revision, view.offers]);
     if (offersBox.dataset.key !== key) {
@@ -393,7 +394,7 @@ HTML = r"""
   }
 
   function renderRules() {
-    const key = JSON.stringify([view.scoring, view.answer_seconds]);
+    const key = JSON.stringify([view.scoring, view.answer_seconds, view.reroll]);
     const rules = panel.querySelector('.sb-rules');
     if (rules.dataset.key === key) return;
     rules.dataset.key = key;
@@ -405,6 +406,7 @@ HTML = r"""
     const scoring = view.scoring;
     rules.replaceChildren(
       item('Each round, one player is the ', bold('namer'), ': they secretly pick a category from three, then name as many anime as they can that fit it.'),
+      ...(view.reroll ? [item('Once a round, the namer can ', bold('re-roll'), ' for three new categories. The old ones don’t come back.')] : []),
       item('Everyone else ', bold('bets'), ' how many they’ll name. Bets stay secret until the end of the turn, and you can change yours until betting ends.'),
       item('The namer finds each anime by searching for it. Any season or spin-off of a show that fits counts, once per show. The category’s own words don’t find anime on their own.'),
       item('After a ', bold('3, 2, 1'), ' countdown, the namer has ', bold(view.answer_seconds + ' seconds'), ' for each answer: every right one starts the clock again. The ', bold('first wrong answer'), ' ends the turn, and so does the clock running out, or ', bold('naming more than every bet'), '.'),

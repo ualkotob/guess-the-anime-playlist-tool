@@ -23,6 +23,7 @@ from core.game_state import state
 from _app_scripts.file import player_colors
 from _app_scripts.playback import image_overlay, osd_text, progress_bar
 from _app_scripts.queue_round.party_game import TOKEN_MOVE_TIME, TOKEN_WAIT, token_flight, token_step
+from _app_scripts.queue_round.party_sounds import PartySounds
 
 
 BACKDROP_OSD_ID = 49      # free slot below the lightning layers (50-59)
@@ -306,6 +307,8 @@ class PartyStage:
     TURN = "Party Turn"
     RULES = ()                  # the lobby's "how to play" lines; **text** is drawn bold
     SCORING = ()
+    CLOCKED_PHASES = ()         # animations running from the game's pause-aware phase timer
+    SOUNDS = ()                 # the effects this board plays (party_sounds names), made in the background as it opens
 
     def __init__(self, player):
         self.player = player
@@ -318,6 +321,8 @@ class PartyStage:
         self.zoom = None
         self.scene = None
         self.scene_start = 0.0
+        self.sounds = PartySounds(self.SOUNDS)
+        self.frame_sound = None     # (effect, beat) for the frame on the TV
         self.tokens_end = float("inf")  # when the vote tokens finish flying to where they voted
         self.join_url = ""          # set by the session: the address players open to join
         self.saved_colors = {}      # set by the session: name -> {"bg", "text"} chosen on the scoreboard or web
@@ -377,6 +382,7 @@ class PartyStage:
         return tile
 
     def close(self):
+        self.sounds.stop()
         osd_text.set_countdown()
         progress_bar.clear_progress_bar()
         for name in (self.HEADER, self.INFO, self.TURN):
@@ -991,7 +997,12 @@ class PartyStage:
         w, h = self.player.get_osd_size()
         progress_bar.update_party_progress_bar(view["remaining"], view.get("timer_duration"), (w, h))
         if w < 200 or h < 150:
+            self.sounds.stop()
             return
+        self._render_frame(view, now, revision, w, h)
+        self.sounds.update(self.scene, self.frame_sound, view["paused"] or self.zoom is not None)
+
+    def _render_frame(self, view, now, revision, w, h):
         self.modifier = min(w / 2560, h / 1440)
         self.border = max(2, round(4 * min(w / 1920, h / 1080)))
         scene = self._scene(view)
@@ -1000,6 +1011,8 @@ class PartyStage:
             self.scene_start = now
             self.zoom = None
             self.tokens_end = float("inf")
+        if "scene_elapsed" in view:
+            self.scene_start = now - view["scene_elapsed"]
         since = now - self.scene_start
         cards = self._cover_cards(view)
         self.preload(cards)
@@ -1025,6 +1038,7 @@ class PartyStage:
             return
         self.paint_key = key
         self.hitboxes = []
+        self.frame_sound = None
 
         top = osd_text.measure_floating_text(header, LABEL_SIZE, HEADER_WIDTH, True, osd_size=(w, h))
         label = osd_text.measure_floating_text(info or turn, LABEL_SIZE, INFO_WIDTH, osd_size=(w, h))

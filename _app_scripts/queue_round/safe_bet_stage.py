@@ -124,6 +124,8 @@ def flips_done(view):
 
 class Stage(PartyStage):
     HEADER, INFO, TURN = HEADER, INFO, TURN
+    CLOCKED_PHASES = ("run",)   # the answer timer starts again with each new answer
+    SOUNDS = ("tick_3", "tick_2", "tick_1", "go")
 
     def header_text(self, view):
         return header_text(view)
@@ -178,12 +180,14 @@ class Stage(PartyStage):
             left, right = self._columns(area)
             self._draw_count(canvas, view, left, since)
             number, into = countdown(view)
+            self.frame_sound = (f"tick_{number}", number)      # each number its own pitch, rising to GO
             self._draw_countdown(canvas, right, str(number), 1 + POP_GROW * (1 - _smooth(into / COUNT_POP)))
             self._draw_strip(canvas, view)
         elif phase == "run":
             left, right = self._columns(area)
             self._draw_count(canvas, view, left, since)
             if since < GO_SECONDS and not view["count"]:
+                self.frame_sound = ("go", 0)
                 self._draw_countdown(canvas, right, "GO!", 1 + POP_GROW * (1 - _smooth(since / COUNT_POP)))
             else:
                 self._draw_answers(canvas, view, right, since)

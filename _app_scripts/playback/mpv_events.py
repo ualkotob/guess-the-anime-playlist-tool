@@ -13,7 +13,7 @@ Main calls register_observers(player) once and schedules _poll_mpv_clicks.
 import queue
 
 from core.game_state import state
-from _app_scripts.playback import coming_up_ui, blind_screen, transport, osd_text
+from _app_scripts.playback import coming_up_ui, blind_screen, transport, osd_text, streaming
 from _app_scripts.queue_round import party
 from _app_scripts.queue_round.lightning_rounds import (
     filter_overlay, edge_overlay, peek_overlay, grow_overlay,
@@ -42,6 +42,10 @@ def _on_player_idle(name, is_idle):
             # Only call stop() if currently_playing hasn't changed since we fired
             # (i.e. stop() wasn't already called by something else).
             if state.playback.currently_playing is snapshot and snapshot and not party.active():
+                if (streaming.is_ost_timeline() and streaming.currently_streaming
+                        and streaming.get_stream_wall_start() is None):
+                    # The round's startup timer will retry the original clip.
+                    return
                 try:
                     transport.stop()
                 except Exception:

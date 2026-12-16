@@ -165,24 +165,26 @@ class PromptPool:
     def _fits(self, prompt):
         return not prompt.rule or self.fit[prompt.key] >= FIT_MINIMUM
 
-    def _candidates(self):
-        resting = set(self.played_here) | self.offered
+    def _candidates(self, avoid=frozenset()):
+        resting = set(self.played_here) | self.offered | avoid
         fresh = [prompt for prompt in self.prompts if prompt.key not in resting]
         if not any(self._fits(prompt) for prompt in fresh):
             # Every prompt that suits this playlist has been played here: start over, but let the latest rest.
             del self.played_here[:-KEEP_ON_RESET]
-            resting = set(self.played_here) | self.offered
+            resting = set(self.played_here) | self.offered | avoid
             fresh = [prompt for prompt in self.prompts if prompt.key not in resting]
         fitting = [prompt for prompt in fresh if self._fits(prompt)]
         return fitting, [prompt for prompt in fresh if not self._fits(prompt)]
 
-    def offer(self, count=3):
+    def offer(self, count=3, avoid=()):
         """Up to count prompts: each from a different section where possible, the least played anywhere
-        first, and ones that suit the playlist before ones that don't."""
-        fitting, others = self._candidates()
+        first, and ones that suit the playlist before ones that don't. None of avoid (keys): a re-roll's old
+        ones."""
+        avoid = frozenset(avoid)
+        fitting, others = self._candidates(avoid)
         if len(fitting) + len(others) < count:      # a long game has offered nearly everything: offer again
             self.offered.clear()
-            fitting, others = self._candidates()
+            fitting, others = self._candidates(avoid)
         chosen = []
         for pool in (fitting, others):
             pool = [prompt for prompt in pool if prompt not in chosen]

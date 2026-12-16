@@ -35,8 +35,7 @@ STAMP_EDGE = (20, 0, 5, 255)
 SPOT_DIM = 165            # how dark the titles go behind the one having its turn
 SPOT_FILL = 250           # the panel in the middle is solid, so the titles behind it don't show through
 SPOT_FROM = 0.85          # ...and zooms up from this size as it comes up
-STAMP_SHARE = 0.22        # of the panel's text width kept at the bottom right for the verdict's stamp...
-STAMP_TUCK = 0.35         # ...where it goes, after landing large over the middle of the panel
+STAMP_SHARE = 0.22        # of the panel's text width kept at the bottom right for the verdict's stamp
 LETTER_FILL = (0, 0, 0, 235)
 LETTER_DIM = (255, 255, 255, 120)   # a fake's letter, once it's found out
 OTHER_ANIME = "ANOTHER ANIME"   # a title the game added: another anime's real title
@@ -105,6 +104,8 @@ def reveal_counts(view):
 
 class Stage(PartyStage):
     HEADER, INFO, TURN = HEADER, INFO, TURN
+    CLOCKED_PHASES = ("reveal",)
+    SOUNDS = ("stamp", "real_stamp")
 
     def header_text(self, view):
         return header_text(view)
@@ -242,11 +243,10 @@ class Stage(PartyStage):
     def _moment(self, view, since):
         """Where the reveal is: index is the title having its turn (its place in the order; -1 before the first,
         len(order) once they've all had one), rise how far it has come up, flights how far each of its pickers'
-        tokens has flown, verdict how far the verdict has landed (and tuck how far its stamp has gone to its corner),
-        settle how far it has gone back down, rest how
-        far the fakes nobody picked are labelled, part which still frame it is, and moving whether anything is."""
+        tokens has flown, verdict how far the stamp has landed, settle how far the title has gone back down,
+        rest how far the fakes nobody picked are labelled, part which still frame it is, and moving whether anything is."""
         steps, _end = reveal_plan(reveal_counts(view))
-        moment = {"index": -1, "rise": 0.0, "flights": [], "verdict": 0.0, "tuck": 0.0, "settle": 0.0, "rest": 0.0,
+        moment = {"index": -1, "rise": 0.0, "flights": [], "verdict": 0.0, "settle": 0.0, "rest": 0.0,
                   "part": "lead", "moving": False}
         if not steps or since < steps[0]["start"]:
             return moment
@@ -259,11 +259,10 @@ class Stage(PartyStage):
                 rise=_smooth((since - step["start"]) / RISE),
                 flights=[_smooth((since - step["picks"] - PICK_WAIT - order * pick_step(count)) / PICK_MOVE)
                          for order in range(count)],
-                verdict=min(1.0, max(0.0, (since - step["verdict"]) / VERDICT)),
+                verdict=1.0 if since >= step["hold"] else max(0.0, (since - step["verdict"]) / VERDICT),
                 settle=_smooth((since - step["settle"]) / SETTLE),
-                tuck=_smooth((since - step["hold"]) / STAMP_TUCK),
                 part="suspense" if since < step["verdict"] else "hold",
-                moving=(since < step["suspense"] or step["verdict"] <= since < step["hold"] + STAMP_TUCK
+                moving=(since < step["suspense"] or step["verdict"] <= since < step["hold"]
                         or since >= step["settle"]))
             return moment
         rest = since - steps[-1]["end"]     # the result draws everything in place: since is infinite
@@ -309,6 +308,8 @@ class Stage(PartyStage):
         flying = []
         if spot is not None:
             option, rect = spot
+            if moment["verdict"] >= 1 and moment["settle"] == 0:
+                self.frame_sound = ("real_stamp" if option["real"] else "stamp", option["id"])
             names = voters[option["id"]]
             flying = [(name, progress) for name, progress in zip(names, moment["flights"]) if progress > 0]
             gone |= {name for name, _progress in flying}
@@ -543,7 +544,7 @@ class Stage(PartyStage):
             x0, y0, x1, y1 = (round(value) for value in rows_box)
             canvas.alpha_composite(Image.new("RGBA", (x1 - x0, y1 - y0), (0, 0, 0, round(dim))), (x0, y0))
         landed = {name for name, progress in flying if progress >= 1}
-        panel = self._render_spot(view, option, layout, landed, moment["verdict"], moment["tuck"])
+        panel = self._render_spot(view, option, layout, landed, moment["verdict"])
         if rise < 1 or settle > 0:
             # Up: from a little smaller, in the middle. Down: smaller again, on its way to its row, fading out
             # over the row that now shows who wrote it.
@@ -569,7 +570,7 @@ class Stage(PartyStage):
             target = (rect[0] + x, rect[1] + y, rect[0] + x + chip_w, rect[1] + y + layout["chip_h"])
             self._token_chip(draw, tuple(a + (b - a) * progress for a, b in zip(slots[name], target)), name, name)
 
-    def _render_spot(self, view, option, layout, landed, verdict, tuck):
+    def _render_spot(self, view, option, layout, landed, verdict):
         """The spotlight panel as its own image: the letter, the title, the pickers who've landed, and once the
         verdict lands, its line and stamp."""
         width, height = layout["width"], layout["height"]
@@ -596,10 +597,10 @@ class Stage(PartyStage):
             if name in landed:
                 self._token_chip(draw, (x, y, x + chip_w, y + chip_h), name, name)
         if verdict > 0:
-            self._draw_verdict(image, view, option, layout, verdict, tuck, ink)
+            self._draw_verdict(image, view, option, layout, verdict, ink)
         return image
 
-    def _draw_verdict(self, image, view, option, layout, verdict, tuck, ink):
+    def _draw_verdict(self, image, view, option, layout, verdict, ink):
         """Whose it was: the writers with what they scored, another anime's title, or the real title with what
         finding it scored; and the stamp."""
         appear = _smooth(verdict * 1.6)
@@ -626,7 +627,7 @@ class Stage(PartyStage):
             stamp, color = "FAKE", STAMP_RED
         line.putalpha(line.getchannel("A").point(lambda a: round(a * appear)))
         image.alpha_composite(line)
-        self._stamp(image, stamp, color, layout, verdict, tuck)
+        self._stamp(image, stamp, color, layout, verdict)
 
     def _stamp_size(self, lines, width, height):
         """The largest stamp text size whose tilted stamp fits width x height."""
@@ -639,15 +640,11 @@ class Stage(PartyStage):
             size -= 2
         return size
 
-    def _stamp(self, image, text, color, layout, verdict, tuck):
-        """A rubber stamp, tilted and outlined in dark so it reads on any panel: it slams down large over the middle
-        of the panel, then goes to the corner kept for it, out of the title's way."""
+    def _stamp(self, image, text, color, layout, verdict):
+        """Press the stamp straight down around the centre of its reserved corner."""
         lines = text.split("\n")
-        width, height = layout["width"], layout["height"]
-        big = self._stamp_size(lines, (width - layout["letter"]) * .7, height * .62)
         x0, y0, x1, y1 = layout["stamp"]
-        small = min(big, self._stamp_size(lines, x1 - x0, y1 - y0))
-        size = round(big + (small - big) * tuck)
+        size = self._stamp_size(lines, x1 - x0, y1 - y0)
         font = _font(size)
         edge = max(3, round(size * .09))
         w = round(max(_width(font, line) for line in lines) + size * 1.1)
@@ -660,15 +657,12 @@ class Stage(PartyStage):
                             align="center", spacing=round(size * .12), stroke_width=max(2, edge // 2),
                             stroke_fill=STAMP_EDGE)
         stamp = stamp.rotate(9, resample=Image.Resampling.BICUBIC, expand=True)
-        landing = _smooth(verdict)
-        scale = 1 + .9 * (1 - landing)
+        fit = min(1.0, (x1 - x0) / stamp.width, (y1 - y0) / stamp.height)
+        scale = fit * (1 + .2 * (1 - _smooth(verdict)))
         if scale != 1:
             stamp = stamp.resize((max(1, round(stamp.width * scale)), max(1, round(stamp.height * scale))),
                                  Image.Resampling.BILINEAR)
         alpha = min(1.0, verdict * 2.5)
         if alpha < 1:
             stamp.putalpha(stamp.getchannel("A").point(lambda a: round(a * alpha)))
-        middle = ((layout["letter"] + width) / 2, height / 2)
-        corner = ((x0 + x1) / 2, (y0 + y1) / 2)
-        cx, cy = (a + (b - a) * tuck for a, b in zip(middle, corner))
-        image.alpha_composite(stamp, (max(0, round(cx - stamp.width / 2)), max(0, round(cy - stamp.height / 2))))
+        image.alpha_composite(stamp, (round((x0 + x1 - stamp.width) / 2), round((y0 + y1 - stamp.height) / 2)))

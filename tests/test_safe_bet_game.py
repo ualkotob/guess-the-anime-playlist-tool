@@ -396,6 +396,33 @@ def test_the_closest_bet_scores_over_or_under():
     assert bet_points({"a": 0}, 0, settings) == ({"a": 3}, 0)
 
 
+def test_only_accepted_answers_supply_music_until_examples_are_revealed(monkeypatch):
+    from dataclasses import replace
+    from _app_scripts.queue_round.safe_bet import Session
+
+    game, _ = make_game()
+    session = Session.__new__(Session)
+    session.game, session.failed_clips = game, {}
+    pick(game)
+    bet_all(game, [2, 3, 4])
+    game.show_typing((game.turn, 0, "one", ["One Piece"]))
+    assert session._clip_card(game.view(3)) is None
+    assert name(game, "lagoon", 5) and session._clip_card(game.view(5)) is None
+    assert name(game, "op", 6) and session._clip_card(game.view(6)) == ANIME["op"].id
+    for key in ("pirates", "naruto"):
+        monkeypatch.setitem(ANIME, key, replace(ANIME[key], tracks=(key + "-OP1.webm",)))
+    assert name(game, "pirates", 7) and session._clip_card(game.view(7)) == ANIME["pirates"].id
+    assert name(game, "naruto", 8) and game.phase == "result"
+    assert session._clip_card(game.view(8)) == ANIME["naruto"].id
+
+    game, _ = make_game()
+    session.game = game
+    pick(game)
+    bet_all(game, [2, 3, 4])
+    game.advance(20)      # no accepted answers, but One Piece is now a public example
+    assert session._clip_card(game.view(20)) == ANIME["op"].id
+
+
 def test_the_old_rule_closest_without_going_over_is_a_setting():
     settings = Settings(not_over=True)
     assert bet_points({"a": 3, "b": 3, "c": 1, "d": 9}, 5, settings) == ({"a": 2, "b": 2}, 3)
@@ -676,3 +703,38 @@ def test_every_phase_renders(monkeypatch):
     game.finish(30)
     stage.render(game.view(30), 30, game.revision)
     assert all(frame.size == (1920, 1080) for frame in frames)
+
+
+def test_the_namer_can_reroll_once_a_round_for_three_new_categories():
+    game, _ = make_game()
+    old = [category.key for category in game.offers]
+    deal = game.view(1, "seat0")["deal"]
+    assert game.view(1, "seat0")["can_reroll"] and not game.view(1, "seat1")["can_reroll"]
+    assert not act(game, "seat1", choice="reroll")                  # only the namer
+    assert act(game, "seat0", 2, choice="reroll", deal=deal)
+    new = [category.key for category in game.offers]
+    assert len(new) == 3 and not set(new) & set(old)                # all three swapped: the old ones are gone
+    assert game.deadline == 20                                      # the clock keeps going
+    assert not game.view(2, "seat0")["can_reroll"]
+    assert not act(game, "seat0", 2, choice="reroll", deal=game.deal)          # once a round
+    assert not act(game, "seat0", 2, choice="0", deal=deal)        # tapped on the old ones: doesn't land
+    assert act(game, "seat0", 2, choice="0", deal=game.deal)
+    assert game.category.key == new[0]
+    game.advance(3)                                                 # nobody bet: the next namer...
+    assert game.phase == "pick" and game.view(3, game.namer)["can_reroll"]     # ...gets a re-roll of their own
+
+
+def test_a_late_reroll_leaves_time_to_choose_and_a_handoff_brings_a_new_one():
+    game, _ = make_game()
+    assert act(game, "seat0", 15, choice="reroll")                  # 5 seconds left: at least 10 to choose
+    assert game.remaining(15) == 10
+    request = {"game": game.id, "turn": game.turn, "phase": "pick", "role_revision": 0, "seat": 1}
+    assert game.assign_turn(request, 16)
+    assert game.view(16, "seat1")["can_reroll"]
+
+
+def test_rerolls_can_be_turned_off():
+    game, _ = make_game(reroll=False)
+    view = game.view(1, "seat0")
+    assert not view["can_reroll"] and not view["reroll"]
+    assert not act(game, "seat0", choice="reroll")

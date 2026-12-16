@@ -328,15 +328,17 @@ def _handle_host_action(action: str, data: dict):
             seconds = max(0, int(data.get('seconds', 0) or 0))
             peek_dispatch.set_auto_reveal_seconds(seconds, toggle=False)
             bonus_answers._push_web_toggles()
-        elif action in ('toggle_storyteller', 'toggle_timeline', 'toggle_imposter', 'toggle_crossover',
+        elif action in ('toggle_storyteller', 'toggle_timeline', 'toggle_imposter',
                         'toggle_higher_lower', 'toggle_majority', 'toggle_fake_title', 'toggle_fan_art',
-                        'toggle_hot_takes', 'toggle_whod_win', 'toggle_safe_bet'):
-            from _app_scripts.queue_round import (crossover, fake_title, fan_art, higher_lower, hot_takes, imposter,
-                                                  majority, safe_bet, storyteller, timeline, whod_win)
+                        'toggle_hot_takes', 'toggle_whod_win', 'toggle_safe_bet', 'toggle_plot_points'):
+            from _app_scripts.queue_round import (fake_title, fan_art, higher_lower, hot_takes, imposter,
+                                                  majority, plot_points, safe_bet, storyteller, timeline,
+                                                  whod_win)
             game = {'toggle_storyteller': storyteller, 'toggle_timeline': timeline, 'toggle_imposter': imposter,
-                    'toggle_crossover': crossover, 'toggle_higher_lower': higher_lower,
+                    'toggle_higher_lower': higher_lower,
                     'toggle_majority': majority, 'toggle_fake_title': fake_title, 'toggle_fan_art': fan_art,
-                    'toggle_hot_takes': hot_takes, 'toggle_whod_win': whod_win, 'toggle_safe_bet': safe_bet}[action]
+                    'toggle_hot_takes': hot_takes, 'toggle_whod_win': whod_win, 'toggle_safe_bet': safe_bet,
+                    'toggle_plot_points': plot_points}[action]
             game.toggle_queue(lambda message, error=False: web_server.push_party_queue_message(
                 data.get('_sid'), message, error=error))
         elif action in ('stop_queues', 'stop_lightning'):

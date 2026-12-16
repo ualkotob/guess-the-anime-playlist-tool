@@ -336,14 +336,16 @@ class Pool:
         fresh.sort(key=lambda category: self.past.get(category.key, float("inf")), reverse=True)
         return fresh[0]
 
-    def offer(self, count=OFFERS):
+    def offer(self, count=OFFERS, avoid=()):
         """Up to count categories: an easy one, then the rest of different kinds, with a tag or genre among
         them if the easy one isn't one (more tags and genres when there aren't enough kinds). The easy ones
-        and the rest go round apart, so the harder tags still come up."""
+        and the rest go round apart, so the harder tags still come up. None of avoid (keys): a re-roll's old
+        ones."""
         chosen = []
+        avoid = set(avoid)
 
         def add(wanted):
-            category = self._freshest(wanted, {category.key for category in chosen})
+            category = self._freshest(wanted, avoid | {category.key for category in chosen})
             if category is not None:
                 chosen.append(category)
             return category

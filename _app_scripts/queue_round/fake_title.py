@@ -143,6 +143,12 @@ class Session(PartySession):
     def _info_card(self, view):
         return view.get("playing") if view["phase"] == "result" else None     # the real anime, once it's out
 
+    def _audio(self, now, view):
+        if view["phase"] == "reveal":
+            # Only the host's player needs the anime ID. Leave enough of the song for the result and recap.
+            view = {**view, "playing": self.game.card, "remaining": self.game.remaining(now) + self.game.settings.result}
+        super()._audio(now, view)
+
     def _info_data(self, card_id, entry):
         # An anime with no theme to play still gets its details.
         return super()._info_data(card_id, entry) if entry else anime_info(card_id)
@@ -159,7 +165,8 @@ class Session(PartySession):
 POINTS = "Points:"
 POOL = "Anime:"
 MODE = PartyMode(
-    key="fake_title", title=TITLE, settings=Settings, version=1, old_defaults={},
+    key="fake_title", title=TITLE, settings=Settings, version=2,
+    old_defaults={"vote": {1: 30}},     # 2: picking the real title went from 30 seconds to 45
     labels={"write": "Write a title (seconds)", "vote": "Pick the real title (seconds)",
             "result": "Show the real title, with its theme (seconds)",
             "rounds": "Rounds per game (0 for no limit)", "target": "Target score (0 for none)",

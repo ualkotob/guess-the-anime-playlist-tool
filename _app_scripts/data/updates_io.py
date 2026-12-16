@@ -280,7 +280,7 @@ def import_censors(prompt=True):
         confirm = messagebox.askyesno(
             "Import Ramun's Censors",
             f"This will download the latest censors from:\n{IMPORT_CENSORS_URL}\n\n"
-            f"This will be saved as 'ramuns_censors.json' in your files folder.\n\n"
+            f"This will be saved as 'ramuns_censors.json' in your censors folder.\n\n"
             "Continue?"
         )
 
