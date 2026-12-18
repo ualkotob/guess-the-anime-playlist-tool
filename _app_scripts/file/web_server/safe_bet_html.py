@@ -183,51 +183,27 @@ HTML = r"""
   }
 
   // ── the namer's search: every search shows on the TV, so even short or empty ones go ──
-  let searchId = 2000000;         // apart from the other games' searches, which come back on the same event
-  let searchTimer = null, results = [], resultsFor = null, lastSent = null, lastAnswer = 0;
-  function runSearch() {
-    if (!view?.can_search) return;
-    const query = search.value.trim();
-    if (query === lastSent) return;
-    lastSent = query;
-    socket.emit('party_search', { game: view.game, q: query, id: ++searchId });
-  }
-  search.addEventListener('input', () => {
-    clearTimeout(searchTimer);
-    searchTimer = setTimeout(runSearch, 160);
-  });
-  search.addEventListener('keydown', event => {
-    if (event.key === 'Enter') { event.preventDefault(); clearTimeout(searchTimer); runSearch(); }
-  });
-  socket.on('party_search_results', data => {
-    if (!data || data.id !== searchId || view?.mode !== 'safe_bet') return;
-    results = Array.isArray(data.results) ? data.results : [];
-    resultsFor = data.q ?? '';
-    renderResults();
-  });
-  function clearSearch() {
-    clearTimeout(searchTimer);
-    search.value = '';
-    results = [];
-    resultsFor = null;
-    lastSent = null;
-  }
+  let lastAnswer = -Infinity;
+  const animeSearch = Party.animeSearch(search, resultsBox, { mode: 'safe_bet',
+    allowed: () => Boolean(view?.can_search), render: renderResults, delay: 160, minimum: 0 });
 
   function name(result) {
     const now = performance.now();
     if (!view?.can_name || result.named || result.unknown || now - lastAnswer < 600) return;
     lastAnswer = now;
+    setTimeout(renderResults, 600);
     Party.send({ card: result.id });
-    clearSearch();                  // a clean box, ready for the next answer
-    renderResults();
+    animeSearch.clear();            // a clean box, ready for the next answer
     Party.focusTyping();
   }
   function renderResults() {
     const naming = Boolean(view?.can_name);
-    resultsBox.replaceChildren(...results.map(result => {
+    const waiting = performance.now() - lastAnswer < 600;
+    resultsBox.replaceChildren(...animeSearch.results.map(result => {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'sb-result';
+      button.dataset.resultId = result.id;
       const text = document.createElement('div');
       const details = [result.year || '', result.kind || ''].filter(Boolean).join(' · ');
       text.append(bold(result.title));
@@ -236,14 +212,15 @@ HTML = r"""
       if (result.named) text.append(Object.assign(document.createElement('em'), { textContent: 'Already named' }));
       else if (result.unknown) text.append(Object.assign(document.createElement('em'), { textContent: 'Can’t be checked: try another' }));
       button.append(Object.assign(document.createElement('img'), { src: result.cover, alt: '', loading: 'lazy' }), text);
-      button.disabled = !socket.connected || !naming || result.named || result.unknown;
+      button.disabled = !socket.connected || !naming || waiting || result.named || result.unknown;
       button.onclick = () => name(result);
       return button;
     }));
     const query = search.value.trim();
-    searchHint.hidden = !(query && resultsFor === query && !results.length);
-    setText(searchHint, query.replace(/[^0-9a-z]/gi, '').length < 3
+    searchHint.hidden = !(animeSearch.pending || (query && animeSearch.resultsFor === query && !animeSearch.results.length));
+    setText(searchHint, animeSearch.pending ? 'Searching…' : query.replace(/[^0-9a-z]/gi, '').length < 3
       ? 'Keep typing.' : 'Nothing found. The category’s own words don’t find anime on their own: add a word from the title.');
+    animeSearch.mark();
   }
 
   // ── rendering ──
@@ -450,7 +427,7 @@ HTML = r"""
     const key = [view.game, view.turn, view.phase === 'ready' ? 'run' : view.phase, view.role_revision].join('/');
     if (key !== turnKey) {
       turnKey = key;
-      clearSearch();
+      animeSearch.clear();
     }
     const starting = view.phase === 'run' && previousPhase === 'ready';
     if (starting) goUntil = performance.now() + 1000;
@@ -479,7 +456,7 @@ HTML = r"""
 
   Party.register('safe_bet', {
     panel, render, title: 'Safe Bet',
-    reset: () => { turnKey = ''; previousPhase = ''; goUntil = 0; clearSearch(); },
+    reset: () => { turnKey = ''; previousPhase = ''; goUntil = 0; animeSearch.clear(); },
     acting: v => v.can_pick || (v.can_bet && v.own_bet === null) || v.can_name,
     typing: v => v.can_search ? search : v.can_bet && v.own_bet === null ? numberInput : null,
     sitOutNote: (v, _name, you) => you && v.role === 'namer' && ['pick', 'bet', 'ready', 'run'].includes(v.phase)

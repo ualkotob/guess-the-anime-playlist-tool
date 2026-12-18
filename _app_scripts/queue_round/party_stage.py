@@ -22,7 +22,7 @@ import requests
 from core.game_state import state
 from _app_scripts.file import player_colors
 from _app_scripts.playback import image_overlay, osd_text, progress_bar
-from _app_scripts.queue_round.party_game import TOKEN_MOVE_TIME, TOKEN_WAIT, token_flight, token_step
+from _app_scripts.queue_round.party_game import EXTEND_SECONDS, TOKEN_MOVE_TIME, TOKEN_WAIT, token_flight, token_step
 from _app_scripts.queue_round.party_sounds import PartySounds
 
 
@@ -51,6 +51,7 @@ CAPTION_FILL = (0, 0, 0, 205)
 WHITE = (255, 255, 255, 255)
 MUTED = (255, 255, 255, 150)
 TICK_GREEN = (60, 200, 90, 255)
+EXTEND_BADGE = 1.8        # seconds the "+15 SEC" badge stays up under the countdown when the host adds time
 LABEL_INK = (255, 255, 255, 190)    # "BY", "VOTES" and the like before name chips
 PANEL_ALPHA = 204         # 80% opaque, like the coming-up and info popups
 IMAGE_ASPECT = 0.7        # cover width / height
@@ -328,6 +329,8 @@ class PartyStage:
         self.saved_colors = {}      # set by the session: name -> {"bg", "text"} chosen on the scoreboard or web
         self.color_cache = {}
         self.strip = None           # where the vote tokens wait, between the board and the bottom label
+        self.extensions_seen = None     # the game's count of the host adding time, as last seen...
+        self.extended_at = None         # ...and when it last went up: the "+15 SEC" badge's start
         self.paint_key = None
         self.backdrop_key = None
         option = player._p.force_window
@@ -909,7 +912,7 @@ class PartyStage:
                 mid = y + row_h / 2
                 draw.text((x, mid), str(rank), font=font, fill=row_ink, anchor="lm")
                 self._name_chip(draw, x + rank_w + col_gap, mid, player["name"], font, width=name_w)
-                draw.text((x + column_w, mid), str(player["score"]), font=font, fill=row_ink, anchor="rm")
+                draw.text((x + column_w, mid), str(player["score"]).replace("-", "−"), font=font, fill=row_ink, anchor="rm")
             return
 
         # Start from the standings before this round, pop in the points, then count up and re-sort.
@@ -932,10 +935,10 @@ class PartyStage:
             gained = player["round_points"]
             total = round(player["score"] - gained + gained * slide)
             self._name_chip(draw, x, mid, player["name"], font, width=name_w)
-            draw.text((right, mid), str(total), font=font, fill=ink, anchor="rm")
+            draw.text((right, mid), str(total).replace("-", "−"), font=font, fill=ink, anchor="rm")
             if gained and since >= RECAP_CHIP_AT + old_place[index] * chip_step:
                 chip_right = right - total_w - col_gap // 2
-                chip_text = f"+{gained} PT" if gained == 1 else f"+{gained} PTS"
+                chip_text = (f"{gained:+d} PT" if abs(gained) == 1 else f"{gained:+d} PTS").replace("-", "−")    # Vibe Check can lose
                 chip_left = chip_right - round(_width(chip_font, chip_text) + px * .5)
                 chip_ink = self._panel(draw, (chip_left, mid - px * .55, chip_right, mid + px * .55), inverse=True)
                 draw.text(((chip_left + chip_right) / 2, mid), chip_text, font=chip_font, fill=chip_ink, anchor="mm")
@@ -1031,9 +1034,16 @@ class PartyStage:
         osd_text.set_floating_text(self.TURN, turn, position="bottom right", size=LABEL_SIZE)
         self._paint_backdrop(_turn_color(view["game"], view["turn"]), w, h)
 
+        extensions = view.get("extensions", 0)
+        if self.extensions_seen is not None and extensions > self.extensions_seen:
+            self.extended_at = now          # the host added time: the badge pops up (not for a board opened late)
+        self.extensions_seen = extensions
+        badge = round((now - self.extended_at) * 20) if self.extended_at and now - self.extended_at < EXTEND_BADGE \
+            else -1
+
         art_ready = sum(job.done() for job in (self.art.get(card["cover"]) for card in cards) if job)
         animation = self._animation(view, since)
-        key = (w, h, revision, art_ready, self.zoom["id"] if self.zoom else None, header, info, animation)
+        key = (w, h, revision, art_ready, self.zoom["id"] if self.zoom else None, header, info, animation, badge)
         if key == self.paint_key:
             return
         self.paint_key = key
@@ -1056,9 +1066,38 @@ class PartyStage:
             self._draw(canvas, view, area, since)
         if self.zoom:
             self._draw_zoom(canvas, w, h)
+        if badge >= 0:
+            self._draw_extend_badge(canvas, now - self.extended_at, w, h)
         if self.overlay is None:
             self.overlay = image_overlay.Overlay(self.player._p)     # premultiplied, so see-through stays see-through
         self.overlay.update(canvas)
+
+    def _draw_extend_badge(self, canvas, age, w, h):
+        """"+15 SEC" under the countdown when the host adds time: it pops in, holds, then fades."""
+        size = round(LABEL_SIZE * self.modifier * 1.6 * .5)         # smaller than the countdown's digits
+        font = _font(size)
+        text = f"+{EXTEND_SECONDS} SEC"
+        pad_x, pad_y = round(size * .35), round(size * .15)
+        edge = max(2, self.border)
+        text_w = round(_width(font, text))
+        badge_w, badge_h = text_w + 2 * pad_x + 2 * edge, round(size * 1.15) + 2 * pad_y + 2 * edge
+        badge = Image.new("RGBA", (badge_w, badge_h))
+        draw = ImageDraw.Draw(badge)
+        draw.rounded_rectangle((0, 0, badge_w - 1, badge_h - 1), badge_h // 4, fill=(0, 0, 0, 255))
+        draw.rounded_rectangle((edge, edge, badge_w - 1 - edge, badge_h - 1 - edge), badge_h // 5, fill=TICK_GREEN)
+        draw.text((badge_w / 2, badge_h / 2), text, font=font, fill=(0, 0, 0, 255), anchor="mm")
+        pop = _smooth(age / .25)
+        scale = 1 + .4 * (1 - pop)
+        fade = 1 - _smooth((age - (EXTEND_BADGE - .4)) / .4)
+        if scale != 1:
+            badge = badge.resize((max(1, round(badge_w * scale)), max(1, round(badge_h * scale))), Image.LANCZOS)
+        if fade < 1:
+            badge.putalpha(badge.getchannel("A").point(lambda a: round(a * fade)))
+        # Under the countdown, on its side of the screen, growing from that edge so it never runs off it.
+        margin = max(4, round(10 * min(w / 2560, h / 1440)))
+        top = osd_text.measure_floating_text("88", LABEL_SIZE, osd_size=(w, h)) + margin
+        x = margin if state.config.inverted_positions else w - margin - badge.width
+        canvas.alpha_composite(badge, (max(0, x), max(0, round(top + badge_h / 2 - badge.height / 2))))
 
 
 class GridStage(PartyStage):

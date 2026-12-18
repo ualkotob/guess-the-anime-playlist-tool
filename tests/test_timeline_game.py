@@ -27,7 +27,7 @@ def make_game(players=3, years=YEARS, start=True, **settings):
 
 
 def next_card(game, now):
-    """Through the reveal, the answer, and the round scores if anyone scored, to the next card."""
+    """Through the reveal, the answer and any standings recap, to the next card."""
     if game.phase == "place":
         game.advance(now)
     while game.phase in ("reveal", "recap"):
@@ -43,10 +43,15 @@ def right_gap(game):
 
 
 @pytest.mark.parametrize("length", (20, 90))
-def test_theme_starts_early_enough_to_cover_placement_reveal_and_scores(monkeypatch, length):
+@pytest.mark.parametrize("card_number", (1, 5))
+def test_theme_starts_early_enough_to_cover_placement_reveal_and_scores(monkeypatch, length, card_number):
     from _app_scripts.queue_round import party_session, timeline
 
     game, names = make_game()
+    for now in range(1, card_number):
+        assert pick(game, "seat0", right_gap(game), now)
+        next_card(game, now)
+    now = card_number - 1
     session = timeline.Session.__new__(timeline.Session)
     session.game = game
     clip = SimpleNamespace(duration=length, idle_active=False, command_async=Mock())
@@ -62,9 +67,11 @@ def test_theme_starts_early_enough_to_cover_placement_reveal_and_scores(monkeypa
     monkeypatch.setattr(session, "_background", lambda *_args: None)
     monkeypatch.setattr(party_session.random, "uniform", lambda _low, high: high)
 
-    session._audio(0, game.view(0))
+    session._audio(now, game.view(now))
 
-    needed = game.settings.pick + tokens_seconds(len(names)) + game.settings.reveal + RECAP_SECONDS
+    needed = game.settings.pick + tokens_seconds(len(names)) + game.settings.reveal
+    if card_number == 5:
+        needed += RECAP_SECONDS
     assert make_clip.call_args.kwargs["loop_file"] == "inf"
     load, seek = clip.command_async.call_args_list
     assert load.args == ("loadfile", "theme.webm", "replace")
@@ -153,10 +160,8 @@ def test_correct_and_one_off_score_their_points_and_the_card_joins_the_timeline(
     assert years == sorted(years) and not view["stacked"]
     assert view["correct"] == [right] and view["close"] == [close]
     assert game.awards[:1] == [(names[right_player], 3)]
+    assert {player["name"]: player["round_points"] for player in view["standings"]}[names[right_player]] == 3
     game.advance(41)
-    assert game.phase == "recap" and game.remaining(41) == 5      # someone scored: the round scores, briefly
-    assert {player["name"]: player["round_points"] for player in game.view(41)["standings"]}[names[right_player]] == 3
-    game.advance(42)
     assert game.phase == "place" and game.turn == 2
 
 
@@ -191,19 +196,21 @@ def test_anime_from_the_same_year_stack_without_adding_gaps():
     assert {award["name"]: award["outcome"] for award in view["awards"]} == {names[first]: "correct", names[second]: "close"}
 
 
-def test_the_game_ends_after_its_cards_and_logs_each_one():
-    game, names = make_game(2, cards=2)
+@pytest.mark.parametrize("limit", (2, 5))
+def test_the_game_ends_after_its_cards_and_logs_each_one(limit):
+    game, names = make_game(2, cards=limit)
     first = next(iter(names))
-    for turn in (1, 2):
+    for turn in range(1, limit + 1):
         assert pick(game, first, right_gap(game), turn * 10)
         game.advance(turn * 10 + 1)
         game.advance(turn * 10 + 2)
         record = game.turn_record()
         assert record["turn"] == turn and record["correct"] == [names[first]] and record["points"] == {names[first]: 1}
         assert "filename" not in record      # a nested anime, so it doesn't count as a played theme
-        next_card(game, turn * 10 + 3)
-    assert game.phase == "finished" and game.round_number() == 2
-    assert game.standings_record()[0] == {"name": names[first], "score": 2}
+        assert game.view(turn * 10 + 2)["last_turn"] == (turn == limit)
+        game.advance(turn * 10 + 3)
+    assert game.phase == "finished" and game.round_number() == limit
+    assert game.standings_record()[0] == {"name": names[first], "score": limit}
 
 
 def test_a_pause_stops_the_clock_but_not_the_picks():
@@ -362,7 +369,6 @@ def test_a_target_score_ends_the_game_and_no_limit_plays_until_the_deck_runs_out
         assert pick(game, solo, right_gap(game), now)
         game.advance(now)
         game.advance(now)
-        game.advance(now)                                       # the round scores
         assert game.view(now)["last_turn"] == (now == 2)       # "end in…" once the target is reached
         game.advance(now)
     assert game.phase == "finished" and game.standings_record()[0]["score"] == 2
@@ -387,6 +393,28 @@ def play_card(game, now, chosen):
     game.advance(now)
 
 
+def test_only_every_fifth_placed_card_shows_the_points_earned_since_the_last_recap():
+    game, names = make_game(2, years=range(1990, 2004))
+    first, second = names
+    game.advance(1)  # Skip a card before any placements.
+    for card_number in range(1, 11):
+        player = first if card_number < 5 else second
+        play_card(game, card_number * 15, {player: "wrong" if card_number == 5 else "correct"})
+        answer_ends = game.deadline
+        game.tick(answer_ends)
+        if card_number not in (5, 10):
+            assert game.phase == "place"
+            continue
+        view = game.view(answer_ends)
+        assert view["phase"] == "recap" and view["round"] == card_number
+        assert view["remaining"] == RECAP_SECONDS
+        scores = {player["name"]: (player["round_points"], player["score"]) for player in view["standings"]}
+        assert scores[names[first]] == (4 if card_number == 5 else 0, 4)
+        assert scores[names[second]] == ((0, 0) if card_number == 5 else (5, 5))
+        game.tick(game.deadline)
+        assert game.phase == "place"
+
+
 def test_host_ends_after_the_answer_when_no_points_were_scored():
     game, _names = make_game()
     game.request_end_after_round(1)
@@ -407,19 +435,16 @@ def test_a_tie_for_the_lead_plays_on_only_with_the_tiebreak_setting(tiebreak):
     game, names = make_game(2, years=years, target=1, tiebreak=tiebreak)
     first, second = names
     play_card(game, 1, {first: "correct", second: "correct"})       # both reach the target, level
+    assert game.view(1)["last_turn"] is not tiebreak
     game.advance(2)
-    assert game.phase == "recap"
-    assert game.view(2)["last_turn"] is not tiebreak
-    game.advance(3)
     if not tiebreak:
         assert game.phase == "finished"                             # a shared win
         return
     assert game.phase == "place" and game.view(3)["tiebreak"]
     assert Stage.turn_text(None, game.view(3)) == "TIEBREAK"
     play_card(game, 4, {first: "correct", second: "wrong"})
+    assert game.view(4)["last_turn"] and not game.view(4)["tiebreak"]
     game.advance(5)
-    assert game.view(5)["last_turn"] and not game.view(5)["tiebreak"]
-    game.advance(6)
     assert game.phase == "finished" and game.standings_record()[0]["name"] == names[first]
 
 

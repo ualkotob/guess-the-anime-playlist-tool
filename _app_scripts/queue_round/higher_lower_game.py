@@ -90,6 +90,7 @@ class Card:
 
 
 class Game(PartyGame):
+    ACTION_PHASES = ("guess",)     # the host can add time to these
     MIN_PLAYERS = MIN_PLAYERS
     ROUND_PHASES = ("waiting", "guess", "reveal")
     OPENING_PHASES = ("guess",)

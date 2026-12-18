@@ -1038,6 +1038,8 @@ TUTORIAL_CONTENT = [
                         "The host's Manage Players button sits anyone out or deals them back in. In games with a turn role, "
                         "like the artist in Fan Art, it can also give the role to someone else while they're still choosing.",
                         "The host's Settings button on the player page changes timers and points mid-game; the next clocks and rounds use them.",
+                        "While players are answering, voting or bidding, the host's +15 sec button on the player page gives them more time "
+                        "without pausing, so the music keeps going. The round still ends early once everyone's in.",
                         "In the app, Play/Pause pauses the game's clock, Next skips to the next step, and Stop ends the game.",
                         "A round nobody plays, like a clue giver who runs out of time, is skipped and doesn't count.",
                         "Points go to the scoreboard as they're won.",
@@ -1058,6 +1060,36 @@ TUTORIAL_CONTENT = [
                             ("h1", "End Game [🛠]"),
                             ("p", "Shows while a party game is running. Choose to end the game after the current round, or immediately. "
                                   "The final standings then show on the screen. The host can do the same with End Game on the player page."),
+                        ],
+                    },
+                    {
+                        "title": "Bidding War [🛠]",
+                        "content": [
+                            ("h1", "Bidding War [🛠]"),
+                            ("p", "An auction for anime from the playlist. Everyone has two secret goals, AniList genres or tags like "
+                                  "\"Mecha\" or \"Time Manipulation\", and buys the anime they think carry them. Players: 3 or more."),
+                            ("h2", "How a game goes"),
+                            ("ul", [
+                                "When the game starts, every player is dealt two goals, one worth 2 points and one worth 3. Only you see yours, "
+                                "on the player page.",
+                                "Everyone has 12 credits for the whole game (a setting). Only you see how many you have left; the screen "
+                                "shows each player's last bid on the anime up for auction. Credits left at the end are worth nothing.",
+                                "The anime go up for auction one at a time, each with its theme. Bid on the player page: any amount opens a lot, "
+                                "each bid has to beat the last, and each bid restarts the clock. When it runs out, the top bid buys the anime.",
+                                "When nobody else can afford to raise, the lot closes in a few seconds. The top bidder waits for someone to raise.",
+                                "Each sale shows the buyer, the price, the points it earned them and the anime's info, plus which of its goals are "
+                                "in play this game, without saying whose.",
+                                "A game auctions twice as many anime as there are players, at least 12 (a setting). The goals and anime are dealt "
+                                "together so every player has a fair number of anime that fit, including one that fits both goals.",
+                                "When nobody can bid any more, the anime left go unsold. At the end, everyone's goals are revealed one at a time.",
+                                "Players who join after the start watch until the next game. The playlist needs anime with AniList data.",
+                            ]),
+                            ("h2", "Scoring"),
+                            ("ul", [
+                                "An anime you buy with one of your goals scores that goal's points (2 or 3), and with both 5.",
+                                "An anime that fits neither scores nothing, whatever you paid.",
+                            ]),
+                            ("tip", "Watch what the others bid on. When someone keeps chasing mecha shows, make them pay for the next one."),
                         ],
                     },
                     {
@@ -1288,6 +1320,31 @@ TUTORIAL_CONTENT = [
                         ],
                     },
                     {
+                        "title": "Vibe Check [🛠]",
+                        "content": [
+                            ("h1", "Vibe Check [🛠]"),
+                            ("p", "Each round has a word that isn't a fact, like \"Cozy\", \"Overrated\" or \"Rainy Day\", and a board of anime "
+                                  "from the playlist. Everyone picks the anime they think the others will link to the word. Players: 3 or more."),
+                            ("h2", "How a round goes"),
+                            ("ul", [
+                                "The board has 14 anime, one per franchise, mixing well known, middling and obscure ones. None has the word in its title. "
+                                "Settings sets the board size.",
+                                "Everyone picks at the same time on the player page, up to 5 anime (a setting, up to 10). "
+                                "Picks can change until time's up, even after locking in. Once everyone's locked in, the clock cuts to a few seconds.",
+                                "The picked anime are then revealed one at a time, in random order, each with its theme and who picked it.",
+                                "Each round has a new word, and the oldest row of anime (7, a setting) makes way: "
+                                "those covers flip over to new anime where they stand, and the rest stay put. No anime left on the board has the new word in its title.",
+                                "A round where fewer than two players pick is skipped. Players who join mid-round play from the next one.",
+                            ]),
+                            ("h2", "Scoring"),
+                            ("ul", [
+                                "Each pick someone else also made scores.",
+                                "Each pick nobody else made loses points, so a score can go down.",
+                            ]),
+                            ("tip", "Pick what you think the room will pick, not just what you think fits."),
+                        ],
+                    },
+                    {
                         "title": "Who'd Win? [🛠]",
                         "content": [
                             ("h1", "Who'd Win? [🛠]"),
@@ -1314,6 +1371,62 @@ TUTORIAL_CONTENT = [
                                 "Voting scores nothing, so nobody holds back a vote.",
                             ]),
                             ("p", "It uses characters from the playlist's anime that have pictures, from AniDB."),
+                        ],
+                    },
+                    {
+                        "title": "Witness [🛠]",
+                        "content": [
+                            ("h1", "Witness [🛠]"),
+                            ("p", "A lineup of 12 anime characters, and one player, the witness, who secretly knows which of them is "
+                                  "the target. Everyone else narrows it down from the witness's yes-or-no answers. Players: 3 or more."),
+                            ("h2", "How a case goes"),
+                            ("ul", [
+                                "The witness sees the target on their player page, picks one of three questions about personality, "
+                                "like \"Would they volunteer to be the decoy?\", and answers yes or no.",
+                                "Everyone else then secretly cuts 4 portraits they think are innocent. Two more answers follow, "
+                                "each with a cut of its own (3, then 2), and the witness picks the next question while the others cut.",
+                                "After the fourth answer, everyone names the target from all 12, portraits they cut included.",
+                                "A portrait everyone has cut steps into the spotlight with its name, anime and theme. After a moment "
+                                "of suspense it's cleared as innocent, or it's the target, and the case is over.",
+                                "Names stay hidden during the case unless the names setting is on: it's a game of first impressions, "
+                                "and nobody needs to know the shows.",
+                                "The witness takes turns round the table, one case each. If the witness leaves, the case is called off.",
+                            ]),
+                            ("h2", "Scoring"),
+                            ("ul", [
+                                "Each cut that misses the target scores, until you cut it. A cut only counts if you made all of it.",
+                                "Naming the target scores more.",
+                                "The witness scores for each player who names the target.",
+                            ]),
+                            ("tip", "Witness: pick the question that sets your target apart from the faces around them."),
+                            ("p", "It uses the playlist's anime characters that have pictures on AniList."),
+                        ],
+                    },
+                    {
+                        "title": "Casting [🛠]",
+                        "content": [
+                            ("h1", "Casting [🛠]"),
+                            ("p", "Vote on an anime, then cast everyone as its characters, yourself included. Each role goes to "
+                                  "whoever most people cast in it. Players: 3 to 25."),
+                            ("h2", "How a round goes"),
+                            ("ul", [
+                                "Six anime are on the screen: three popular, two less so, one obscure. Everyone votes for one on "
+                                "their player page, where each shows its cast. A tie is settled by a spin.",
+                                "The show has a role for every player: its best-known characters, and a wildcard from deeper in "
+                                "the cast (a setting). Everyone secretly puts a different player in each role, themselves included.",
+                                "The roles are revealed one at a time, the clearest majority first. Each player plays one role, so "
+                                "someone already cast drops out of the later ones. A tie is a coin flip.",
+                                "The show's theme plays from the pick to the round scores; when it runs out, another of its themes "
+                                "takes over.",
+                                "At the end of the game, the cast list shows every role each player landed, then the final standings.",
+                            ]),
+                            ("h2", "Scoring"),
+                            ("ul", [
+                                "Each role where you picked the player who got it scores.",
+                                "Landing the role you cast yourself in scores too.",
+                            ]),
+                            ("tip", "Casting: cast how the room sees each other, not how you'd like them to be seen."),
+                            ("p", "It uses the playlist's anime with enough characters pictured on AniList for everyone playing."),
                         ],
                     },
                     {

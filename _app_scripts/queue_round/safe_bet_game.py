@@ -74,6 +74,7 @@ def bet_points(bets, count, settings):
 
 
 class Game(PartyGame):
+    ACTION_PHASES = ("pick", "bet", "run")     # the host can add time to these
     MIN_PLAYERS = MIN_PLAYERS
     ROUND_PHASES = ("waiting", "pick", "bet", "ready", "run")
     OPENING_PHASES = ("pick",)

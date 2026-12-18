@@ -6,11 +6,18 @@ HTML = r"""
   #higher-lower .hl-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 12px 0 0 }
   #higher-lower .hl-anime { position: relative; padding: 0; background: #111; border: 2px solid #2a2a2a; border-radius: 8px;
     overflow: hidden; color: #ddd; text-align: center }
-  #higher-lower .hl-anime img { display: block; width: 100%; aspect-ratio: 2 / 3; object-fit: cover; background: #000 }
+  #higher-lower .hl-cover { position: relative; background: #000; cursor: zoom-in }
+  #higher-lower .hl-anime img { display: block; width: 100%; aspect-ratio: 2 / 3; object-fit: contain; background: #000 }
   #higher-lower .hl-anime-title { padding: 5px 6px 0; font-size: .8em; font-weight: 700; line-height: 1.25; overflow-wrap: break-word;
     display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden }
   #higher-lower .hl-number { padding: 2px 6px 7px; font-size: 1.45em; font-weight: 800; color: #fff; font-variant-numeric: tabular-nums }
   #higher-lower .hl-number small { display: block; font-size: .5em; font-weight: 700; color: #889; letter-spacing: .08em }
+  @container party-content (min-width: 720px) {
+    #higher-lower .hl-anime { display: grid; grid-template-columns: 108px minmax(0, 1fr); align-items: center; text-align: left }
+    #higher-lower .hl-details { min-width: 0; padding: 10px }
+    #higher-lower .hl-anime-title { padding: 0; font-size: .95em; -webkit-line-clamp: 3 }
+    #higher-lower .hl-number { padding: 6px 0 0 }
+  }
   #higher-lower .hl-anime[data-state="right"] { border-color: #3cc85a; box-shadow: 0 0 0 2px #3cc85a }
   #higher-lower .hl-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 12px 0 0 }
   #higher-lower .hl-call { padding: 16px 10px; background: #1a1a1a; border: 2px solid #333; border-radius: 10px; color: #fff;
@@ -91,13 +98,17 @@ HTML = r"""
     const image = document.createElement('img');
     image.src = card.cover;
     image.alt = card.title;
+    const cover = Object.assign(document.createElement('div'), { className: 'hl-cover' });
+    cover.append(image, Party.zoomButton(card));
     const title = document.createElement('div');
     title.className = 'hl-anime-title';
     title.textContent = card.title;
     const value = document.createElement('div');
     value.className = 'hl-number';
     value.append(number, Object.assign(document.createElement('small'), { textContent: LABEL[view.measure] || '' }));
-    box.append(image, title, value);
+    const details = Object.assign(document.createElement('div'), { className: 'hl-details' });
+    details.append(title, value);
+    box.append(cover, details);
     box.onclick = () => Party.preview(card);
     return box;
   }

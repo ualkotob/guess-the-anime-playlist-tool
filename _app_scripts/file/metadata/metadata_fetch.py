@@ -645,13 +645,14 @@ _ANILIST_MEDIA_FIELDS = '''
           site
           url
         }
-        characters(sort: ROLE, perPage: 25) {
+        characters(sort: [ROLE, FAVOURITES_DESC], perPage: 25) {
           edges {
             role
             node {
               name {
                 full
               }
+              favourites
               gender
               age
               description
@@ -737,7 +738,8 @@ def _anilist_metadata_from_media(media):
             "gender": char_node.get("gender"),
             "age": char_node.get("age"),
             "description": char_node.get("description"),
-            "image": (char_node.get("image") or {}).get("large")
+            "image": (char_node.get("image") or {}).get("large"),
+            "favourites": char_node.get("favourites"),     # how well known: casts are chosen by it
         }
 
         voice_actors = edge.get("voiceActors", [])

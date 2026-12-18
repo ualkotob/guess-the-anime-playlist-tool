@@ -204,7 +204,10 @@ def test_the_pair_leaves_the_board_for_two_new_words_next_round():
     assert game.phase == "clue" and game.giver == "seat1"
     assert not set(pair) & set(game.board) and len(game.board) == BOARD
     assert {game.board.index(word) for word in game.fresh} == set(places)      # in the same places
-    assert sum(entry["new"] for entry in game.view(now + 2)["board"]) == 2
+    tv = game.view(now + 2)
+    assert sum(entry["new"] for entry in tv["board"]) == 2
+    assert tv["replaced_words"] == {game.board[place]: old for place, old in zip(places, pair)}
+    assert "replaced_words" not in game.player_view(now + 2, game.giver)
 
 
 def test_a_word_left_on_the_board_long_enough_makes_way():

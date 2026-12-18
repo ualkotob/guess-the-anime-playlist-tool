@@ -11,7 +11,8 @@ from _app_scripts.file import banners, default_banners
 from _app_scripts.queue_round.lightning_rounds import lightning_settings
 
 PARTY_GAMES = ("crossover", "fake_title", "fan_art", "higher_lower", "hot_takes", "imposter", "majority",
-               "plot_points", "safe_bet", "storyteller", "timeline", "whod_win")
+               "plot_points", "safe_bet", "storyteller", "timeline", "vibe_check", "whod_win", "bidding_war",
+               "witness", "casting")
 
 
 def test_every_lightning_mode_and_party_game_has_a_bundled_banner():

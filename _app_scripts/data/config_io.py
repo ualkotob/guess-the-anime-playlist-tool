@@ -27,8 +27,9 @@ import _app_scripts.playlists.infinite as infinite
 import _app_scripts.bonus.bonus as bonus
 import _app_scripts.queue_round.lightning_rounds.lightning_settings as lightning_settings
 import _app_scripts.queue_round.lightning_rounds.trivia_round as trivia_round
-from _app_scripts.queue_round import (crossover, fake_title, fan_art, higher_lower, hot_takes, imposter, majority,
-                                      plot_points, safe_bet, storyteller, timeline, whod_win)
+from _app_scripts.queue_round import (bidding_war, casting, crossover, fake_title, fan_art, higher_lower, hot_takes,
+                                      imposter, majority, plot_points, safe_bet, storyteller, timeline, vibe_check,
+                                      whod_win, witness)
 from core.app_logging import log_exception
 from core.game_state import state
 from core.paths import (
@@ -306,6 +307,10 @@ def save_config():
         "whod_win_settings": whod_win.settings_config(),
         "safe_bet_settings": safe_bet.settings_config(),
         "plot_points_settings": plot_points.settings_config(),
+        "vibe_check_settings": vibe_check.settings_config(),
+        "bidding_war_settings": bidding_war.settings_config(),
+        "witness_settings": witness.settings_config(),
+        "casting_settings": casting.settings_config(),
         "popout_layout": state.popout.layout if state.popout.layout is not None else [],
         "metadata_last_updated": state.update_timestamps.metadata_last_updated,
         "censors_last_updated": state.update_timestamps.censors_last_updated,
@@ -381,6 +386,10 @@ def load_config():
             whod_win.load_settings(config.get("whod_win_settings"))
             safe_bet.load_settings(config.get("safe_bet_settings"))
             plot_points.load_settings(config.get("plot_points_settings"))
+            vibe_check.load_settings(config.get("vibe_check_settings"))
+            bidding_war.load_settings(config.get("bidding_war_settings"))
+            witness.load_settings(config.get("witness_settings"))
+            casting.load_settings(config.get("casting_settings"))
             _loaded_playlist = copy.deepcopy(playlist_ops.BLANK_PLAYLIST)
             _saved_playlist = config.get("playlist")
             if isinstance(_saved_playlist, dict):

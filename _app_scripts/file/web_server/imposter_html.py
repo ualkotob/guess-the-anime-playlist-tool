@@ -33,11 +33,17 @@ HTML = r"""
   #imposter .im-word-muted { color: #777; font-weight: 400; font-size: .95em }
   #imposter .im-tail { margin-left: auto; display: flex; gap: 3px; flex-wrap: wrap; justify-content: flex-end; font-size: .8em }
   #imposter .im-mark { color: #5af; font-size: .85em; font-weight: 700 }
-  #imposter .im-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px }
+  #imposter .im-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px;
+    max-width: 680px; margin-inline: auto }
+  @container party-content (max-width: 600px) { #imposter .im-grid { grid-template-columns: repeat(4, minmax(0, 1fr)) } }
+  @container party-content (max-width: 480px) { #imposter .im-grid { grid-template-columns: repeat(3, minmax(0, 1fr)) } }
   #imposter .im-card { position: relative; padding: 0; background: #1e1e1e; border: 2px solid #333; border-radius: 6px;
     overflow: hidden; color: #ccc; font: inherit; text-align: center }
-  #imposter button.im-card { cursor: pointer }
-  #imposter .im-card img { display: block; width: 100%; aspect-ratio: 2 / 3; object-fit: cover; background: #000 }
+  #imposter .im-art { display: block; width: 100%; padding: 0; border: 0; background: transparent; color: inherit;
+    font: inherit; text-align: center; cursor: pointer }
+  #imposter .im-art:disabled { cursor: default }
+  #imposter .im-art:focus-visible { outline-offset: -2px }
+  #imposter .im-card img { display: block; width: 100%; aspect-ratio: 2 / 3; object-fit: contain; background: #000 }
   #imposter .im-card span { display: block; padding: 4px 5px; font-size: .75em; font-weight: 700; line-height: 1.25;
     overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden }
   #imposter .im-card[data-secret="true"] { border-color: #3cc85a; box-shadow: 0 0 0 2px #3cc85a }
@@ -50,6 +56,25 @@ HTML = r"""
     border: none; border-radius: 8px; color: #fff; font: inherit; font-weight: 700; cursor: pointer;
     box-shadow: 0 2px 10px rgba(0, 0, 0, .6); overflow-wrap: anywhere }
   #imposter .im-guess:disabled { background: #444; cursor: default }
+  @media (min-width: 761px) {
+    #question-box.party-active:has(#imposter[data-split="true"]:not([hidden])) { max-width: 1160px }
+  }
+  @container party-content (min-width: 800px) {
+    #imposter[data-split="true"] { display: grid; grid-template-columns: minmax(0, 42%) minmax(0, 1fr);
+      grid-template-rows: auto auto 1fr; grid-template-areas: "info grid" "result grid" "clues grid";
+      gap: 6px 18px; align-items: start }
+    #imposter[data-split="true"] .pp-head { grid-area: info; margin: 0; padding: 12px 16px }
+    #imposter[data-split="true"] .im-role { margin-top: 8px; padding: 8px 10px }
+    #imposter[data-split="true"] .im-role img { width: 48px }
+    #imposter[data-split="true"] .im-result { grid-area: result; margin: 0 }
+    #imposter[data-split="true"] .im-players { grid-area: clues; margin: 0 }
+    #imposter[data-split="true"] .im-grid-shelf { grid-area: grid; margin: 0 }
+    #imposter[data-split="true"] .im-list { gap: 4px }
+    #imposter[data-split="true"] .im-player { padding: 6px 8px; gap: 4px 7px }
+    #imposter[data-split="true"] .im-word { font-size: 1.05em }
+    #imposter[data-split="true"] .im-grid { max-width: 480px; gap: 6px }
+    #imposter[data-split="true"] .im-guess { display: block; max-width: 480px; margin-inline: auto }
+  }
 </style>
 <section id="imposter" class="party-panel" hidden aria-label="Imposter">
   <div class="pp-head">
@@ -222,6 +247,7 @@ HTML = r"""
   function renderGrid() {
     const grid = panel.querySelector('.im-grid');
     gridShelf.hidden = !(view.grid || []).length || ['recap', 'finished'].includes(view.phase);
+    panel.dataset.split = !gridShelf.hidden;
     guessButton.hidden = !view.can_guess;
     // The last guess puts the grid first; otherwise the clues come first.
     if (view.can_guess && playersShelf.previousElementSibling !== gridShelf) playersShelf.before(gridShelf);
@@ -232,17 +258,26 @@ HTML = r"""
     guessButton.disabled = !picked || !socket.connected;
     const pickedCard = picked && view.grid.find(card => card.id === picked);
     setText(guessButton, pickedCard ? 'Guess: ' + pickedCard.title : 'Tap an anime, then guess');
-    const key = JSON.stringify([view.grid.map(card => card.id), view.secret, view.guess, view.can_guess, picked]);
-    if (grid.dataset.key === key) return;
+    const disabled = view.can_guess && !socket.connected;
+    const key = JSON.stringify([view.grid, view.secret, view.guess, view.can_guess, picked]);
+    if (grid.dataset.key === key) {
+      grid.querySelectorAll('.im-art').forEach(art => { art.disabled = disabled; });
+      return;
+    }
     grid.dataset.key = key;
     grid.replaceChildren(...view.grid.map(card => {
-      const box = document.createElement(view.can_guess ? 'button' : 'div');
+      const box = document.createElement('article');
       box.className = 'im-card';
+      const art = document.createElement('button');
+      art.type = 'button';
+      art.className = 'im-art';
+      art.disabled = disabled;
+      art.setAttribute('aria-label', (view.can_guess ? 'Select ' : 'View ') + card.title);
       if (view.can_guess) {
-        box.type = 'button';
-        box.onclick = () => { picked = card.id; renderGrid(); };
+        art.setAttribute('aria-pressed', card.id === picked);
+        art.onclick = () => { picked = card.id; renderGrid(); };
       } else {
-        box.onclick = () => Party.preview(card);
+        art.onclick = () => Party.preview(card);
       }
       box.dataset.secret = card.id === view.secret;
       box.dataset.picked = card.id === picked;
@@ -253,7 +288,8 @@ HTML = r"""
       image.loading = 'lazy';
       const name = document.createElement('span');
       name.textContent = card.title;
-      box.append(image, name);
+      art.append(image, name);
+      box.append(art, Party.zoomButton(card));
       return box;
     }));
   }

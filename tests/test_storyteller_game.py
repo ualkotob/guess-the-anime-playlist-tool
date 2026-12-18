@@ -441,25 +441,27 @@ def test_party_timer_moves_the_bottom_progress_bar_without_repainting_the_board(
 
 def test_choosing_storyteller_browses_a_face_down_fan_until_paused_or_submitted(monkeypatch):
     from PIL import ImageChops
-    from _app_scripts.queue_round.storyteller_stage import CLUE_APPEAR, LOOK_STEP, LOOKS
+    from _app_scripts.queue_round.storyteller_stage import CLUE_APPEAR, LOOK_STEP, LOOK_TRANSITION, LOOKS
 
     stage, frames, _labels = make_stage(monkeypatch)
     game, _names = make_game()
     assert LOOKS[:4] == (2, 2, 4, 1)
-    for beat in (0, 1.1, 2.1, 3.1, len(LOOKS) + .1):
-        now = beat * LOOK_STEP
+    half_lift = LOOK_TRANSITION / 2
+    for now in (0, half_lift, LOOK_TRANSITION, LOOK_STEP + .1, 2 * LOOK_STEP - half_lift, 2 * LOOK_STEP,
+                2 * LOOK_STEP + half_lift, 2 * LOOK_STEP + LOOK_TRANSITION, len(LOOKS) * LOOK_STEP + LOOK_TRANSITION):
         stage.render(game.view(now), now, game.revision)
-    # Lingering on a card doesn't repaint; the browse loops.
-    first, second, third, looped = frames
-    assert ImageChops.difference(first, second).getbbox()
-    assert ImageChops.difference(second, third).getbbox()
-    assert not ImageChops.difference(first, looped).getbbox()
+    # The fan eases up and down, holds without repainting, then loops back to the first card.
+    rest, rising, raised, lowering, settled, next_rising, next_raised, looped = frames
+    for first, second in ((rest, rising), (rising, raised), (next_rising, next_raised), (raised, next_raised)):
+        assert ImageChops.difference(first, second).getbbox()
+    for first, second in ((rising, lowering), (rest, settled), (raised, looped)):
+        assert not ImageChops.difference(first, second).getbbox()
 
     paused = (len(LOOKS) + 2) * LOOK_STEP
     game.pause(paused)
     stage.render(game.view(paused), paused, game.revision)
     stage.render(game.view(paused + 3 * LOOK_STEP), paused + 3 * LOOK_STEP, game.revision)
-    assert len(frames) == 5
+    assert len(frames) == 9 and not ImageChops.difference(rest, frames[-1]).getbbox()
 
     storyteller = game.storyteller
     submitted = paused + 4 * LOOK_STEP
@@ -468,7 +470,7 @@ def test_choosing_storyteller_browses_a_face_down_fan_until_paused_or_submitted(
     settled = submitted + CLUE_APPEAR + .1
     stage.render(game.view(settled), settled, game.revision)
     stage.render(game.view(settled + 3 * LOOK_STEP), settled + 3 * LOOK_STEP, game.revision)
-    assert len(frames) == 7
+    assert len(frames) == 11
 
 
 def start_voting(players=4):

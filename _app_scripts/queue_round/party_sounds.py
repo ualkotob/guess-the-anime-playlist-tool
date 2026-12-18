@@ -20,6 +20,8 @@ Every effect is made here in code (no sound files), each for a moment on a board
                              note twice, even
   got_it_1, got_it_2...    Fan Art's right guesses: the two bells, a step higher for each one after the first
   hint, tada, nobody       a glockenspiel run as a hint shows; the answer: a bright chord, or the "aww"
+  bid_1, bid_2...          Bidding War's bids: a thump and a bright stab with a bell, a step higher for each raise
+  gavel                    ...and the gavel coming down on each sale
 Each is levelled to a set loudness, and has its own body above 200 Hz so it carries on a TV's or a laptop's
 speakers. A board makes its own effects in the background as it opens (each takes about a tenth of a second).
 """
@@ -666,6 +668,47 @@ def _tada():
     return _finish(_reverb(sound, 1.1, 0.24, 6000), -9, -1)
 
 
+# ── Bidding War: a punchy hit for each bid, climbing with the raises; the gavel for each sale ─────
+_BID = ("A4", "B4", "C#5", "D5", "E5", "F#5", "G#5", "A5")     # the first bid on a lot on A, each raise a step up
+BID_STEPS = len(_BID)                                           # bid_1 to bid_8: later raises share the top one
+
+
+def _bid(raise_number):
+    """A bid: a thump and a slap under a bright major stab, with a bell on top that cuts through the theme. Each
+    raise on the same lot lands a step higher, so a bidding war climbs."""
+    seconds = 0.9
+    t = _axis(seconds)
+    root = _note(_BID[min(max(raise_number, 1), BID_STEPS) - 1])
+    thump = np.tanh(1.8 * _osc(60 + 140 * np.exp(-t / 0.015)) * _env(len(t), 0.001, 0.07))
+    slap = _biquad(_noise(seconds, 161), "bp", 2200, 0.8) * _env(len(t), 0.0003, 0.012) * 0.9
+    left, right = np.zeros_like(t), np.zeros_like(t)
+    detune = 2 ** (6 / 1200)
+    for ratio in (1, 2 ** (4 / 12), 1.5, 2):        # root, major third, fifth, octave
+        left += _osc(root * ratio / detune, seconds, "saw")
+        right += _osc(root * ratio * detune, seconds, "saw")
+    cutoff = 900 + 5000 * np.exp(-t / 0.12)         # bright on the hit, closing as it rings
+    shape = _env(len(t), 0.003, 0.18)
+    left = _sweep_lowpass(left, cutoff, 0.25) * shape * 0.15
+    right = _sweep_lowpass(right, cutoff, 0.25) * shape * 0.15
+    bell = np.zeros_like(t)
+    _place(bell, _bell(root * 4, 0.6) * 0.18, 0.03)
+    sound = _stereo(_taper(thump * 0.6 + slap + bell, 0.2), (_taper(left, 0.2), _taper(right, 0.2)))
+    sound = np.tanh(2.2 * sound / np.abs(sound).max())     # driven a little, so it's loud without a sharp peak
+    return _finish(_reverb(sound, 0.7, 0.16, 6000), -11, -1)
+
+
+def _gavel():
+    """Sold: the gavel coming down on the block, a hard wooden crack with the room behind it."""
+    seconds = 0.5
+    t = _axis(seconds)
+    body = _osc(170 + 110 * np.exp(-t / 0.006)) * _env(len(t), 0.0004, 0.08) * 0.6   # weight a small speaker keeps
+    body += _biquad(_noise(seconds, 151), "bp", 650, 1.1) * _env(len(t), 0.0003, 0.035) * 2.4
+    crack = _biquad(_noise(seconds, 152), "hp", 2500) * _env(len(t), 0.0002, 0.004) * 1.2
+    # Driven hard, so the sale lands at least as loud as the bids before it.
+    out = np.tanh(3.5 * (body + crack) / np.abs(body + crack).max())
+    return _finish(_reverb(_stereo(_taper(out)), 0.7, 0.18, 5000), -11, -1)
+
+
 _BUILD = {
     "go": _go, "ban": _ban, "result": _result, "stamp": _stamp, "real_stamp": _real_stamp,
     "right": _right, "nobody": _nobody,
@@ -675,17 +718,21 @@ _BUILD = {
     "accuse": _accuse, "caught": _caught, "cleared": _cleared, "sneaky": _sneaky,
     "win": _win, "sweep": _sweep, "tie": _tie,
     "hint": _hint, "tada": _tada,
+    "gavel": _gavel,
 }
-NAMES = ("tick_3", "tick_2", "tick_1", *_BUILD, *(f"got_it_{place}" for place in range(1, GOT_IT_STEPS + 1)))
+NAMES = ("tick_3", "tick_2", "tick_1", *_BUILD, *(f"got_it_{place}" for place in range(1, GOT_IT_STEPS + 1)),
+         *(f"bid_{step}" for step in range(1, BID_STEPS + 1)))
 
 
 def build(name):
     """An effect's samples: stereo floats at RATE. A countdown number is tick_<number>; Fan Art's right guesses are
-    got_it_<place>."""
+    got_it_<place>; Bidding War's bids are bid_<raise>."""
     if name.startswith("tick_"):
         return _tick(int(name[5:]))
     if name.startswith("got_it_"):
         return _got_it(int(name[7:]))
+    if name.startswith("bid_"):
+        return _bid(int(name[4:]))
     return _BUILD[name]()
 
 

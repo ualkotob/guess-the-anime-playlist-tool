@@ -5,7 +5,8 @@ HTML = r"""
 <style>
   /* Matches the player page: Segoe UI, #1a1a1a cards, blue selection, green submit. */
   .party-panel[hidden], .party-panel [hidden] { display: none !important }
-  #question-box.party-active { max-width: 840px; margin-top: 30px }
+  #question-box.party-active { max-width: 840px; margin-top: 30px; min-width: 0;
+    container-type: inline-size; container-name: party-content }
   #question-box.party-active > :is(#waiting, #question-area, #prev-question, #vote-skip-pane) { display: none !important }
   .party-panel { width: 100%; margin: 0 auto; color: #fff; text-align: left; font-family: 'Segoe UI', sans-serif }
   .party-panel .pp-head { background: #1a1a1a; border: 1px solid #2a2a2a; border-radius: 10px; padding: 14px 18px; margin-bottom: 14px }
@@ -19,7 +20,7 @@ HTML = r"""
   .party-panel .pp-round-end .pp-seat-btn { border-color: #77453f; background: #2c1f1e; color: #ffc2b8; font-weight: 600 }
   .party-panel .pp-round-end .pp-seat-btn:hover:not(:disabled) { border-color: #a96c60; background: #3d2725; color: #ffe1db }
   .party-panel .pp-round-end-status { margin: 6px 0 0; color: #ffc2b8; font-size: .85em; text-align: right }
-  @media (max-width: 640px) {
+  @container party-content (max-width: 600px) {
     .party-panel .pp-header-actions:has(.pp-host-actions:not([hidden])) { flex-basis: 100% }
   }
   .party-panel .pp-info { font-size: .88em; color: #888; line-height: 1.5; margin: 8px 0 0 }
@@ -53,6 +54,8 @@ HTML = r"""
     border: 1px solid #444; border-radius: 6px; background: rgba(0, 0, 0, .7); color: #ccc; cursor: zoom-in }
   .party-panel .pp-zoom-btn:hover { color: #fff; border-color: #666 }
   .party-panel .pp-zoom-btn svg { width: 15px; height: 15px }
+  #storyteller-question .party-panel button[data-search-active="true"] { border-color: #5af; background: #1a2e45;
+    box-shadow: 0 0 0 2px #3a7abf }
   .party-panel .pp-lobby-host { margin: 12px 0 0; padding: 12px 0 0; border-top: 1px solid #2a2a2a }
   .party-panel .pp-lobby-host h4 { margin: 0 0 8px; font-size: .82em; color: #889; text-transform: uppercase; letter-spacing: .07em }
   .party-panel .pp-settings { display: grid; gap: 8px; margin: 0 0 12px }
@@ -179,6 +182,7 @@ HTML = r"""
   let receivedAt = null;
   let phaseKey = '';
   let actionNumber = 0;
+  let searchNumber = 0;
   let pendingAction = null;
   let endGame = null;
   let sitOutRequest = null;
@@ -298,6 +302,7 @@ HTML = r"""
   });
 
   function closePlayerDialogs() {
+    if (zoom.open) zoom.close();
     if (sitOutDialog.open) sitOutDialog.close('cancel');
     if (manageDialog.open) manageDialog.close();
     if (settingsDialog.open) settingsDialog.close();
@@ -365,7 +370,11 @@ HTML = r"""
     entry.settingsButton.hidden = !settings;
     entry.settingsButton.disabled = !socket.connected;
     if (!settings && settingsDialog.open) settingsDialog.close();
-    entry.hostActions.hidden = !settings && !view.seat_list?.length && !view.can_end_after_round;
+    entry.hostActions.hidden = !settings && !view.seat_list?.length && !view.can_end_after_round && !view.can_extend;
+    entry.extendButton.hidden = !view.can_extend;
+    entry.extendButton.disabled = !socket.connected;
+    setText(entry.extendButton, '+' + (view.extend_seconds || 15) + ' sec');
+    entry.extendButton.setAttribute('aria-label', 'Add ' + (view.extend_seconds || 15) + ' seconds to the clock');
     const control = entry.roundEnd;
     control.hidden = !view.can_end_after_round;
     if (control.hidden) return;
@@ -411,7 +420,10 @@ HTML = r"""
       const li = document.createElement('li');
       li.append(chip(player.name), player.you ? ' (you)' : '');
       const score = document.createElement('strong');
-      score.textContent = shown.round ? '+' + player.round_points + ' / ' + player.score : player.score;
+      // Vibe Check's points can go below zero: a real minus sign, like the screen's
+      const signed = points => (points < 0 ? '−' + -points : String(points));
+      score.textContent = shown.round ? (player.round_points < 0 ? '' : '+') + signed(player.round_points) + ' / '
+        + signed(player.score) : signed(player.score);
       li.append(score);
       return li;
     }));
@@ -551,7 +563,8 @@ HTML = r"""
   const typingFor = entry => (entry?.typing && view ? entry.typing(view) : null);
   function focusTyping(box = typingFor(current())) {
     const active = document.activeElement;
-    if (!usable(box) || active === box || document.querySelector('dialog[open]')) return;
+    if (!usable(box) || document.querySelector('dialog[open]')) return;
+    if (active === box) { box.scrollIntoView({ block: 'nearest' }); return; }
     if (active?.matches(TEXT_BOX) && usable(active)) return;
     box.focus({ preventScroll: true });
     box.scrollIntoView({ block: 'nearest' });
@@ -559,7 +572,112 @@ HTML = r"""
   document.addEventListener('visibilitychange', () => { if (!document.hidden) focusTyping(); });
   window.addEventListener('focus', () => focusTyping());
 
+  // Shared anime search: only results for the current typed query are actionable. Arrow keys
+  // highlight enabled choices without taking focus out of the search field; Enter picks one.
+  function animeSearch(input, list, { mode, allowed, render, delay = 220, minimum = 2 }) {
+    let timer = null, request = null, results = [], resultsFor = null, pending = false, selected = null;
+    list.id = mode + '-search-results';
+    list.setAttribute('role', 'listbox');
+    list.setAttribute('aria-label', 'Anime search results');
+    input.setAttribute('role', 'combobox');
+    input.setAttribute('aria-autocomplete', 'list');
+    input.setAttribute('aria-controls', list.id);
+    input.setAttribute('aria-expanded', 'false');
+    input.title = 'Use the arrow keys to highlight a result, then Enter to select it.';
+
+    function mark() {
+      const buttons = [...list.querySelectorAll('button')];
+      const active = buttons.find(button => !button.disabled && button.dataset.resultId === selected);
+      if (!active) selected = null;
+      buttons.forEach((button, index) => {
+        button.id = list.id + '-' + index;
+        button.setAttribute('role', 'option');
+        button.setAttribute('aria-selected', String(button === active));
+        button.dataset.searchActive = String(button === active);
+      });
+      input.setAttribute('aria-expanded', String(buttons.length > 0 && !list.hidden));
+      if (active) input.setAttribute('aria-activedescendant', active.id);
+      else input.removeAttribute('aria-activedescendant');
+    }
+
+    function invalidate() {
+      clearTimeout(timer);
+      request = null;
+      results = [];
+      resultsFor = null;
+      pending = false;
+      selected = null;
+    }
+
+    function clear() {
+      invalidate();
+      input.value = '';
+      render();
+    }
+
+    function run() {
+      clearTimeout(timer);
+      const query = input.value.trim();
+      if (!allowed() || !socket.connected || view?.mode !== mode || query.length < minimum) {
+        invalidate();
+        resultsFor = query;
+        render();
+        return;
+      }
+      if (request?.query === query) return;
+      invalidate();
+      request = { id: ++searchNumber, game: view.game, query };
+      pending = true;
+      render();
+      socket.emit('party_search', { game: request.game, q: query, id: request.id });
+    }
+
+    input.addEventListener('input', () => {
+      invalidate();
+      pending = input.value.trim().length >= minimum;
+      if (pending) timer = setTimeout(run, delay);
+      else resultsFor = input.value.trim();
+      render();
+    });
+    input.addEventListener('keydown', event => {
+      if (event.isComposing || !allowed()) return;
+      const buttons = [...list.querySelectorAll('button:not(:disabled)')];
+      const index = buttons.findIndex(button => button.dataset.resultId === selected);
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        if (!buttons.length) return;
+        event.preventDefault();
+        const next = Math.max(-1, Math.min(buttons.length - 1, index + (event.key === 'ArrowDown' ? 1 : -1)));
+        selected = buttons[next]?.dataset.resultId ?? null;
+        mark();
+        buttons[next]?.scrollIntoView({ block: 'nearest' });
+      } else if (event.key === 'Enter') {
+        event.preventDefault();
+        if (index >= 0 && resultsFor === input.value.trim()) buttons[index].click();
+        else run();
+      } else if (event.key === 'Escape' && selected !== null) {
+        selected = null;
+        mark();
+      }
+    });
+    socket.on('party_search_results', data => {
+      if (!request || data?.id !== request.id || view?.mode !== mode || view.game !== request.game
+          || data.q !== request.query || data.q !== input.value.trim() || !allowed()) return;
+      results = Array.isArray(data.results) ? data.results : [];
+      resultsFor = data.q;
+      pending = false;
+      request = null;
+      render();
+    });
+    socket.on('disconnect', () => {
+      invalidate();
+      render();
+    });
+    return { get results() { return results; }, get resultsFor() { return resultsFor; },
+      get pending() { return pending; }, clear, mark };
+  }
+
   socket.on('party_state', snapshot => {
+    const previous = view;
     if (snapshot?.game !== view?.game) {
       closePlayerDialogs();
       if (rulesDialog.open) rulesDialog.close();
@@ -582,6 +700,7 @@ HTML = r"""
     }
     const newPhase = [view.mode, view.game, view.turn, view.phase, view.role_revision].join('/');
     const fresh = phaseKey !== newPhase;
+    if ((fresh || view.deal !== previous?.deal) && zoom.open) zoom.close();
     if (fresh) {
       phaseKey = newPhase;
       pendingAction = null;
@@ -608,6 +727,8 @@ HTML = r"""
     renderStandings(entry);
     updateClock();
     const box = typingFor(entry);
+    if (fresh && (!box || box !== typingBox || view.turn !== previous?.turn || view.game !== previous?.game)
+        && !document.querySelector('dialog[open]')) window.scrollTo(0, 0);
     if (fresh || box !== typingBox) focusTyping(box);
     typingBox = box;
   });
@@ -652,6 +773,7 @@ HTML = r"""
         + '<div class="pp-host-actions" hidden>'
         + '<button type="button" class="pp-seat-btn pp-settings-btn" aria-haspopup="dialog" aria-controls="pp-settings-dialog" hidden>Settings</button>'
         + '<button type="button" class="pp-seat-btn pp-manage-btn" aria-haspopup="dialog" aria-controls="pp-manage-dialog" hidden>Manage Players</button>'
+        + '<button type="button" class="pp-seat-btn pp-extend-btn" hidden></button>'
         + '<div class="pp-round-end" hidden><button type="button" class="pp-seat-btn" aria-haspopup="dialog">End Game</button>'
         + '<p class="pp-round-end-status" role="status" hidden></p></div></div>';
       actions.querySelector('.pp-rules-btn').onclick = () => {
@@ -673,11 +795,14 @@ HTML = r"""
       entry.manageButton = manageButton;
       entry.hostActions = actions.querySelector('.pp-host-actions');
       entry.roundEnd = actions.querySelector('.pp-round-end');
+      entry.extendButton = actions.querySelector('.pp-extend-btn');
+      // More time for the players without pausing (which stops the music); the game checks it's still this phase.
+      entry.extendButton.onclick = () => send({}, 'party_extend');
       panels.set(mode, entry);
       home.append(entry.panel);
     },
     get view() { return view; },
-    send, chip, setText, preview, zoomButton, secondsLeft, reroll,
+    send, chip, setText, preview, zoomButton, secondsLeft, reroll, animeSearch,
     focusTyping: () => focusTyping(),
   };
 })();

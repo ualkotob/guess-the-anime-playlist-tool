@@ -73,7 +73,7 @@ def header_text(view):
     if phase == "reveal" and view.get("card"):
         return f"AIRED {season_text(view['card']).upper()}"
     if phase == "recap":
-        return "ROUND SCORES"
+        return f"SCORES AFTER {view['round']} CARDS"
     return "FINAL STANDINGS" if phase == "finished" else "TIMELINE"
 
 

@@ -105,6 +105,50 @@ def _advance_background_music_round():
     background_music_rounds += 1
 
 
+def change_background_track(direction):
+    """Handle a host music skip and start a fresh automatic rotation period."""
+    global background_music_rounds
+    if music.change_background_track(direction, show_title=party.active()):
+        background_music_rounds = 1
+
+
+def break_music_available():
+    """A stopped player or a genuine game pause can host independent music."""
+    if party.active():
+        return not party.playing() and not party.finished()
+    if frame_round.frame_light_round_started:
+        return frame_round.frame_light_round_pause
+    player = state.widgets.player
+    if not state.playback.currently_playing or (state.controls.autoplay_toggle == 3 and state.controls.video_stopped):
+        return not player.is_playing()
+    stopped_at_end = state.controls.autoplay_toggle == 2 and not state.lightning.light_round_started
+    return (player.is_paused() and (state.controls.video_stopped or stopped_at_end)
+            and (player.get_length() > 0 or player.get_time() > 0)
+            and state.lightning.light_blind_one_second_count is None)
+
+
+def toggle_break_music():
+    if break_music_available():
+        music.toggle_break_music(show_title=party.active())
+
+
+def push_web_playback_state(*, to_sid=None):
+    player = state.widgets.player
+    in_party = party.active()
+    web_server.push_playback_state(
+        0 if in_party else state.seek.projected_player_time,
+        0 if in_party else player.get_length(),
+        party.playing() if in_party else player.is_playing(),
+        state.controls.volume_level,
+        state.controls.autoplay_toggle,
+        state.controls.bgm_volume,
+        bzz_modifier=state.playback.bonus_settings.get('buzzer', bonus.BONUS_SETTINGS_DEFAULT['buzzer']).get('sound_volume', 1.0),
+        strm_boost=state.controls.stream_volume_boost,
+        bgm_track=music.background_track_state(can_toggle=break_music_available()),
+        to_sid=to_sid,
+    )
+
+
 def set_rules(type=None):
     """Thin wrapper migrated from main (scoreboard rules + web toggle push)."""
     scoreboard_control.set_rules(state.config.scoreboard_rules, type, web_server, bonus_answers._push_web_toggles)
@@ -163,6 +207,7 @@ def stop():
     if party.active():
         party.finish()
         return
+    music.stop_break_music()
     global _theme_stall, skip_limit
     _theme_stall = None
     skip_limit = 0
@@ -228,6 +273,7 @@ def stop_all_queues():
 
 def player_play(override_autoplay=False):
     if state.controls.autoplay_toggle != 3 or override_autoplay:
+        music.stop_break_music()
         state.widgets.player.play()
     else:
         state.widgets.player.stop()
@@ -403,6 +449,7 @@ def play_video(index=-1, *, explicit_file=False):  # def-time default was BLANK_
     """Function to play a specific video by index"""
     global playlist_loaded, playing_next_error
     global playlist_changed
+    music.stop_break_music()
     party.dismiss()
     round_start_guard.begin_round()
     playlist_loaded = False
@@ -894,6 +941,8 @@ def play_filename(playlist_entry, fullscreen=True):
 
 
 def play_video_retry(retries, filename=None):
+    if music.break_music_active and break_music_available():
+        return
     retry_delay = 2000
     if animethemes_stream:
         retry_delay = 5000 + 1000*(5-retries)  # Increase delay with each retry for streaming
@@ -989,15 +1038,22 @@ def play_pause(*, source="manual"):
             pass
     state.controls.video_stopped = True
     if frame_round.frame_light_round_started:
+        if frame_round.frame_light_round_pause:
+            music.stop_break_music()
         frame_round.frame_light_round_pause = not frame_round.frame_light_round_pause
         playpause_icon._show_playpause_icon(frame_round.frame_light_round_pause)
         return
-    elif state.lightning.light_mode and state.playback.lightning_mode_settings.get(state.lightning.light_mode, {}).get("muted") and state.lightning.light_mode not in ['clip', 'ost']:
-        if state.widgets.player.is_playing():
+    player = state.widgets.player
+    playing = player.is_playing()
+    resume_music = (not playing and bool(state.playback.currently_playing) and state.controls.light_muted and not streaming.currently_streaming
+                    and state.lightning.light_mode not in ['clip', 'ost'])
+    released_break = music.stop_break_music(resume_automatic=resume_music)
+    if state.lightning.light_mode and state.playback.lightning_mode_settings.get(state.lightning.light_mode, {}).get("muted") and state.lightning.light_mode not in ['clip', 'ost']:
+        if playing:
             bgm_player.pause()
-        elif state.lightning.light_round_start_time and ((state.widgets.player.get_time()/1000) < (state.lightning.light_round_start_time+state.lightning.light_round_length)):
+        elif not released_break and state.lightning.light_round_start_time and ((player.get_time()/1000) < (state.lightning.light_round_start_time+state.lightning.light_round_length)):
             bgm_player.resume()
-    if state.widgets.player.is_playing():
+    if playing:
         state.controls.video_stopped = True
         state.widgets.player.pause()
         playpause_icon._show_playpause_icon(True)
@@ -1014,6 +1070,7 @@ def play_next():
     if party.active():
         party.advance()
         return
+    music.stop_break_music()
     if skip_to_lightning_answer():
         return
     elif (state.lightning.light_round_started or ((state.lightning.light_mode or state.lightning.fixed_lightning_queue) and state.lightning.light_round_number == 0)) and not blind_screen.black_overlay:
@@ -1095,6 +1152,8 @@ def update_seek_bar():
     currently_playing = state.playback.currently_playing
 
     try:
+        if music.break_music_active and not party.active() and not break_music_available():
+            music.stop_break_music()
         if _theme_playback_stalled(player, currently_playing):
             state.widgets.root.after(state.seek.SEEK_POLLING, update_seek_bar)
             return
@@ -1254,16 +1313,7 @@ def update_seek_bar():
     if state.seek.web_playback_counter >= 20 and web_server.is_running():
         state.seek.web_playback_counter = 0
         try:
-            web_server.push_playback_state(
-                0 if party.active() else state.seek.projected_player_time,
-                0 if party.active() else player.get_length(),
-                party.playing() if party.active() else player.is_playing(),
-                state.controls.volume_level,
-                state.controls.autoplay_toggle,
-                state.controls.bgm_volume,
-                bzz_modifier=state.playback.bonus_settings.get('buzzer', bonus.BONUS_SETTINGS_DEFAULT['buzzer']).get('sound_volume', 1.0),
-                strm_boost=state.controls.stream_volume_boost
-            )
+            push_web_playback_state()
             bonus_answers._push_web_toggles()
         except Exception:
             pass

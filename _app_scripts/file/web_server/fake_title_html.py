@@ -9,16 +9,29 @@ HTML = r"""
   #fake-title .ft-cover p { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; color: #777;
     font-size: .85em }
   #fake-title .ft-cover[data-real="true"] { border-color: #ffc428; box-shadow: 0 0 0 2px #ffc428 }
+  @container party-content (min-width: 720px) {
+    #fake-title .ft-body:is([data-layout="ballot"], [data-layout="write"]) { display: grid;
+      grid-template-columns: minmax(0, 200px) minmax(0, 1fr);
+      gap: 14px; align-items: start; margin-top: 12px }
+    #fake-title .ft-body:is([data-layout="ballot"], [data-layout="write"]) > .ft-cover { width: 100%; margin: 0 }
+    #fake-title .ft-body[data-layout="write"] > .ft-controls { align-self: center }
+    #fake-title .ft-body[data-layout="write"] .ft-write, #fake-title .ft-body[data-layout="ballot"] .ft-options { margin: 0 }
+  }
   #fake-title .ft-write { margin-top: 12px }
   #fake-title .ft-label { margin: 0 0 6px; color: #bbb; font-size: .9em }
   #fake-title .ft-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px }
-  #fake-title .ft-input { width: 100%; padding: 12px; background: #222; border: 1px solid #444; border-radius: 8px;
-    color: #fff; font: inherit; font-size: 1em }
+  #fake-title .ft-input { display: block; width: 100%; padding: 12px; background: #222; border: 1px solid #444; border-radius: 8px;
+    color: #fff; font: inherit; font-size: 1em; line-height: 1.35; resize: none }
   #fake-title .ft-input:focus { outline: none; border-color: #3a7abf }
   #fake-title .ft-submit { padding: 12px 16px; background: #2a6a2a; border: none; border-radius: 8px; color: #fff;
     font: inherit; font-size: 1em; cursor: pointer }
   #fake-title .ft-submit:hover:not(:disabled) { background: #3a8a3a }
   #fake-title .ft-submit:disabled { background: #444; cursor: default }
+  @container party-content (min-width: 720px) {
+    #fake-title .ft-form { grid-template-columns: minmax(0, 1fr) }
+    #fake-title .ft-input { min-height: 86px; font-size: 1.1em }
+    #fake-title .ft-submit { min-height: 48px; font-weight: 700 }
+  }
   #fake-title .ft-current { margin: 0 0 10px; padding: 10px 12px; background: #16261a; border: 2px solid #3cc85a;
     border-radius: 8px; font-weight: 700; line-height: 1.3; overflow-wrap: break-word }
   #fake-title .ft-current small { display: block; color: #9c9; font-size: .8em; font-weight: 600 }
@@ -56,19 +69,23 @@ HTML = r"""
     <p class="pp-info" role="status"></p>
     <p class="pp-action-status" role="status" hidden></p>
     <div class="ft-result" hidden></div>
-    <div class="ft-cover" hidden><img alt="The anime's cover, its title hidden"><p hidden>Loading the cover…</p></div>
-    <div class="ft-write" hidden>
-      <div class="ft-current" hidden></div>
-      <p class="ft-label">Make up a title for this anime:</p>
-      <form class="ft-form">
-        <input class="ft-input" maxlength="80" placeholder="Your made-up title"
-          aria-label="Your made-up title" autocomplete="off" autocapitalize="words" enterkeyhint="send">
-        <button type="submit" class="ft-submit">Send</button>
-      </form>
-      <p class="ft-problem" hidden></p>
+    <div class="ft-body">
+      <div class="ft-cover" hidden><img alt="The anime's cover, its title hidden"><p hidden>Loading the cover…</p></div>
+      <div class="ft-controls">
+        <div class="ft-write" hidden>
+          <div class="ft-current" hidden></div>
+          <p class="ft-label">Make up a title for this anime:</p>
+          <form class="ft-form">
+            <textarea class="ft-input" maxlength="80" rows="2" placeholder="Your made-up title"
+              aria-label="Your made-up title" autocomplete="off" autocapitalize="words" enterkeyhint="send"></textarea>
+            <button type="submit" class="ft-submit">Send</button>
+          </form>
+          <p class="ft-problem" hidden></p>
+        </div>
+        <button type="button" class="ft-skip" hidden>Know this one? Swap it for another cover</button>
+        <div class="ft-options" hidden></div>
+      </div>
     </div>
-    <button type="button" class="ft-skip" hidden>Know this one? Swap it for another cover</button>
-    <div class="ft-options" hidden></div>
   </div>
   <div class="pp-rules" hidden>
     <h4>How to play</h4>
@@ -95,13 +112,14 @@ HTML = r"""
 (() => {
   const panel = document.getElementById('fake-title');
   const { chip, setText } = Party;
+  const body = panel.querySelector('.ft-body');
   const coverBox = panel.querySelector('.ft-cover');
   const coverImage = coverBox.querySelector('img');
   const coverWait = coverBox.querySelector('p');
   const writeBox = panel.querySelector('.ft-write');
   const current = panel.querySelector('.ft-current');
   const form = panel.querySelector('.ft-form');
-  const input = form.querySelector('input');
+  const input = form.querySelector('.ft-input');
   const submit = form.querySelector('.ft-submit');
   const problem = panel.querySelector('.ft-problem');
   const skip = panel.querySelector('.ft-skip');
@@ -128,6 +146,12 @@ HTML = r"""
     if (!view?.can_write || text.length < 2) return;
     sentTitle = text;
     Party.send({ clue: text });
+  });
+  input.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      if (!submit.disabled) form.requestSubmit();
+    }
   });
   input.addEventListener('input', () => { submit.disabled = !view?.can_write || input.value.trim().length < 2; });
   // Swapping throws away the titles written so far, so the host is asked first once anyone has written one.
@@ -175,6 +199,12 @@ HTML = r"""
     coverImage.hidden = !card.cover;
     if (card.cover && coverImage.getAttribute('src') !== card.cover) coverImage.src = card.cover;
     coverImage.alt = card.title || 'The anime’s cover, its title hidden';
+    const zoomKey = JSON.stringify([card.cover, card.title]);
+    if (coverBox.dataset.zoomKey !== zoomKey) {
+      coverBox.dataset.zoomKey = zoomKey;
+      coverBox.querySelector('.pp-zoom-btn')?.remove();
+      if (card.cover) coverBox.append(Party.zoomButton({ cover: card.cover, title: card.title || 'Anime cover' }));
+    }
   }
 
   function renderWrite() {
@@ -237,6 +267,8 @@ HTML = r"""
   function renderOptions() {
     const shown = ['vote', 'reveal', 'result'].includes(view.phase) && view.options.length > 0;
     optionsBox.hidden = !shown;
+    body.dataset.layout = coverBox.hidden ? 'stacked' : shown ? 'ballot'
+      : !writeBox.hidden || !skip.hidden ? 'write' : 'stacked';
     if (!shown) return;
     const key = JSON.stringify([view.turn, view.phase, view.options, view.own_vote, view.own_option, view.can_vote,
       socket.connected]);

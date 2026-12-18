@@ -37,7 +37,7 @@ HTML = r"""
   #storyteller .st-awards:empty { display: none }
   #storyteller .st-awards .pp-chip { margin: 0; padding: 4px 10px; border-radius: 6px }
   #storyteller .st-ballots { margin: 10px 0 0; color: #888; font-size: .88em }
-  @media (max-width: 520px) { #storyteller .st-grid { grid-template-columns: repeat(3, minmax(0, 1fr)) } }
+  @container party-content (max-width: 480px) { #storyteller .st-grid { grid-template-columns: repeat(3, minmax(0, 1fr)) } }
 </style>
 <section id="storyteller" class="party-panel" hidden aria-label="Storyteller">
   <div class="pp-head">

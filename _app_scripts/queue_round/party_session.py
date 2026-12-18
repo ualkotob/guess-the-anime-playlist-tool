@@ -24,13 +24,15 @@ from _app_scripts.file import scoreboard_control
 from _app_scripts.file.banners import open_banner
 from _app_scripts.file.web_server import web_server
 from _app_scripts.playback import media_player
-from _app_scripts.queue_round.party_game import RECAP_SECONDS
+from _app_scripts.queue_round.party_game import EXTEND_SECONDS, RECAP_SECONDS
 
 
 BGM_FADE = 0.6              # seconds for background music to fade out or back in
 CLIP_FADE_IN = 0.8          # seconds for a reveal clip to fade in
 CLIP_FADE_OUT = 0.35        # seconds for a reveal clip to fade out before the next card
 CLIP_SPAN = 25              # minimum seconds to leave in a theme when choosing its start
+CLIP_SEAM = 1.5             # seconds a theme fades out over before its file ends: then another of the card's themes
+                            # takes over, from its start, or with only the one it loops, faded back in
 FINAL_SECONDS = 8           # the final standings, before autoplay moves on to the playlist
 
 
@@ -447,6 +449,8 @@ class PartyMode:
         if self.finished():
             self.resume_playback()
         elif self.active():
+            if self._session.game.paused:
+                self._session._release_break_music()
             self._session.game.pause(time.monotonic())
             playpause_icon._show_playpause_icon(self._session.game.paused)
 
@@ -454,10 +458,12 @@ class PartyMode:
         if self.finished():
             self.resume_playback()
         elif self.active():
+            self._session._release_break_music()
             self._session.game.advance(time.monotonic())
 
     def finish(self):
         if self.active():
+            self._session._release_break_music()
             self._session.complete()
 
     def end_after_round(self):
@@ -524,7 +530,14 @@ class PartySession:
     LOG_PHASES = ("finished",)  # phases in which the turn just played gets logged
     BADGE = None                # (badge id, icon) on the scoreboard for game.badge_name()
     HISTORY = None              # the game's name in the playlist's history (party_history), if it keeps one
+    FINAL_SECONDS = FINAL_SECONDS   # the final standings' time on screen under autoplay
     handoff = False             # a different party game is queued: it starts once this one is over, autoplay or not
+    clip_seam = False           # the theme is fading out over the end of its file...
+    clip_next = None            # ...while the next of the card's themes is found (a future)
+    clip_from_start = False     # the theme loading follows on from another: it plays from its start
+    clip_fallback = None        # (source, entry) of the theme before it, if the next one won't load
+    clip_source = None
+    clip_played = ()            # the card's themes played since its cue, in order
     ended_for_queue = False     # this game ends after its round only because of that
 
     def __init__(self, mode, game, next_index):
@@ -667,6 +680,7 @@ class PartySession:
     def close(self):
         from _app_scripts.information import information_popup
 
+        self._release_break_music()
         self._stop_clip()
         self._background(False, immediate=True)
         self._update_scoreboard(closing=True)
@@ -761,6 +775,14 @@ class PartySession:
             information_popup.hide_entry_popup()
 
     # ── audio ─────────────────────────────────────────────────────────────
+    def _release_break_music(self):
+        from _app_scripts.playback import music
+
+        if music.stop_break_music():
+            self.bgm_active = False
+            self.bgm_level = 0.0
+            self.bgm_display = None
+
     def _background(self, wanted, now=None, immediate=False):
         """Fade the background music in or out instead of cutting it."""
         from _app_scripts.playback import bgm_player, music
@@ -768,6 +790,13 @@ class PartySession:
         now = time.monotonic() if now is None else now
         step = 1.0 if immediate or self.audio_time is None else (now - self.audio_time) / BGM_FADE
         self.audio_time = now
+        if music.break_music_active:
+            # The host owns the music while paused. Start the game's usual fade
+            # from silence again when play resumes.
+            self.bgm_active = False
+            self.bgm_level = 0.0
+            self.bgm_display = None
+            return
         try:
             if self.track_due:
                 if self.bgm_active:
@@ -825,9 +854,57 @@ class PartySession:
             self.clip_state = ""
         self.clip_entry = None
 
+    def _load_clip(self, source, entry, now, from_start=False):
+        if self.clip is None:
+            import mpv
+            self.clip = mpv.MPV(vo="null", vid="no", idle="yes", config=False,
+                                input_default_bindings=False, loop_file="inf")
+        self.clip.pause = True
+        self.clip.volume = 0
+        self.clip.command_async("loadfile", source, "replace")
+        self.clip_state = "loading"
+        self.clip_started_at = now
+        self.clip_source, self.clip_entry = source, entry
+        self.clip_from_start = from_start
+        self.clip_seam = False
+        self.clip_played = (*self.clip_played, entry)
+
+    def _seam(self, now, card):
+        """How loud the theme plays for its file's end: it fades out over the last CLIP_SEAM seconds while another of
+        the card's themes is found (one not played since the cue, or once all have been, any other), which then
+        takes over from its start. With no other in time, the file loops and fades back in from its start."""
+        try:
+            position, length = self.clip.time_pos, self.clip.duration
+        except Exception:
+            return 1.0
+        if position is None or not length or length <= 3 * CLIP_SEAM:
+            return 1.0
+        left = length - position
+        if not self.clip_seam:
+            if left > CLIP_SEAM:
+                return 1.0
+            self.clip_seam = True
+            tracks = self.game.cards[card].tracks if card in self.game.cards else ()
+            others = ([track for track in tracks if track not in self.clip_played]
+                      or [track for track in tracks if track != self.clip_entry])
+            self.clip_next = self.clip_worker.submit(clip_sources, others) if others else None
+        if position < CLIP_SEAM:        # it looped back to its start: fade back in
+            self.clip_seam, self.clip_next = False, None
+            self.clip_play_at, self.clip_level = now, 0.0
+            return 0.0
+        if self.clip_next is not None and self.clip_next.done() and left < CLIP_SEAM * .2:
+            resolved, self.clip_next = self.clip_next.result(), None
+            if resolved:
+                self.clip_fallback = (self.clip_source, self.clip_entry)
+                self._load_clip(*resolved, now, from_start=True)
+                return 0.0
+        return max(0.0, min(1.0, left / CLIP_SEAM))
+
     def _audio(self, now, view):
         game = self.game
         finished = game.phase == "finished"
+        if not game.paused or finished:
+            self._release_break_music()
         if finished:        # the final standings: whatever was playing carries on, a theme or the music
             card, cue = self.last_card, self.reveal_key
         else:
@@ -836,6 +913,7 @@ class PartySession:
         if cue != self.reveal_key:
             self.reveal_key = cue
             self._fade_out_clip(now)
+            self.clip_seam, self.clip_next, self.clip_fallback, self.clip_played = False, None, None, ()
             if card and card not in self.clips and game.cards[card].tracks:
                 self.clips[card] = self.clip_worker.submit(clip_sources, game.cards[card].tracks)
 
@@ -850,35 +928,34 @@ class PartySession:
         pending = self.clips.get(card)
         if pending and pending.done() and not self.clip_state and not game.paused:
             if resolved := pending.result():
-                source, self.clip_entry = resolved
-                import mpv
-                if self.clip is None:
-                    self.clip = mpv.MPV(vo="null", vid="no", idle="yes", config=False,
-                                        input_default_bindings=False, loop_file="inf")
-                self.clip.pause = True
-                self.clip.volume = 0
-                self.clip.command_async("loadfile", source, "replace")
-                self.clip_state = "loading"
-                self.clip_started_at = now
+                self._load_clip(*resolved, now)
             else:
                 self._clip_unavailable()
         if self.clip_state == "loading":
             length = self.clip.duration
             if length and not self.clip.idle_active:
-                # Start early enough to run through everything the clip plays under.
-                start = random.uniform(0, max(0, length - self._clip_span(view)))
+                # Start early enough to run through everything the clip plays under (a theme following on from
+                # another plays from its start).
+                start = 0.0 if self.clip_from_start else random.uniform(0, max(0, length - self._clip_span(view)))
                 self.clip.command_async("seek", str(start), "absolute+exact")
                 self.clip_state = "playing"
                 self.clip_play_at = now
                 self.clip_level = 0.0
             elif now - self.clip_started_at > 2.5:
-                self._clip_unavailable()
+                if self.clip_fallback:      # the next theme won't load: back to the one before, from its start
+                    source, entry = self.clip_fallback
+                    self.clip_fallback = None
+                    self._load_clip(source, entry, now, from_start=True)
+                else:
+                    self._clip_unavailable()
         if self.clip_state == "playing":
             if self.clip.idle_active:
                 self._clip_unavailable()
             else:
                 self.clip_level = min(1.0, (now - self.clip_play_at) / CLIP_FADE_IN)
-                self.clip.volume = volume * self.clip_level
+                seam = self._seam(now, card)
+                if self.clip_state == "playing":
+                    self.clip.volume = volume * self.clip_level * seam
         if self.clip_state in ("playing", "fading"):
             self.clip.mute = bool(state.controls.disable_video_audio)
             self.clip.pause = game.paused
@@ -909,6 +986,8 @@ class PartySession:
             view["seat_list"] = game.seat_list()      # the host can sit players out or deal them back in
             view["turn_assignment"] = game.turn_assignment(now)
             view["can_end_after_round"] = game.can_end_after_round
+            view["can_extend"] = game.can_extend(now)       # add time to the players' clock, instead of pausing
+            view["extend_seconds"] = EXTEND_SECONDS
             view["ending_after_round"] = game.ending_after_round
             if game.phase == "lobby":               # ...and set how the game ends before starting it
                 view["settings_form"] = [self._setting_field(name) for name in mode.lobby_settings]
@@ -995,6 +1074,9 @@ class PartySession:
             elif data.get("kind") in ("end_after_round", "end_now"):
                 if data["game"] == game.id and web_server.is_host(sid):
                     self.request_end(arrived, immediate=data["kind"] == "end_now")
+            elif data.get("kind") == "extend":          # the host's +15 sec
+                accepted = web_server.is_host(sid) and game.extend(data, arrived)
+                web_server.push_party_action_result(sid, data.get("action_id"), accepted)
             elif data.get("kind") == "assign_turn" or sid in connections:
                 host = web_server.is_host(sid)
                 # Whether a host sent it comes from the server (the page can't claim it): some games let the
@@ -1034,8 +1116,8 @@ class PartySession:
             if self.finish_time is None:
                 self.finish_time = now
             if self._auto_resume():     # "end in…" counts down to the playlist taking over
-                public["remaining"] = max(0.0, FINAL_SECONDS - (now - self.finish_time))
-                public["timer_duration"] = FINAL_SECONDS
+                public["remaining"] = max(0.0, self.FINAL_SECONDS - (now - self.finish_time))
+                public["timer_duration"] = self.FINAL_SECONDS
             public["up_next"] = next((mode.title for mode in PartyMode.registry if mode.queued()), None)
         sent_to = {sid: (key, web_server.is_host(sid)) for sid, (key, _) in connections.items()}
         for sid, (key, host) in sent_to.items():
@@ -1055,7 +1137,7 @@ class PartySession:
             log_exception(f"{self.mode.title} board render failed")
 
         if game.phase == "finished":
-            if self._auto_resume() and now - self.finish_time >= FINAL_SECONDS:
+            if self._auto_resume() and now - self.finish_time >= self.FINAL_SECONDS:
                 self.mode.resume_playback(automatic=True)
                 if self.mode._session is not self:
                     return

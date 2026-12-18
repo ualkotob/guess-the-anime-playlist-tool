@@ -36,11 +36,35 @@ HTML = r"""
   #timeline .tl-card[data-new="true"] { border-color: #3cc85a; background: #16301c }
   #timeline .tl-thumb { position: relative; flex: none; width: 40px; border-radius: 4px; overflow: hidden; background: #000; cursor: zoom-in }
   #timeline .tl-thumb img { display: block; width: 100%; aspect-ratio: 2 / 3; object-fit: cover }
+  #timeline .tl-thumb .pp-zoom-btn { width: 20px; height: 20px; top: auto; bottom: 2px; right: 2px }
+  #timeline .tl-thumb .pp-zoom-btn svg { width: 12px; height: 12px }
   #timeline .tl-year { flex: none; min-width: 3.2em; font-family: monospace; font-size: 1.25em; font-weight: 700; color: #fff }
   #timeline .tl-card-text { min-width: 0 }
   #timeline .tl-name { display: block; color: #ccc; font-size: .88em; font-weight: 700; line-height: 1.3; overflow-wrap: anywhere }
   #timeline .tl-season { display: block; color: #888; font-size: .78em }
   #timeline .tl-points { display: inline-block; margin-left: 4px; padding: 0 5px; border-radius: 4px; font-size: .85em; font-weight: 700; color: #000 }
+  @media (min-width: 761px) {
+    #question-box.party-active:has(#timeline:not([hidden]) .tl-line:not([hidden])) { max-width: 1160px }
+  }
+  @container party-content (min-width: 680px) {
+    #timeline .pp-head { max-width: 840px; margin-inline: auto }
+    #timeline .tl-list { grid-template-columns: repeat(var(--tl-tracks, 4), minmax(0, 70px));
+      gap: 8px 0; justify-content: center }
+    #timeline .tl-list > li { grid-column: var(--tl-column) / span 2; grid-row: var(--tl-row);
+      min-width: 0; margin-inline: 3px }
+    #timeline .tl-card { flex-direction: column; align-items: stretch; gap: 6px; padding: 6px }
+    #timeline .tl-year { order: 1; min-width: 0; text-align: center; font-size: 1.1em }
+    #timeline .tl-entry { flex-direction: column; gap: 4px; text-align: center }
+    #timeline .tl-thumb { width: min(100%, 58px) }
+    #timeline .tl-gap-btn { flex-direction: column; justify-content: center; gap: 4px; padding: 6px 4px;
+      min-height: 64px; text-align: center }
+    #timeline .tl-gap { position: relative }
+    #timeline .tl-gap::before { content: ''; position: absolute; left: calc(50% - 1px); top: -8px;
+      width: 2px; height: 8px; background: #4a4a4a }
+    #timeline .tl-range { font-size: .85em; overflow-wrap: anywhere }
+    #timeline .tl-mark { display: none }
+    #timeline .tl-picks, #timeline .tl-card-picks { justify-content: center; overflow-wrap: anywhere }
+  }
 </style>
 <section id="timeline" class="party-panel" hidden aria-label="Timeline">
   <div class="pp-head">
@@ -74,6 +98,7 @@ HTML = r"""
   const current = panel.querySelector('.tl-current');
   const line = panel.querySelector('.tl-line');
   const list = panel.querySelector('.tl-list');
+  let layoutWidth = 0;
   const GREEN = '#3cc85a', AMBER = '#ffb028';
   const letter = index => index < 26 ? String.fromCharCode(65 + index)
     : String.fromCharCode(64 + Math.floor(index / 26)) + String.fromCharCode(65 + index % 26);
@@ -136,7 +161,7 @@ HTML = r"""
       image.src = card.cover;
       image.alt = card.title;
       image.loading = 'lazy';
-      thumb.append(image);
+      thumb.append(image, Party.zoomButton(card));
       thumb.onclick = () => Party.preview(card);
       const text = document.createElement('div');
       text.className = 'tl-card-text';
@@ -187,6 +212,31 @@ HTML = r"""
     return li;
   }
 
+  // Each year occupies two half-columns; its preceding gap sits half a column to its left,
+  // on the row below. Break long timelines into further rows as the TV does.
+  function layoutLine() {
+    layoutWidth = line.clientWidth;
+    const count = list.querySelectorAll('.tl-card').length;
+    if (!layoutWidth || !count) return;
+    const across = Math.min(count, Math.max(1, Math.floor(layoutWidth / 112) - 1));
+    list.style.setProperty('--tl-tracks', (across + 1) * 2);
+    let placed = 0;
+    for (const item of list.children) {
+      const card = item.classList.contains('tl-card');
+      const lastGap = !card && placed === count;
+      const index = lastGap ? placed - 1 : placed;
+      const row = Math.floor(index / across);
+      const along = index % across + (lastGap ? 1 : 0);
+      item.style.setProperty('--tl-column', along * 2 + (card ? 2 : 1));
+      item.style.setProperty('--tl-row', row * 2 + (card ? 1 : 2));
+      if (card) placed++;
+    }
+  }
+
+  new ResizeObserver(() => {
+    if (line.clientWidth !== layoutWidth) layoutLine();
+  }).observe(line);
+
   function renderLine(view) {
     const key = JSON.stringify([view.phase, view.timeline, view.picks, view.own_pick, view.can_pick, view.inserted,
       view.stacked, view.correct, view.close, view.colors, view.card?.id, socket.connected]);
@@ -228,12 +278,13 @@ HTML = r"""
       }
     }
     list.replaceChildren(...rows);
+    layoutLine();
   }
 
   function render(view) {
     renderScoring(view.scoring);
     const titles = { lobby: 'Get ready', waiting: 'Waiting for players', place: 'Place the card',
-      reveal: view.reveal_stage === 'answer' ? 'The answer' : 'The picks are in', recap: 'Round scores',
+      reveal: view.reveal_stage === 'answer' ? 'The answer' : 'The picks are in', recap: 'Scores',
       finished: 'Final standings' };
     setText(panel.querySelector('.pp-title'), titles[view.phase] || 'Timeline');
     const missing = view.min_players - view.active_players;
@@ -289,7 +340,7 @@ HTML = r"""
   Party.register('timeline', {
     panel, render, title: 'Timeline',
     acting: v => v.can_pick && (v.own_pick === null || v.own_pick === undefined),
-    standings: v => v.phase === 'recap' ? { heading: 'Round points / Game total', round: true }
+    standings: v => v.phase === 'recap' ? { heading: 'Points earned / Game total', round: true }
       : v.phase === 'finished' ? { heading: 'Final standings', round: false } : null,
   });
 })();

@@ -15,7 +15,8 @@ from _app_scripts.queue_round.party_game import ALL_IN_SECONDS, PartyGame, token
 TITLE = "Timeline"
 MIN_PLAYERS = 1         # fine solo too
 TOKEN_LINGER = 1.0      # every pick in its gap for a moment before the answer
-RECAP_SECONDS = 5       # the round scores after a card someone scored on (shorter than Storyteller's: rounds are quick)
+CARDS_PER_RECAP = 5     # completed placements, including ones nobody scored on
+RECAP_SECONDS = 5       # time to show the standings before the next card
 
 
 def tokens_seconds(count):
@@ -49,6 +50,7 @@ class Card:
 
 
 class Game(PartyGame):
+    ACTION_PHASES = ("place",)     # the host can add time to these
     MIN_PLAYERS = MIN_PLAYERS
     ROUND_NOUN = "card"
     OPENING_PHASES = ("place",)
@@ -72,6 +74,7 @@ class Game(PartyGame):
         self.inserted = None        # the year column the current card went into, once answered
         self.stacked = False        # ...and whether it joined a year already on the timeline
         self.results = {}           # player -> points for the current card
+        self.recap_points = Counter()   # player -> points since the last standings recap
         self.outcomes = {}          # player -> "correct", "close" (one off) or None, for the current card
         self._place_starting_cards(max(1, settings.start_cards))
         self.upcoming = self._draw()
@@ -214,9 +217,13 @@ class Game(PartyGame):
             self._reveal(now)
         elif self.phase == "reveal" and self.reveal_stage == "tokens":
             self._answer(now)
-        elif self.phase == "reveal" and any(self.results.values()):
-            self._set_phase("recap", now, RECAP_SECONDS)     # points this card: the round scores, briefly
+        elif self.phase in ("reveal", "recap") and self._game_over():
+            self.finish(now)
+        elif self.phase == "reveal" and self.rounds % CARDS_PER_RECAP == 0:
+            self._set_phase("recap", now, RECAP_SECONDS)
         else:
+            if self.phase == "recap":
+                self.recap_points.clear()
             self._next_turn(now)
 
     def _reveal(self, now):
@@ -236,6 +243,7 @@ class Game(PartyGame):
             self.results[key] = points
             if points:
                 self._give(key, points)
+                self.recap_points[key] += points
         year = self.cards[self.current].year
         self.stacked = len(correct) == 2            # its year was already there: it joins that column
         self.inserted = correct.start
@@ -288,6 +296,7 @@ class Game(PartyGame):
         answered = self.phase == "reveal" and self.reveal_stage == "answer"
         revealing = self.phase == "reveal"
         recap = self.phase == "recap"
+        shown_points = self.recap_points if recap else Counter(self.results) if answered else None
         active = self._active()
         playing_now = key in active
         columns = [{"year": year, "cards": [self.card_view(card, dated=True) for card in cards]}
@@ -321,7 +330,7 @@ class Game(PartyGame):
             "playing": self.current if self.phase in ("place", "reveal", "recap") else None,   # its theme plays on
             "between": answered,                                 # the countdown reads "next in…"
             # ...or "end in…" when the final standings come next.
-            "last_turn": (recap or (answered and not any(self.results.values()))) and bool(self._game_over()),
+            "last_turn": (recap or answered) and self._game_over(),
             "ballots": ballots, "picks": picks, "correct": correct, "close": close,
             "scoring": {"correct": self.settings.correct, "close": self.settings.close},
             "picked": len(self.picks), "waiting_for": waiting_for,
@@ -333,5 +342,5 @@ class Game(PartyGame):
             "can_pick": playing_now and self.phase == "place",
             "seats": [{"name": self.seats[player].name} for player in self.rotation
                       if player in active and self.phase == "lobby"],
-            "standings": self._standings_view(key, Counter(self.results) if answered or recap else None),
+            "standings": self._standings_view(key, shown_points),
         }

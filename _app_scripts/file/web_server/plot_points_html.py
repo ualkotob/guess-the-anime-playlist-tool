@@ -4,14 +4,15 @@ board, and the answer (shared parts in party_html)."""
 HTML = r"""
 <style>
   #plot-points .pt-offers { display: grid; gap: 8px; margin-top: 12px }
-  #plot-points .pt-offer { position: relative; display: flex; gap: 10px; align-items: center; width: 100%; padding: 8px;
-    background: #1a1a1a; border: 2px solid #2a2a2a; border-radius: 8px; color: #fff; font: inherit; text-align: left;
-    cursor: pointer; transition: background .15s, border-color .15s }
-  #plot-points .pt-offer:hover:not(:disabled):not([data-selected="true"]) { background: #222; border-color: #3a7abf }
+  #plot-points .pt-offer { position: relative; width: 100%; background: #1a1a1a; border: 2px solid #2a2a2a;
+    border-radius: 8px; color: #fff; transition: background .15s, border-color .15s }
+  #plot-points .pt-offer-choice { display: flex; gap: 10px; align-items: center; width: 100%; padding: 8px 42px 8px 8px;
+    background: transparent; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer }
+  #plot-points .pt-offer:has(.pt-offer-choice:not(:disabled)):hover:not([data-selected="true"]) { background: #222; border-color: #3a7abf }
   #plot-points .pt-offer[data-selected="true"] { background: #2a2410; border-color: #ffc428 }
-  #plot-points .pt-offer:disabled { cursor: default; opacity: .55 }
+  #plot-points .pt-offer-choice:disabled { cursor: default; opacity: .55 }
   #plot-points .pt-offer img { flex: none; width: 48px; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 4px; background: #000 }
-  #plot-points .pt-offer span { padding-right: 34px; font-weight: 700; line-height: 1.3; overflow-wrap: break-word }
+  #plot-points .pt-offer span { min-width: 0; font-weight: 700; line-height: 1.3; overflow-wrap: anywhere }
   #plot-points .pt-offer .pp-zoom-btn { top: 50%; transform: translateY(-50%) }
   #plot-points .pt-anime { position: relative; display: flex; gap: 12px; align-items: center; margin: 12px 0 0; padding: 10px;
     background: #111; border: 1px solid #2a2a2a; border-radius: 8px }
@@ -26,8 +27,6 @@ HTML = r"""
     font-size: .86em; font-weight: 800; line-height: 1.15; text-align: center; hyphens: auto; overflow-wrap: anywhere }
   #plot-points button.pt-word { cursor: pointer }
   #plot-points button.pt-word:disabled { cursor: default }
-  #plot-points .pt-word[data-new="true"]::after { content: 'NEW'; position: absolute; left: 3px; top: 3px; padding: 0 4px;
-    border-radius: 3px; background: #fff; color: #000; font-size: .6em; font-weight: 800 }
   #plot-points .pt-word[data-picked="true"] { border-color: #3a7abf; box-shadow: 0 0 0 2px #3a7abf; background: #16263a }
   #plot-points .pt-word[data-mine="true"] { border-color: #ffc428; box-shadow: 0 0 0 2px #ffc428; background: #2a2410 }
   #plot-points .pt-word[data-pair="true"] { border-color: #3cc85a; box-shadow: 0 0 0 2px #3cc85a; background: #12301a }
@@ -41,6 +40,16 @@ HTML = r"""
   #plot-points .pt-result { margin: 12px 0 0; padding: 12px 14px; background: #1a1a1a; border: 1px solid #2a2a2a;
     border-radius: 10px; font-size: 1em; line-height: 1.5 }
   #plot-points .pt-result strong { color: #fff }
+  @media (min-width: 761px) {
+    #question-box.party-active:has(#plot-points[data-cluing="true"]:not([hidden])) { max-width: 1160px }
+  }
+  @container party-content (min-width: 780px) {
+    #plot-points[data-cluing="true"] { display: grid; grid-template-columns: minmax(0, min(38%, 390px)) minmax(0, 1fr);
+      gap: 14px; align-items: start }
+    #plot-points[data-cluing="true"] .pp-head { margin: 0 }
+    #plot-points[data-cluing="true"] .pt-board-shelf { padding: 14px; background: #1a1a1a; border: 1px solid #2a2a2a; border-radius: 10px }
+    #plot-points[data-cluing="true"] .pt-word { min-height: 64px }
+  }
 </style>
 <section id="plot-points" class="party-panel" hidden aria-label="Plot Points">
   <div class="pp-head">
@@ -117,19 +126,21 @@ HTML = r"""
     if (offersBox.dataset.key === key) return;
     offersBox.dataset.key = key;
     offersBox.replaceChildren(...view.offers.map(card => {
+      const box = document.createElement('div');
+      box.className = 'pt-offer';
+      box.dataset.selected = card.id === chosenAnime;
       const button = document.createElement('button');
       button.type = 'button';
-      button.className = 'pt-offer';
+      button.className = 'pt-offer-choice';
       button.disabled = !socket.connected;
-      button.dataset.selected = card.id === chosenAnime;
       button.setAttribute('aria-pressed', card.id === chosenAnime);
       const image = document.createElement('img');
       image.src = card.cover;
       image.alt = '';
-      button.append(image, Object.assign(document.createElement('span'), { textContent: card.title }),
-                    Party.zoomButton(card));
+      button.append(image, Object.assign(document.createElement('span'), { textContent: card.title }));
       button.onclick = () => { chosenAnime = card.id; render(view, false); };
-      return button;
+      box.append(button, Party.zoomButton(card));
+      return box;
     }));
   }
 
@@ -193,7 +204,6 @@ HTML = r"""
         box.setAttribute('aria-pressed', (view.can_clue ? chosenWords : picks).includes(place));
         box.onclick = () => view.can_clue ? chooseWord(place) : Party.send({ choice: String(place) });
       }
-      box.dataset.new = Boolean(entry.new) && ['clue', 'guess'].includes(view.phase);
       box.dataset.picked = !giver && picks.includes(place) && !pair.length;
       box.dataset.mine = mine.includes(place) && !pair.length;
       box.dataset.pair = pair.includes(place);
@@ -241,6 +251,7 @@ HTML = r"""
 
   function render(snapshot, fresh) {
     view = snapshot;
+    panel.dataset.cluing = Boolean(view.can_clue);
     if (fresh && view.phase === 'clue') { chosenAnime = null; chosenWords = []; }
     if (chosenAnime !== null && !(view.offers || []).some(card => card.id === chosenAnime)) chosenAnime = null;
     renderRules();

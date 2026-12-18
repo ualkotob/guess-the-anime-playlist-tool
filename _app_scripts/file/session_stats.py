@@ -30,7 +30,9 @@ _MOST_PLAYED_MIN_THEMES = 3
 PARTY_GAMES = {"storyteller": "Storyteller", "timeline": "Timeline", "imposter": "Imposter", "crossover": "Crossover",
                "higher_lower": "Higher or Lower", "majority": "Majority", "fake_title": "Fake Title",
                "fan_art": "Fan Art", "hot_takes": "Hot Takes",
-               "whod_win": "Who'd Win?", "safe_bet": "Safe Bet", "plot_points": "Plot Points"}
+               "whod_win": "Who'd Win?", "safe_bet": "Safe Bet", "plot_points": "Plot Points",
+               "vibe_check": "Vibe Check", "bidding_war": "Bidding War", "witness": "Witness",
+               "casting": "Casting"}
 
 
 # ---------------------------------------------------------------------------
@@ -675,6 +677,70 @@ def generate_text_from_session_data(data=None):
         elif entry_type == "plot_points_end":
             standings = ", ".join(f"{row.get('name')} {row.get('score')}" for row in entry.get("standings", []))
             session_string = f"{session_string} [PLOT POINTS END] {standings or 'no players'}"
+        elif entry_type == "vibe_check_start":
+            players = entry.get("players", [])
+            session_string = f"{session_string} [VIBE CHECK START] {len(players)} players: {', '.join(players)}"
+        elif entry_type == "vibe_check_turn":
+            picked = "; ".join(f"{row.get('title')}: {', '.join(row.get('by', []))}" for row in entry.get("picked", []))
+            points = ", ".join(f"{name} {pts:+d}" for name, pts in entry.get("points", {}).items() if pts) or "none"
+            session_string = (
+                f"{session_string} [VIBE CHECK #{entry.get('turn')}] \u201c{entry.get('word')}\u201d | "
+                f"Picked: {picked or 'none'} | Points: {points}"
+            )
+        elif entry_type == "vibe_check_end":
+            standings = ", ".join(f"{row.get('name')} {row.get('score')}" for row in entry.get("standings", []))
+            session_string = f"{session_string} [VIBE CHECK END] {standings or 'no players'}"
+        elif entry_type == "bidding_war_start":
+            players = entry.get("players", [])
+            session_string = f"{session_string} [BIDDING WAR START] {len(players)} players: {', '.join(players)}"
+        elif entry_type == "bidding_war_turn":
+            if entry.get("buyer"):
+                matched = ", ".join(entry.get("matched", [])) or "no goal"
+                sale = f"{entry.get('buyer')} for {entry.get('price')} (+{entry.get('points')}, {matched})"
+            else:
+                sale = "unsold"
+            session_string = (
+                f"{session_string} [BIDDING WAR LOT {entry.get('turn')}] {entry.get('lot')} | {sale} | "
+                f"Bids: {entry.get('bids')} | Goals in play on it: {', '.join(entry.get('tags', [])) or 'none'}"
+            )
+        elif entry_type == "bidding_war_goals":
+            rows = "; ".join(
+                f"{row.get('name')}: {row.get('easy')} + {row.get('hard')} → {len(row.get('bought', []))} bought, "
+                f"+{row.get('points')}, {row.get('credits_left')} left" for row in entry.get("players", []))
+            session_string = f"{session_string} [BIDDING WAR GOALS] {rows or 'no players'}"
+        elif entry_type == "witness_start":
+            players = entry.get("players", [])
+            session_string = f"{session_string} [WITNESS START] {len(players)} players: {', '.join(players)}"
+        elif entry_type == "witness_turn":
+            target = entry.get("target") or {}
+            questions = "; ".join(f"{text or 'no answer'} {(answer or '-').upper()}"
+                                  for text, answer in entry.get("questions", []))
+            guesses = ", ".join(f"{name}: {guess}" for name, guess in (entry.get("guesses") or {}).items())
+            points = ", ".join(f"{name} +{value}" for name, value in (entry.get("points") or {}).items()) or "none"
+            ending = "everyone cut the target" if entry.get("caught") else f"Guesses: {guesses or 'none'}"
+            session_string = (
+                f"{session_string} [WITNESS #{entry.get('turn')}] {entry.get('witness')} | Target: "
+                f"{target.get('name')} ({target.get('anime')}) | {questions} | "
+                f"Cleared: {', '.join(entry.get('cleared', [])) or 'none'} | {ending} | Points: {points}"
+            )
+        elif entry_type == "casting_start":
+            players = entry.get("players", [])
+            session_string = f"{session_string} [CASTING START] {len(players)} players: {', '.join(players)}"
+        elif entry_type == "casting_turn":
+            show = entry.get("show") or {}
+            cast = ", ".join(f"{character}: {name}" for character, name in (entry.get("cast") or {}).items())
+            points = ", ".join(f"{name} +{value}" for name, value in (entry.get("points") or {}).items()) or "none"
+            session_string = (f"{session_string} [CASTING #{entry.get('turn')}] {show.get('title')} | "
+                              f"{cast or 'no cast'} | Points: {points}")
+        elif entry_type == "casting_end":
+            standings = ", ".join(f"{row.get('name')} {row.get('score')}" for row in entry.get("standings", []))
+            session_string = f"{session_string} [CASTING END] {standings or 'no players'}"
+        elif entry_type == "witness_end":
+            standings = ", ".join(f"{row.get('name')} {row.get('score')}" for row in entry.get("standings", []))
+            session_string = f"{session_string} [WITNESS END] {standings or 'no players'}"
+        elif entry_type == "bidding_war_end":
+            standings = ", ".join(f"{row.get('name')} {row.get('score')}" for row in entry.get("standings", []))
+            session_string = f"{session_string} [BIDDING WAR END] {standings or 'no players'}"
         elif entry_type == "timeline_end":
             standings = ", ".join(f"{row.get('name')} {row.get('score')}" for row in entry.get("standings", []))
             session_string = f"{session_string} [TIMELINE END] {standings or 'no players'}"

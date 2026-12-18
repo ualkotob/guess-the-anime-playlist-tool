@@ -89,8 +89,27 @@ def test_right_guesses_climb_a_step_at_a_time():
     assert abs(pitches[0] - 1318.5) < 5
 
 
+def test_each_raise_on_a_lot_hits_a_step_higher():
+    """Bidding War's bids: the first on A4, each raise a step up; past the eighth they stay on top. Measured on the
+    bell two octaves over the stab, which rings on once the stab's filter has closed."""
+    import numpy as np
+    from _app_scripts.queue_round.party_sounds import BID_STEPS, RATE, build
+
+    def pitch(name):
+        mono = build(name).mean(axis=1)[int(RATE * .35):int(RATE * .6)]
+        spectrum = np.abs(np.fft.rfft(mono * np.hanning(len(mono)), 1 << 16))
+        freqs = np.fft.rfftfreq(1 << 16, 1 / RATE)
+        band = (freqs > 1500) & (freqs < 4000)
+        return freqs[band][np.argmax(spectrum[band])]
+
+    pitches = [pitch(f"bid_{step}") for step in range(1, BID_STEPS + 1)]
+    assert pitches == sorted(pitches) and len(set(pitches)) == BID_STEPS
+    assert abs(pitches[0] - 4 * 440) < 10
+
+
 @pytest.mark.parametrize("game", ["safe_bet", "majority", "whod_win", "fake_title", "timeline", "higher_lower",
-                                  "imposter", "storyteller", "hot_takes", "fan_art", "plot_points"])
+                                  "imposter", "storyteller", "hot_takes", "fan_art", "plot_points", "vibe_check",
+                                  "bidding_war", "witness", "casting"])
 def test_each_board_makes_its_own_effects_ahead(game):
     import importlib
     from _app_scripts.queue_round.party_sounds import NAMES
@@ -365,3 +384,122 @@ def test_plot_points_anime_turns_up_then_the_answer_says_how_the_picks_did(monke
     stage.paint_key = None                         # a repaint of the same moment
     pump(stage, clock, game, now, game.settings.answer + 1)
     assert names(played) == ["card_up", sound]
+
+
+def test_vibe_check_board_turns_up_then_each_cover_says_how_its_picks_did(monkeypatch):
+    """The board turning up as the picking starts; then each picked cover in turn: the bells for a match, the bright
+    chord when everyone picked it, the "aww" for a lone pick. The board repainting never plays one again."""
+    import test_vibe_check_game as T
+
+    from _app_scripts.queue_round.vibe_check_stage import Stage
+
+    game, _names = T.make_game(players=3)
+    stage, played, clock = make_board(monkeypatch, Stage)
+    now = pump(stage, clock, game, .5, .5)
+    T.pick(game, "seat0", 0, 1, 2, now=now)       # 0: everyone · 1: two of them · 2 and 3: alone
+    T.pick(game, "seat1", 0, 1, now=now)
+    T.pick(game, "seat2", 0, 3, now=now)
+    for key in ("seat0", "seat1", "seat2"):
+        assert T.act(game, key, T.DONE, now)
+    now = pump(stage, clock, game, now, 10, until=lambda g: g.phase == "reveal")
+    expected = {game.board[0]: "tada", game.board[1]: "right", game.board[2]: "nobody", game.board[3]: "nobody"}
+    order = [expected[reveal.card] for reveal in game.reveals]
+    stage.paint_key = None
+    pump(stage, clock, game, now, 60, until=lambda g: g.phase == "recap")
+    assert names(played) == ["card_up", *order]
+
+
+@pytest.mark.parametrize("plan, sound", [("both", "tada"), ("one", "right"), ("none", "nobody")])
+def test_bidding_war_lot_knocks_each_bid_counts_down_then_the_gavel_and_what_it_earned(monkeypatch, plan, sound):
+    """A lot coming up; a hit for each bid, a step higher for the raise; going once, twice, last chance; the gavel; then the bright chord if the
+    buyer hit both goals, the bells for one, the "aww" for none. The board repainting never plays one again."""
+    import test_bidding_war_game as T
+    from _app_scripts.queue_round.bidding_war_stage import Stage
+
+    game, _names = T.make_game(players=3)
+    stage, played, clock = make_board(monkeypatch, Stage)
+    now = pump(stage, clock, game, T.START_SECONDS, 20, until=lambda g: g.phase == "bidding")
+    lot = game.cards[game.lots[0]].goals
+    easy_on = next(goal for goal in T.EASY if goal in lot)
+    hard_on = next(goal for goal in T.HARD if goal in lot)
+    easy_off = next(goal for goal in T.EASY if goal not in lot)
+    hard_off = next(goal for goal in T.HARD if goal not in lot)
+    game.goals["seat0"] = {"both": (easy_on, hard_on), "one": (easy_on, hard_off), "none": (easy_off, hard_off)}[plan]
+    now = pump(stage, clock, game, now, 1)
+    assert T.bid(game, "seat1", 2, now)
+    now = pump(stage, clock, game, now, 1)
+    assert T.bid(game, "seat0", 3, now)
+    now = pump(stage, clock, game, now, 20, until=lambda g: g.phase == "sold")
+    stage.paint_key = None                         # a repaint of the same moment
+    pump(stage, clock, game, now, game.settings.sold - .2)
+    assert game.sales[-1].buyer == "seat0"
+    assert names(played) == ["card_up", "bid_1", "bid_2", "tick_3", "tick_2", "tick_1", "gavel", sound]
+
+
+def test_bidding_war_final_standings_pop_as_each_row_of_goals_flips_over(monkeypatch):
+    """The final standings: a pop as each player's goals flip over, last place first, half a second apart. The board
+    repainting never plays one again."""
+    import test_bidding_war_game as T
+    from _app_scripts.queue_round.bidding_war_stage import FLIP_AT, FLIP_EACH, Stage
+
+    game, _names = T.make_game(players=4)
+    stage, played, clock = make_board(monkeypatch, Stage)
+    now = pump(stage, clock, game, T.START_SECONDS, 20, until=lambda g: g.phase == "bidding")
+    game.finish(now)
+    now = pump(stage, clock, game, now, FLIP_AT - .1)
+    assert names(played) == ["card_up"]             # the lot coming up; the standings land quietly
+    stage.paint_key = None
+    pump(stage, clock, game, now, 3 * FLIP_EACH + 1)
+    flips = played[1:]
+    assert names(flips) == ["card_up"] * 4
+    gaps = [later - earlier for (_, earlier), (_, later) in zip(flips, flips[1:])]
+    assert all(abs(gap - FLIP_EACH) < .05 for gap in gaps)
+
+
+@pytest.mark.parametrize("who, sound", [("innocent", "right"), ("target", "nobody")])
+def test_witness_answer_turns_up_then_a_spotlight_ticks_before_its_verdict(monkeypatch, who, sound):
+    """Each answer turning up; three ticks of suspense on a portrait everyone cut, then the two bells for an innocent
+    or the "aww" when it was the target. The board repainting never plays one again."""
+    import test_witness_game as T
+    from _app_scripts.queue_round.witness_stage import Stage
+
+    game, _names = T.make_game(players=3)
+    stage, played, clock = make_board(monkeypatch, Stage)
+    now = pump(stage, clock, game, T.START_SECONDS, .5)       # the witness choosing: quiet
+    assert T.ask(game, now=now)
+    now = pump(stage, clock, game, now, T.QUESTION_SECONDS + .5)
+    assert game.phase == "cut"
+    first, second = game.guessers()
+    spot = game.target if who == "target" else T.innocents(game, first)[0]
+    for key in (first, second):
+        rest = [place for place in T.innocents(game, key) if place != spot]
+        T.cut(game, key, [spot, *(rest[:3] if key == first else rest[-3:])], now=now)
+    now = pump(stage, clock, game, now, 10, until=lambda g: g.phase == "verdict")
+    stage.paint_key = None                         # a repaint of the same moment
+    pump(stage, clock, game, now, game.settings.verdict - .2)
+    assert names(played) == ["card_up", "tick_3", "tick_2", "tick_1", sound]
+
+
+@pytest.mark.parametrize("tied", [False, True])
+def test_casting_show_chord_then_each_role_rises_and_is_stamped_then_applause(monkeypatch, tied):
+    """The chosen show gets the bright chord (after a snare roll when the vote tied); each role rises with the pop
+    and is stamped, a tied role flipping under a roll first; the whole cast to applause. A repaint plays none again."""
+    import test_casting_game as T
+    from _app_scripts.queue_round.casting_stage import Stage
+
+    game, _names = T.make_game(players=4)
+    stage, played, clock = make_board(monkeypatch, Stage)
+    now = pump(stage, clock, game, T.START_SECONDS, .5)
+    for place, key in enumerate(game.round_players):
+        assert T.act(game, key, now, choice=str(place % 2 if tied else 0))
+    now = pump(stage, clock, game, now, 40, until=lambda g: g.phase == "cast")
+    for index, key in enumerate(game.round_players):
+        T.cast(game, key, [0, 2, 1, 3] if tied and index % 2 else [0, 1, 2, 3], now=now)
+    now = pump(stage, clock, game, now, 120, until=lambda g: g.phase == "photo")
+    stage.paint_key = None                         # a repaint of the same moment
+    pump(stage, clock, game, now, 1)
+    steps = game.steps
+    rolls = [["card_up", "accuse", "stamp"] if step["method"] in ("flip", "draw") else ["card_up", "stamp"]
+             for step in steps]
+    assert any(step["method"] in ("flip", "draw") for step in steps) == tied
+    assert names(played) == (["accuse"] if tied else []) + ["tada"] + sum(rolls, []) + ["win"]

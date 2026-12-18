@@ -27,8 +27,9 @@ import _app_scripts.queue_round.lightning_rounds.edge_overlay as edge_overlay
 import _app_scripts.queue_round.lightning_rounds.filter_overlay as filter_overlay
 import _app_scripts.queue_round.fixed_lightning as fixed_lightning
 import _app_scripts.queue_round.fixed_lightning_actions as fixed_lightning_actions
-from _app_scripts.queue_round import (fake_title, fan_art, higher_lower, hot_takes, imposter, majority,
-                                      party, plot_points, safe_bet, storyteller, timeline, whod_win)
+from _app_scripts.queue_round import (bidding_war, casting, fake_title, fan_art, higher_lower, hot_takes, imposter,
+                                      majority, party, plot_points, safe_bet, storyteller, timeline, vibe_check,
+                                      whod_win, witness)
 import _app_scripts.queue_round.lightning_rounds.grow_overlay as grow_overlay
 import _app_scripts.information.information_popup as information_popup
 import _app_scripts.queue_round.lightning_rounds.lightning_manager as lightning_manager
@@ -642,6 +643,9 @@ def get_menu_registry():
               "condition": party.can_end_game, "command": party.open_end_game,
               "tooltip": "Choose when to end the current party game."},
              {"type": "separator", "condition": party.can_end_game},
+            {"id": "bidding_war", "icon": "🔨", "label": bidding_war.TITLE,
+             "command": bidding_war.toggle_queue, "toggle": bidding_war.queued,
+             "tooltip": "Queue a game for the players on the web page: an auction for anime, where everyone buys the ones that fit their two secret goals."},
             {"id": "fake_title", "icon": "🎭", "label": fake_title.TITLE,
              "command": fake_title.toggle_queue, "toggle": fake_title.queued,
              "tooltip": "Queue a game for the players on the web page: make up a title for an obscure anime's cover, then pick the real one."},
@@ -672,13 +676,25 @@ def get_menu_registry():
             {"id": "timeline", "icon": "📅", "label": timeline.TITLE,
              "command": timeline.toggle_queue, "toggle": timeline.queued,
              "tooltip": "Queue a game for the players on the web page: place anime on a timeline by the year they aired."},
+            {"id": "vibe_check", "icon": "🔮", "label": vibe_check.TITLE,
+             "command": vibe_check.toggle_queue, "toggle": vibe_check.queued,
+             "tooltip": "Queue a game for the players on the web page: everyone picks the anime on a board that fit a word, and scores for picks someone else made too."},
             {"id": "whod_win", "icon": "🏆", "label": whod_win.TITLE,
              "command": whod_win.toggle_queue, "toggle": whod_win.queued,
              "tooltip": "Queue a game for the players on the web page: pick anime characters for a secret prompt, argue who'd win, and vote."},
+            {"id": "witness", "icon": "🔎", "label": witness.TITLE,
+             "command": witness.toggle_queue, "toggle": witness.queued,
+             "tooltip": "Queue a game for the players on the web page: a witness answers yes or no about a secret character, and everyone else narrows down a lineup of 12."},
+            {"id": "casting", "icon": "🎬", "label": casting.TITLE,
+             "command": casting.toggle_queue, "toggle": casting.queued,
+             "tooltip": "Queue a game for the players on the web page: vote on an anime, then cast each other as its characters, scoring for casting like the group."},
             "---",
             {"id": "party_settings", "icon": "🛠", "label": "Settings",
              "tooltip": "Each party game's timers, points and how a game ends.",
              "submenu": [
+                {"id": "bidding_war_settings", "icon": "🛠", "label": bidding_war.TITLE,
+                 "command": bidding_war.open_settings,
+                 "tooltip": "Set the credits, clocks, points and how many anime a game of Bidding War auctions."},
                 {"id": "fake_title_settings", "icon": "🛠", "label": fake_title.TITLE,
                  "command": fake_title.open_settings,
                  "tooltip": "Set the timers, points, which anime it uses and how a game of Fake Title ends."},
@@ -709,9 +725,18 @@ def get_menu_registry():
                 {"id": "timeline_settings", "icon": "🛠", "label": timeline.TITLE,
                  "command": timeline.open_settings,
                  "tooltip": "Set the timers and how many cards a game of Timeline deals."},
+                {"id": "vibe_check_settings", "icon": "🛠", "label": vibe_check.TITLE,
+                 "command": vibe_check.open_settings,
+                 "tooltip": "Set the timers, points, board size, how many picks and how a game of Vibe Check ends."},
                 {"id": "whod_win_settings", "icon": "🛠", "label": whod_win.TITLE,
                  "command": whod_win.open_settings,
                  "tooltip": "Set the timers, points, how long a champion can reign and how a game of Who'd Win? ends."},
+                {"id": "witness_settings", "icon": "🛠", "label": witness.TITLE,
+                 "command": witness.open_settings,
+                 "tooltip": "Set the timers, points, whether names show and how a game of Witness ends."},
+                {"id": "casting_settings", "icon": "🛠", "label": casting.TITLE,
+                 "command": casting.open_settings,
+                 "tooltip": "Set the timers, points, the wildcard role and how a game of Casting ends."},
              ]},
          ]},
         "---",

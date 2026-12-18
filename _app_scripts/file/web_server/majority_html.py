@@ -111,10 +111,6 @@ HTML = r"""
   const resultBox = panel.querySelector('.mj-result-box');
   const groupsBox = panel.querySelector('.mj-groups');
   let view = null;
-  let searchId = 0;
-  let searchTimer = null;
-  let results = [];
-  let resultsFor = '';
   let roundKey = '';
 
   const bold = text => Object.assign(document.createElement('strong'), { textContent: text });
@@ -152,47 +148,22 @@ HTML = r"""
   }
 
   // ── answering (or banning): search any anime ──
-  function runSearch() {
-    const query = search.value.trim();
-    if (query.length < 2) {
-      results = [];
-      resultsFor = query;
-      renderResults();
-      return;
-    }
-    const id = ++searchId;
-    socket.emit('party_search', { game: view.game, q: query, id });
-  }
-  search.addEventListener('input', () => {
-    clearTimeout(searchTimer);
-    searchTimer = setTimeout(runSearch, 220);
-  });
-  search.addEventListener('keydown', event => {
-    if (event.key === 'Enter') { event.preventDefault(); clearTimeout(searchTimer); runSearch(); search.blur(); }
-  });
-  socket.on('party_search_results', data => {
-    if (!data || data.id !== searchId) return;
-    results = Array.isArray(data.results) ? data.results : [];
-    resultsFor = data.q || '';
-    renderResults();
-  });
+  const animeSearch = Party.animeSearch(search, resultsBox, { mode: 'majority',
+    allowed: () => Boolean(view?.can_answer || view?.can_ban), render: renderResults });
 
   function choose(result) {
     if (!(view.can_answer || view.can_ban)) return;
     Party.send({ card: result.id });
-    clearTimeout(searchTimer);      // the pick shows above the box, which is clean for a change of mind
-    search.value = '';
-    results = [];
-    resultsFor = '';
-    renderResults();
+    animeSearch.clear();            // the pick shows above the box, which is clean for a change of mind
   }
 
   function renderResults() {
     const chosenId = (view?.own_ban || view?.own_answer)?.id;
-    resultsBox.replaceChildren(...results.map(result => {
+    resultsBox.replaceChildren(...animeSearch.results.map(result => {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'mj-result';
+      button.dataset.resultId = result.id;
       button.dataset.chosen = result.id === chosenId;
       const text = document.createElement('div');
       const details = [result.year || '', result.kind || ''].filter(Boolean).join(' · ');
@@ -204,8 +175,9 @@ HTML = r"""
       return button;
     }));
     const query = search.value.trim();
-    hint.hidden = !(query.length >= 2 && resultsFor === query && !results.length);
-    setText(hint, 'Nothing found. Try another spelling, or its English or Japanese title.');
+    hint.hidden = !(animeSearch.pending || (query.length >= 2 && animeSearch.resultsFor === query && !animeSearch.results.length));
+    setText(hint, animeSearch.pending ? 'Searching…' : 'Nothing found. Try another spelling, or its English or Japanese title.');
+    animeSearch.mark();
   }
 
   function renderAnswer() {
@@ -340,11 +312,8 @@ HTML = r"""
     const key = [view.game, view.turn, view.role_revision].join('/');
     if (key !== roundKey) {         // a new round: a clean search box and prompt form
       roundKey = key;
-      search.value = '';
       writeInput.value = '';
-      results = [];
-      resultsFor = '';
-      clearTimeout(searchTimer);
+      animeSearch.clear();
     }
     renderRules();
     const titles = { lobby: 'Get ready', waiting: 'Next round', pick: view.can_pick ? 'Pick the prompt' : 'Choosing a prompt',
@@ -371,7 +340,7 @@ HTML = r"""
 
   Party.register('majority', {
     panel, render, title: 'Majority',
-    reset: () => { roundKey = ''; results = []; },
+    reset: () => { roundKey = ''; animeSearch.clear(); },
     acting: v => v.can_pick || ((v.can_answer && !v.own_answer) || (v.can_ban && !v.own_ban)),
     typing: v => (v.can_answer && !v.own_answer) || (v.can_ban && !v.own_ban) ? search : null,
     standings: v => v.phase === 'recap' ? { heading: 'Round points / Game total', round: true }

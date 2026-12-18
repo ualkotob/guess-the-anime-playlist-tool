@@ -12,42 +12,53 @@ HTML = r"""
   #whod-win .ww-prompt[data-secret="true"] .ww-rest { color: #888 }
   #whod-win .ww-prompt small { display: block; margin-top: 4px; color: #999; font-size: .72em; font-weight: 600 }
   #whod-win .ww-step { margin: 12px 0 6px; color: #bbb; font-size: .9em }
-  #whod-win .ww-hand { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px }
+  #whod-win .ww-hand { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px }
   #whod-win .ww-hand .ww-name { font-size: .82em }
   #whod-win .ww-hand .ww-series { font-size: .66em }
-  #whod-win .ww-hand[data-keep="true"] > :first-child { grid-column: 1 / -1; grid-template-columns: 30% 1fr;
-    display: grid; align-items: center }
   #whod-win .ww-card { position: relative; display: flex; flex-direction: column; box-sizing: border-box;
     min-width: 0; width: 100%; padding: 0; overflow: hidden; background: #111; border: 2px solid #333;
     border-radius: 8px; color: #fff; font: inherit; text-align: center }
-  #whod-win button.ww-card { cursor: pointer; transition: border-color .15s, background .15s, transform .1s }
-  #whod-win button.ww-card:active:not(:disabled) { transform: scale(.98) }
-  #whod-win button.ww-card:disabled { cursor: default; opacity: .6 }
+  #whod-win .ww-card:has(.ww-card-action) { transition: border-color .15s, background .15s, transform .1s }
+  #whod-win .ww-card:has(.ww-card-action:active:not(:disabled)) { transform: scale(.98) }
+  #whod-win .ww-card:has(.ww-card-action:disabled) { opacity: .6 }
+  #whod-win .ww-card-action { position: absolute; z-index: 1; inset: 0; border: 0; background: transparent; cursor: pointer }
+  #whod-win .ww-card-action:disabled { cursor: default }
+  #whod-win .ww-card-action:focus-visible { outline-offset: -3px }
   #whod-win .ww-card[data-selected="true"] { border-color: #3a7abf; background: #1a2e45; opacity: 1;
     box-shadow: 0 0 0 2px #3a7abf }
   #whod-win .ww-pic { position: relative; aspect-ratio: 3 / 4; background: #fff }
   #whod-win .ww-pic img { position: absolute; inset: 4%; width: 92%; height: 92%; object-fit: contain }
   #whod-win .ww-pic[data-missing="true"] img { display: none }
-  #whod-win .ww-pic .pp-zoom-btn { position: absolute; right: 4px; bottom: 4px }
+  #whod-win .ww-pic .pp-zoom-btn { position: absolute; z-index: 2; right: 4px; top: auto; bottom: 4px }
   #whod-win .ww-badge { display: block; width: fit-content; margin-bottom: 6px; padding: 2px 6px; background: #ffc428;
     border-radius: 4px; color: #000; font-size: .7em; font-weight: 800; letter-spacing: .03em }
   #whod-win .ww-caption { padding: 6px 6px 7px; background: #000; line-height: 1.2 }
   #whod-win .ww-name { display: block; font-weight: 700; overflow-wrap: break-word }
   #whod-win .ww-series { display: block; margin-top: 2px; color: #aaa; font-size: .75em; overflow-wrap: break-word }
-  #whod-win .ww-hand[data-keep="true"] > :first-child .ww-caption { height: 100%; display: grid; align-content: center;
-    padding: 10px 12px; text-align: left }
-  #whod-win .ww-hand[data-keep="true"] > :first-child .ww-name { font-size: 1.05em }
-  #whod-win .ww-hand[data-keep="true"] > :first-child .ww-series { font-size: .8em }
+  @container party-content (min-width: 720px) { #whod-win .ww-hand .ww-pic { aspect-ratio: 1 / 1 } }
+  @container party-content (max-width: 719px) {
+    #whod-win .ww-hand { grid-template-columns: repeat(3, minmax(0, 1fr)) }
+    #whod-win .ww-hand[data-keep="true"] > :first-child { grid-column: 1 / -1; grid-template-columns: 30% 1fr;
+      display: grid; align-items: center }
+    #whod-win .ww-hand[data-keep="true"] > :first-child .ww-caption { height: 100%; display: grid; align-content: center;
+      padding: 10px 12px; text-align: left }
+    #whod-win .ww-hand[data-keep="true"] > :first-child .ww-name { font-size: 1.05em }
+    #whod-win .ww-hand[data-keep="true"] > :first-child .ww-series { font-size: .8em }
+  }
   #whod-win .ww-lock { position: sticky; bottom: 10px; display: block; width: 100%; margin-top: 10px; padding: 12px;
     background: #2a6a2a; border: none; border-radius: 8px; color: #fff; font: inherit; font-size: 1.05em;
     font-weight: 700; cursor: pointer; box-shadow: 0 4px 18px rgba(0, 0, 0, .7) }
   #whod-win .ww-lock:hover:not(:disabled) { background: #3a8a3a }
   #whod-win .ww-lock:disabled { background: #444; cursor: default }
-  #whod-win .ww-facing { display: grid; grid-template-columns: 38% 1fr; gap: 12px; align-items: center }
+  #whod-win .ww-facing { display: grid; grid-template-columns: minmax(0, 230px) minmax(0, 1fr); gap: 12px; align-items: center }
+  #whod-win .ww-facing-card .ww-card { display: grid; grid-template-columns: min(38%, 84px) minmax(0, 1fr); align-items: center }
+  #whod-win .ww-facing-card .ww-caption { text-align: left }
+  @container party-content (max-width: 480px) { #whod-win .ww-facing { grid-template-columns: minmax(0, 1fr); gap: 6px } }
   #whod-win .ww-facing-note { margin: 0; color: #ccc; font-size: .9em; line-height: 1.45 }
   #whod-win .ww-note { margin: 12px 0 0; padding: 12px 14px; background: #1a1a1a; border: 1px solid #2a2a2a;
     border-radius: 10px; line-height: 1.45 }
   #whod-win .ww-sides { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 12px }
+  @container party-content (min-width: 720px) { #whod-win .ww-sides { max-width: 440px; margin-inline: auto } }
   #whod-win .ww-fight[data-acting="true"] .ww-pic { aspect-ratio: 1 / 1 }
   #whod-win .ww-side { display: flex; flex-direction: column; gap: 5px; min-width: 0 }
   #whod-win .ww-side-head { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; min-height: 1.6em;
@@ -155,9 +166,8 @@ HTML = r"""
   const wins = count => count + (count === 1 ? ' win' : ' wins');
 
   function cardTile(card, { button = false, badge = '' } = {}) {
-    const element = document.createElement(button ? 'button' : 'div');
+    const element = document.createElement('div');
     element.className = 'ww-card';
-    if (button) element.type = 'button';
     const pic = Object.assign(document.createElement('div'), { className: 'ww-pic' });
     const image = document.createElement('img');
     image.referrerPolicy = 'no-referrer';         // before the address: AniDB refuses other sites' referrers
@@ -171,6 +181,10 @@ HTML = r"""
     caption.append(Object.assign(document.createElement('span'), { className: 'ww-name', textContent: card.name }),
       Object.assign(document.createElement('span'), { className: 'ww-series', textContent: card.series }));
     element.append(pic, caption);
+    if (button) {
+      const action = Object.assign(document.createElement('button'), { type: 'button', className: 'ww-card-action' });
+      element.append(action);
+    }
     return element;
   }
 
@@ -252,12 +266,14 @@ HTML = r"""
         const id = keeping ? 'keep' : card.id;
         const tile = cardTile(card, { button: true, badge: keeping ? 'YOUR CHAMPION' : '' });
         tile.dataset.selected = selected === id;
-        tile.setAttribute('aria-pressed', selected === id);
-        tile.disabled = !socket.connected;
-        tile.onclick = () => { selected = id; renderPick(); };
+        const action = tile.querySelector('.ww-card-action');
+        action.setAttribute('aria-pressed', selected === id);
+        action.setAttribute('aria-label', (keeping ? 'Keep ' : 'Select ') + card.name + ' (' + card.series + ')');
+        action.onclick = () => { selected = id; renderPick(); };
         return tile;
       }));
     }
+    hand.querySelectorAll('.ww-card-action').forEach(action => { action.disabled = !socket.connected; });
     const card = selected === 'keep' ? view.keep : view.hand.find(item => item.id === selected);
     lock.disabled = !card || !socket.connected;
     setText(lock, !card ? (view.keep ? 'Tap one to keep or swap' : 'Tap a character') : selected === 'keep'
@@ -288,10 +304,10 @@ HTML = r"""
     const vote = String(index);
     tile.dataset.selected = view.own_vote === vote;
     if (voting) {
-      tile.setAttribute('aria-pressed', view.own_vote === vote);
-      tile.setAttribute('aria-label', 'Vote for ' + slot.card.name);
-      tile.disabled = !socket.connected;
-      tile.onclick = () => {
+      const action = tile.querySelector('.ww-card-action');
+      action.setAttribute('aria-pressed', view.own_vote === vote);
+      action.setAttribute('aria-label', 'Vote for ' + slot.card.name);
+      action.onclick = () => {
         if (view.can_vote && view.own_vote !== vote) Party.send({ choice: vote });
       };
     }
@@ -326,6 +342,7 @@ HTML = r"""
       sides.dataset.key = key;
       sides.replaceChildren(...matchup.slots.map(sideBox));
     }
+    sides.querySelectorAll('.ww-card-action').forEach(action => { action.disabled = !socket.connected; });
     actsBox.hidden = !view.can_act;
     fight.dataset.acting = !!view.can_act;          // smaller cards: the buttons fit without scrolling
     if (!actGrid.children.length) {

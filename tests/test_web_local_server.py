@@ -167,6 +167,22 @@ def test_party_host_actions_are_scoped_to_the_host_and_current_game(web_app, mon
     assert web_server.next_party_action() is None
 
 
+def test_witness_question_and_answer_reach_the_party_action_queue(web_app, monkeypatch):
+    monkeypatch.setattr(web_server, "_party_game", "current")
+    monkeypatch.setattr(web_server, "_party_connections", {})
+    monkeypatch.setattr(web_server, "_connected_players", {})
+    monkeypatch.setattr(web_server, "_party_actions", Queue())
+    player = web_server._socketio.test_client(web_app)
+    player.emit("set_name", {"name": "Ann"})
+    player.emit("party_hello", {"key": "a" * 48})
+    answer = {"game": "current", "turn": 1, "phase": "ask", "question": "saved_routes", "choice": "yes"}
+    assert player.emit("party_action", answer, callback=True) is True
+    assert web_server.next_party_action()[1] == answer
+    for invalid in (1, "x" * 65):
+        assert player.emit("party_action", {**answer, "question": invalid}, callback=True) is False
+    assert web_server.next_party_action() is None
+
+
 def test_a_player_in_the_game_opens_and_closes_the_drawing_and_a_new_game_or_leaving_closes_it(web_app, monkeypatch):
     monkeypatch.setattr(web_server, "_party_game", "current")
     monkeypatch.setattr(web_server, "_party_connections", {})

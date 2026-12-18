@@ -2164,6 +2164,17 @@ HTML = r"""<!DOCTYPE html>
     }
     .vol-step-btn:hover { color: #bbf; border-color: #55a; }
     .vol-step-btn:active { color: #fff; }
+    #ctrl-bgm-track-row {
+      grid-column: 1 / -1; display: flex; flex-direction: column;
+      gap: 5px; min-width: 0; padding: 2px 0 6px;
+    }
+    #ctrl-bgm-track-title {
+      width: 0; min-width: 100%; overflow: hidden; text-overflow: ellipsis;
+      color: #aab; font-size: 0.72em; text-align: center;
+    }
+    .bgm-track-buttons { display: flex; justify-content: center; gap: 8px; }
+    .bgm-track-btn { min-width: 32px; min-height: 28px; font-size: 0.9em; }
+    .bgm-track-btn:disabled { color: #556; border-color: #334; cursor: default; opacity: 0.55; }
     #metadata-overlay {
       display: none; position: fixed; inset: 0;
       background: rgba(0,0,0,0.75); z-index: 700;
@@ -3483,6 +3494,17 @@ HTML = r"""<!DOCTYPE html>
               <button class="vol-step-btn" onclick="_ctrlBgmStep(-1)" oncontextmenu="_ctrlBgmStep(-1,1);return false;">&#x2212;</button>
               <button class="vol-step-btn" onclick="_ctrlBgmStep(1)" oncontextmenu="_ctrlBgmStep(1,1);return false;">+</button>
               <span class="vol-val" id="ctrl-bgm-label">100%</span>
+            </div>
+            <div id="ctrl-bgm-track-row">
+              <span id="ctrl-bgm-track-title">No music playing</span>
+              <div class="bgm-track-buttons">
+                <button id="ctrl-bgm-previous" class="vol-step-btn bgm-track-btn" onclick="socket.emit('host_action',{action:'bgm_previous'})"
+                        title="Previous background track" aria-label="Previous background track" disabled>&#x23EE;&#xFE0E;</button>
+                <button id="ctrl-bgm-playpause" class="vol-step-btn bgm-track-btn" onclick="socket.emit('host_action',{action:'bgm_play_pause'})"
+                        title="Play background music" aria-label="Play background music" disabled>&#x25B6;&#xFE0E;</button>
+                <button id="ctrl-bgm-next" class="vol-step-btn bgm-track-btn" onclick="socket.emit('host_action',{action:'bgm_next'})"
+                        title="Next background track" aria-label="Next background track" disabled>&#x23ED;&#xFE0E;</button>
+              </div>
             </div>
             <hr class="vol-sep">
             <div id="ctrl-vol-slider-row" class="vol-row">
@@ -7196,6 +7218,26 @@ HTML = r"""<!DOCTYPE html>
         _ctrlBgmPct = Math.round(data.bgm_modifier * 100);
         _ctrlBgmRender();
       }
+      if (data.bgm_track) {
+        const track = data.bgm_track;
+        const title = document.getElementById('ctrl-bgm-track-title');
+        const prev = document.getElementById('ctrl-bgm-previous');
+        const play = document.getElementById('ctrl-bgm-playpause');
+        const next = document.getElementById('ctrl-bgm-next');
+        if (title) {
+          title.textContent = track.title || 'No music playing';
+          title.title = title.textContent;
+        }
+        if (prev) prev.disabled = !track.can_previous;
+        if (play) {
+          play.disabled = !track.can_toggle;
+          play.textContent = track.playing ? '\u23F8\uFE0E' : '\u25B6\uFE0E';
+          const label = track.playing ? 'Pause background music' : 'Play background music';
+          play.title = track.can_toggle ? label : 'Background music follows the game during playback';
+          play.setAttribute('aria-label', label);
+        }
+        if (next) next.disabled = !track.can_next;
+      }
       if (data.bzz_modifier !== undefined) {
         _ctrlBzzPct = Math.round(data.bzz_modifier * 100);
         _ctrlBzzRender();
@@ -8770,7 +8812,11 @@ HTML = r"""<!DOCTYPE html>
       { key: 'safe_bet',     label: 'Safe Bet' },
       { key: 'storyteller',  label: 'Storyteller' },
       { key: 'timeline',     label: 'Timeline' },
+      { key: 'vibe_check',   label: 'Vibe Check' },
+      { key: 'bidding_war',  label: 'Bidding War' },
       { key: 'whod_win',     label: 'Who\'d Win?' },
+      { key: 'witness',      label: 'Witness' },
+      { key: 'casting',      label: 'Casting' },
     ];
 
     function _ctrlTogglePartyList() {
@@ -10325,12 +10371,16 @@ HTML = r"""<!DOCTYPE html>
                       data.higher_lower_queued || data.higher_lower_active || data.majority_queued || data.majority_active ||
                       data.fake_title_queued || data.fake_title_active || data.fan_art_queued || data.fan_art_active ||
                       data.hot_takes_queued || data.hot_takes_active || data.whod_win_queued || data.whod_win_active ||
-                      data.safe_bet_queued || data.safe_bet_active || data.plot_points_queued || data.plot_points_active),
+                      data.safe_bet_queued || data.safe_bet_active || data.plot_points_queued || data.plot_points_active ||
+                      data.vibe_check_queued || data.vibe_check_active || data.bidding_war_queued ||
+                      data.bidding_war_active || data.witness_queued || data.witness_active ||
+                      data.casting_queued || data.casting_active),
         'lt_dice': data.light_mode === 'variety',
         'yt':      !!data.yt_queued,
         'fl':      !!data.fl_queued,
         'party': ['fake_title', 'fan_art', 'higher_lower', 'hot_takes', 'imposter', 'majority', 'plot_points',
-                  'safe_bet', 'storyteller', 'timeline', 'whod_win'].some(
+                  'safe_bet', 'storyteller', 'timeline', 'vibe_check', 'whod_win', 'bidding_war', 'witness',
+                  'casting'].some(
           key => data[key + '_queued'] || data[key + '_active']),
         'storyteller': !!data.storyteller_queued,
         'timeline': !!data.timeline_queued,

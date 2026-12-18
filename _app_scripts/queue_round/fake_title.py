@@ -165,8 +165,8 @@ class Session(PartySession):
 POINTS = "Points:"
 POOL = "Anime:"
 MODE = PartyMode(
-    key="fake_title", title=TITLE, settings=Settings, version=2,
-    old_defaults={"vote": {1: 30}},     # 2: picking the real title went from 30 seconds to 45
+    key="fake_title", title=TITLE, settings=Settings, version=3,
+    old_defaults={"vote": {1: 30, 2: 45}},      # by the version they were saved with: 2 took it to 45, 3 to 60
     labels={"write": "Write a title (seconds)", "vote": "Pick the real title (seconds)",
             "result": "Show the real title, with its theme (seconds)",
             "rounds": "Rounds per game (0 for no limit)", "target": "Target score (0 for none)",

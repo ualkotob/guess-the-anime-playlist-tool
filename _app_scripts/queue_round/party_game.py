@@ -16,6 +16,7 @@ START_SECONDS = 5       # the countdown once the host starts the game
 RECAP_SECONDS = 8       # round scores, with time for the standings to settle
 MIN_LEFT = 5            # a clock shortened by a settings change mid-phase still leaves this long
 REROLL_LEFT = 10        # a re-roll leaves at least this long to choose from the new choices
+EXTEND_SECONDS = 15     # the host's "+15 sec": more time on the players' running clock, without pausing
 REROLL = "reroll"       # the choice a re-roll sends (Safe Bet, Fan Art, Majority)
 TOKEN_WAIT = 1.0        # vote tokens wait under the board, showing who voted
 TOKEN_MOVE_TIME = 0.8   # ...then fly one after another to where they voted
@@ -82,6 +83,7 @@ class PartyGame:
     OPENING_PHASES = ()         # the phases a round opens with: a skipped round's note shows until they're over
     ROUND_NOUN = "round"        # what one round is called when the lobby says how the game ends
     TURN_ROLE = None            # (phase, player attribute, role label) for a role the host can hand off
+    ACTION_PHASES = ()          # phases whose clock waits on the players: the host can add time to them
 
     def __init__(self, settings, *, rng=None):
         self.id = uuid4().hex
@@ -103,6 +105,8 @@ class PartyGame:
         self.clock_setting = None   # the time setting the running clock was started from, if any...
         self.clock_start = None     # ...when it started...
         self.clock_end = None       # ...and when it ends unless cut short: a change to that setting moves it
+        self.clock_extra = 0        # ...and the time the host has added to it
+        self.extensions = 0         # every time the host has added time this game: the screen shows each one
         self.paused = False
         self.pause_time = None
         self.ending_after_round = False
@@ -200,6 +204,7 @@ class PartyGame:
         self.timer_duration = duration
         self.clock_setting = None if duration is None else setting
         self.clock_start, self.clock_end = now, self.deadline
+        self.clock_extra = 0
 
     def _set_floor(self, now, seconds):
         """Everyone gets at least this many seconds of the phase from now: a clock that only starts once some players
@@ -217,6 +222,26 @@ class PartyGame:
     def _clock(self, now):
         """The game's own time, which stands still while paused."""
         return self.pause_time if self.paused else now
+
+    def can_extend(self, now):
+        """Whether the host can add time: while the players' clock runs, not once it's been cut short because
+        everyone's in (or it's only that last moment's grace), and not on the screens in between."""
+        return (self.phase in self.ACTION_PHASES and self.deadline is not None and self.deadline == self.clock_end
+                and (self.timer_duration or 0) > ALL_IN_SECONDS and self.remaining(now) > 0)
+
+    def extend(self, event, now):
+        """The host adds EXTEND_SECONDS to the running clock, instead of pausing (which stops the music too). Rounds
+        still end early once everyone's in. The event names the phase, so a late tap can't stretch the next one."""
+        if (event.get("game") != self.id or event.get("turn") != self.turn or event.get("phase") != self.phase
+                or not self.can_extend(now)):
+            return False
+        self.deadline += EXTEND_SECONDS
+        self.clock_end = self.deadline
+        self.timer_duration += EXTEND_SECONDS
+        self.clock_extra += EXTEND_SECONDS
+        self.extensions += 1
+        self._touch()
+        return True
 
     def remaining(self, now):
         if self.deadline is None:
@@ -380,7 +405,7 @@ class PartyGame:
         name = self.clock_setting
         if name in values and self.deadline is not None and self.deadline == self.clock_end:
             start = self.clock_start
-            end = start + max(values[name], (self.floor or start) - start)
+            end = start + max(values[name], (self.floor or start) - start) + self.clock_extra
             end = max(end, min(self.deadline, self._clock(now) + MIN_LEFT))
             self.deadline = self.clock_end = end
             self.timer_duration = end - start
@@ -454,6 +479,7 @@ class PartyGame:
             "paused": self.paused, "remaining": self.remaining(now), "status": self.status,
             "skipped": self.skip_note,
             "timer_duration": self.timer_duration,
+            "extensions": self.extensions,      # the screen shows "+15 SEC" each time this goes up
             "active_players": len(self._active()), "min_players": self.MIN_PLAYERS,
             "seated": key in self.seats, "sitting_out": key in self.sitting_out,
             "starting": self.phase == "lobby" and self.deadline is not None,     # the host has started it

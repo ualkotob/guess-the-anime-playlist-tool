@@ -41,7 +41,8 @@ def play(path, start=0.0):
     with _lock:
         player = _mpv()
         if player is None:
-            return
+            return False
+        previous_path = _path
         _path, _applied = path, None
         apply()                                     # the level is set before the first sample plays
         try:
@@ -51,8 +52,18 @@ def play(path, start=0.0):
                 player.loadfile(path, "replace")
             player.command_async("set", "pause", "no")
             _paused = False
+            return True
         except Exception:
             log_exception(f"Background music: couldn't play {path}")
+            _path, _applied = previous_path, None
+            apply()
+            return False
+
+
+def playing_track():
+    """Return the loaded track while background playback is running."""
+    with _lock:
+        return _path if _player is not None and not _paused else None
 
 
 def pause():

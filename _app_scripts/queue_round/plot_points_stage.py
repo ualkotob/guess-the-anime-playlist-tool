@@ -3,12 +3,14 @@ players in a strip underneath.
 
 While the Clue Giver chooses, the card waits face down (the strip frames the giver's token in gold). Once the clue is
 in, the anime turns up and everyone picks two words; the strip fills in as they finish. At the reveal each guesser's
-two picks fly up from the strip onto the words. Then the answer: the header names the two words, they light up green
-and the rest steps back, while the anime's theme plays with its info popup in the strip's place. Words new to the
-board this round are tagged NEW until the picks are in.
+two picks fly up from the strip onto the words. Then the answer: the header names the two words and their tiles grow,
+pulse green, and settle slightly larger while the other words dim and the anime's theme plays. Replaced word tiles
+flip to their new words as the next round opens.
 
 The words sit on the settings' panel colours, so they read whatever colours are set.
 """
+
+from math import cos, pi
 
 from PIL import Image, ImageDraw
 
@@ -25,6 +27,12 @@ TURN = "Plot Points Turn"
 STRIP_SHARE = 0.17          # of the screen's height kept under the board: the players, then the info popup
 CARD_MOST = 0.3             # the anime card's most of the board's width
 TILE_SHAPE = 0.62           # a word's tile: its height at most this share of its width
+WORD_FLIP_SECONDS = 0.65
+ANSWER_GROW_SECONDS = 0.13
+ANSWER_SETTLE_START = 0.17
+ANSWER_PULSE_SECONDS = 0.43
+ANSWER_PEAK_GROWTH = 2.0        # how many tile gaps the answer can expand into
+ANSWER_SETTLED_GROWTH = 0.60
 GIVER_GOLD = (255, 196, 40, 255)
 FOUND_GREEN = TICK_GREEN
 DIM = (0, 0, 0, 150)
@@ -83,6 +91,13 @@ def info_text(view, join_url=""):
     return None     # the picks speak for themselves, and the info popup has this space at the answer
 
 
+def _answer_pulse(since):
+    grow = _smooth(since / ANSWER_GROW_SECONDS)
+    shrink = _smooth((since - ANSWER_SETTLE_START) / (ANSWER_PULSE_SECONDS - ANSWER_SETTLE_START))
+    pulse = grow - shrink
+    return ANSWER_PEAK_GROWTH * pulse + ANSWER_SETTLED_GROWTH * shrink, pulse
+
+
 class Stage(PartyStage):
     HEADER, INFO, TURN = HEADER, INFO, TURN
     SOUNDS = ("card_up", "tada", "right", "nobody")
@@ -103,8 +118,10 @@ class Stage(PartyStage):
     def _animation(self, view, since):
         phase = view["phase"]
         moving = phase == "reveal" and since < self.tokens_end
+        flipping = view.get("replaced_words") and since < WORD_FLIP_SECONDS
+        pulsing = phase == "answer" and since < ANSWER_PULSE_SECONDS
         recap = since if phase == "recap" else RECAP_DONE
-        return int(since * 20) if moving else -1, int(recap * 15) if recap < RECAP_DONE else -1
+        return int(since * 20) if moving or flipping or pulsing else -1, int(recap * 15) if recap < RECAP_DONE else -1
 
     def _draw(self, canvas, view, area, since):
         phase = view["phase"]
@@ -136,7 +153,7 @@ class Stage(PartyStage):
         """The card on the left, as tall as the grid; the words in a 4 by 4 grid filling the rest of the width."""
         x0, y0, x1, y1 = area
         width, height = x1 - x0, y1 - y0
-        gap = max(4, round(height * .025))
+        gap = max(4, round(min(width, height) * .036))
         side_gap = round(width * .03)
         grid_h = height
         for _attempt in range(2):       # the card as tall as the grid, the tiles no taller than TILE_SHAPE
@@ -155,7 +172,32 @@ class Stage(PartyStage):
         cells = [(gx + (index % COLUMNS) * (tile_w + gap), gy + (index // COLUMNS) * (tile_h + gap))
                  for index in range(COLUMNS * COLUMNS)]
         return {"card": (left, top + (max(grid_h, card_h) - card_h) // 2, card_w, card_h), "cells": cells,
-                "tile_w": tile_w, "tile_h": tile_h}
+                "tile_w": tile_w, "tile_h": tile_h, "gap": gap}
+
+    def _tile_boxes(self, layout, area, pair, growth):
+        w, h = layout["tile_w"], layout["tile_h"]
+        boxes = [(x, y, w, h) for x, y in layout["cells"]]
+        if not pair:
+            return boxes
+
+        # The answer tiles can pass over other words. Split the space on their roomier axis so the answers stay apart.
+        first, last = boxes[min(pair)], boxes[max(pair)]
+        axis = 0 if abs(first[0] - last[0]) - w > abs(first[1] - last[1]) - h else 1
+        divider = (first[axis] + last[axis] + (w, h)[axis]) // 2
+        card_frame = max(2, self.border) + max(3, round(self.border * 1.5))
+        card_right = layout["card"][0] + layout["card"][2] + card_frame
+        _, top, right, bottom = area
+        extension = round(layout["gap"] * growth)
+        for place in pair:
+            x, y, _, _ = boxes[place]
+            start = [max(min(x, card_right), x - extension), max(top, y - extension)]
+            end = [min(right, x + w + extension), min(bottom, y + h + extension)]
+            if (x, y)[axis] < divider:
+                end[axis] = min(end[axis], divider)
+            else:
+                start[axis] = max(start[axis], divider)
+            boxes[place] = (start[0], start[1], end[0] - start[0], end[1] - start[1])
+        return boxes
 
     # ── pieces ────────────────────────────────────────────────────────────
     def _draw_card(self, canvas, view, layout):
@@ -184,39 +226,52 @@ class Stage(PartyStage):
             return _font(size, text), [first, second]
         return font, [fitted]
 
-    def _draw_tiles(self, canvas, view, layout):
+    def _draw_word_tile(self, draw, box, word, fill, ink, edge, border):
+        x, y, w, h = box
+        draw.rectangle((x, y, x + w - 1, y + h - 1), fill=fill, outline=edge, width=border)
+        font, lines = self._word_lines(word, w, h)
+        line_h = round(font.size * 1.1)
+        first = y + h / 2 - (len(lines) - 1) * line_h / 2
+        for index, line in enumerate(lines):
+            draw.text((x + w / 2, first + index * line_h), line, font=font, fill=ink, anchor="mm")
+
+    def _draw_tiles(self, canvas, view, boxes, pair, since):
         draw = ImageDraw.Draw(canvas)
         fill, ink = _panel_colors()
         edge = _mid_ink()
-        w, h = layout["tile_w"], layout["tile_h"]
-        answer = view["phase"] == "answer"
-        pair = set(view.get("pair") or ()) if answer else set()
-        for place, (entry, (x, y)) in enumerate(zip(view["board"], layout["cells"])):
+        replacements = view.get("replaced_words", {}) if since < WORD_FLIP_SECONDS else {}
+        for place, (entry, box) in enumerate(zip(view["board"], boxes)):
             if place in pair:
-                self._frame(draw, x, y, w, h, FOUND_GREEN)
-            border = self.border * (2 if place in pair else 1)
-            draw.rectangle((x, y, x + w - 1, y + h - 1), fill=fill, outline=FOUND_GREEN if place in pair else edge,
-                           width=border)
-            font, lines = self._word_lines(entry["word"], w, h)
-            line_h = round(font.size * 1.1)
-            first = y + h / 2 - (len(lines) - 1) * line_h / 2
-            for index, line in enumerate(lines):
-                draw.text((x + w / 2, first + index * line_h), line, font=font, fill=ink, anchor="mm")
-            if entry.get("new") and view["phase"] in ("clue", "guess"):
-                tag_font, tag = _fit("NEW", max(9, round(h * .15)), 8, w * .4)
-                tag_h = round(tag_font.size * 1.45)
-                inset = border + max(2, self.border)
-                draw.rectangle((x + inset, y + inset, x + inset + round(_width(tag_font, tag)) + tag_font.size,
-                                y + inset + tag_h), fill=(255, 255, 255, 240))
-                draw.text((x + inset + tag_font.size / 2, y + inset + tag_h / 2), tag, font=tag_font,
-                          fill=(0, 0, 0, 255), anchor="lm")
+                continue
+            word = entry["word"]
+            if word in replacements:
+                # Both faces use the regular tile artwork. The tile stays centred as it turns edge-on.
+                x, y, w, h = box
+                face = cos(pi * since / WORD_FLIP_SECONDS)
+                text = replacements[word] if face > 0 else word
+                tile = Image.new("RGBA", (w, h))
+                self._draw_word_tile(ImageDraw.Draw(tile), (0, 0, w, h), text, fill, ink, edge, self.border)
+                height = max(1, round(h * abs(face)))
+                canvas.alpha_composite(tile.resize((w, height), Image.Resampling.BICUBIC), (x, y + (h - height) // 2))
+                continue
+            self._draw_word_tile(draw, box, word, fill, ink, edge, self.border)
         if pair:        # the rest steps back around the two words
             layer = Image.new("RGBA", canvas.size)
             layer_draw = ImageDraw.Draw(layer)
-            for place, (x, y) in enumerate(layout["cells"][:len(view["board"])]):
+            for place, (x, y, w, h) in enumerate(boxes[:len(view["board"])]):
                 if place not in pair:
                     layer_draw.rectangle((x, y, x + w - 1, y + h - 1), fill=DIM)
             canvas.alpha_composite(layer)
+
+    def _draw_answer_tiles(self, canvas, board, boxes, pair, pulse):
+        draw = ImageDraw.Draw(canvas)
+        fill, ink = _panel_colors()
+        tint = .18 + .30 * pulse
+        rgb = tuple(round(bg + (accent - bg) * tint) for bg, accent in zip(fill[:3], FOUND_GREEN[:3]))
+        found_fill = (*rgb, round(fill[3] + (255 - fill[3]) * pulse))
+        edge = tuple(round(channel + (255 - channel) * .60 * pulse) for channel in FOUND_GREEN[:3])
+        for place in pair:
+            self._draw_word_tile(draw, boxes[place], board[place]["word"], found_fill, ink, (*edge, 255), self.border * 2)
 
     def _strip_slots(self, view):
         """Each player's token in the strip under the board: [(name, done, rect)]."""
@@ -239,11 +294,10 @@ class Stage(PartyStage):
             else:
                 self._draw_waiting_token(draw, rect, name)
 
-    def _pick_spot(self, layout, cell, index, crowd):
+    def _pick_spot(self, box, index, crowd):
         """Where the index-th pick on a word sits: small squares in rows along the bottom of its tile, smaller when
         a word draws a crowd."""
-        x, y = cell
-        w, h = layout["tile_w"], layout["tile_h"]
+        x, y, w, h = box
         inset = max(3, self.border * 2)
         gap = max(2, round(h * .03))
         size = max(10, min(round(h * .27), (w - 2 * inset + gap) // max(1, crowd) - gap))
@@ -256,20 +310,28 @@ class Stage(PartyStage):
 
     # ── the round ─────────────────────────────────────────────────────────
     def _draw_round(self, canvas, view, area, since):
-        layout = self._layout(area)
-        self._draw_card(canvas, view, layout)
-        self._draw_tiles(canvas, view, layout)
         phase = view["phase"]
+        pair = set(view.get("pair") or ()) if phase == "answer" else set()
+        growth, pulse = _answer_pulse(since) if pair else (0, 0)
+        layout = self._layout(area)
+        boxes = self._tile_boxes(layout, area, pair, growth)
+        self._draw_card(canvas, view, layout)
+        self._draw_tiles(canvas, view, boxes, pair, since)
+        if pair:
+            # Draw the answer faces and their tokens in front of the dimmed words and other picks.
+            self._draw_picks(canvas, view, boxes, [], None, places=set(range(len(boxes))) - pair)
+            self._draw_answer_tiles(canvas, view["board"], boxes, pair, pulse)
+            self._draw_picks(canvas, view, boxes, [], None, places=pair)
+            return
         slots = self._strip_slots(view) if phase in ("clue", "guess", "reveal") else []
         if phase in ("clue", "guess"):
             self._draw_strip(canvas, view, slots)
             return
-        self._draw_picks(canvas, view, layout, slots, since if phase == "reveal" else None)
+        self._draw_picks(canvas, view, boxes, slots, since if phase == "reveal" else None)
 
-    def _draw_picks(self, canvas, view, layout, slots, since):
+    def _draw_picks(self, canvas, view, boxes, slots, since, *, places=None):
         """Each pick as a token in the guesser's colours on the word they picked: flying up from their place in the
         strip at the reveal, then staying on the word."""
-        cells = layout["cells"]
         start_of = {name: rect for name, _done, rect in slots}
         crowd = {}
         for entry in view.get("picks") or []:
@@ -278,11 +340,11 @@ class Stage(PartyStage):
         landed, flights = {}, []
         for entry in view.get("picks") or []:
             for place in entry["places"]:
-                if place < len(cells):
+                if place < len(boxes) and (places is None or place in places):
                     index = landed.get(place, 0)
                     landed[place] = index + 1
                     flights.append((entry["name"], start_of.get(entry["name"]),
-                                    self._pick_spot(layout, cells[place], index, crowd[place])))
+                                    self._pick_spot(boxes[place], index, crowd[place])))
         if since is None:
             draw = ImageDraw.Draw(canvas)
             for name, _start, end in flights:

@@ -65,6 +65,7 @@ class Theme:
 
 
 class Game(PartyGame):
+    ACTION_PHASES = ("clue", "vote", "guess")     # the host can add time to these
     MIN_PLAYERS = MIN_PLAYERS
     ROUND_PHASES = ("waiting", "clue", "reveal", "vote", "verdict", "guess")
     OPENING_PHASES = ("clue",)

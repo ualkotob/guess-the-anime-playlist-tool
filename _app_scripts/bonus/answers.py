@@ -509,8 +509,9 @@ def _push_web_scores(*, to_sid=None):
 
 def _push_web_toggles():
     """Push current toggle states to all web host clients."""
-    from _app_scripts.queue_round import (crossover, fake_title, fan_art, higher_lower, hot_takes, imposter, majority,
-                                          plot_points, safe_bet, storyteller, timeline, whod_win)
+    from _app_scripts.queue_round import (bidding_war, casting, crossover, fake_title, fan_art, higher_lower,
+                                          hot_takes, imposter, majority, plot_points, safe_bet, storyteller, timeline,
+                                          vibe_check, whod_win, witness)
 
     # Kept in sync even while stopped so preset changes reach the buzz gate.
     web_server.set_multi_buzz(bool(state.playback.bonus_settings.get(
@@ -589,6 +590,14 @@ def _push_web_toggles():
         "safe_bet_active": safe_bet.active(),
         "plot_points_queued": plot_points.queued(),
         "plot_points_active": plot_points.active(),
+        "vibe_check_queued": vibe_check.queued(),
+        "vibe_check_active": vibe_check.active(),
+        "bidding_war_queued": bidding_war.queued(),
+        "bidding_war_active": bidding_war.active(),
+        "witness_queued": witness.queued(),
+        "witness_active": witness.active(),
+        "casting_queued": casting.queued(),
+        "casting_active": casting.active(),
         "difficulty":    state.metadata.playlist.get("difficulty", 2),
         "auto_bonus_start": state.controls.auto_bonus_start,
         "auto_reveal_start": state.controls.auto_reveal_start or "",

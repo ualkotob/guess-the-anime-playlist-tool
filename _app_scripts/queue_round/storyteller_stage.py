@@ -7,7 +7,7 @@ from PIL import Image, ImageDraw
 from _app_scripts.playback import osd_text
 from _app_scripts.queue_round.party_stage import (  # noqa: F401  (re-exported for tests and tools)
     CAPTION_RATIO, CARD_ASPECT, IMAGE_ASPECT, LABEL_SIZE, MUTED, RECAP_DONE, SAFE_WIDTH, TILE_EDGE, TILE_FILL, TOKEN_PX,
-    WHITE, Art, PartyStage, _fetch_cover, _fit, _font, _grid, _need_more, _width, countdown_text,
+    WHITE, Art, PartyStage, _fetch_cover, _fit, _font, _grid, _need_more, _smooth, _width, countdown_text,
 )
 from _app_scripts.queue_round.storyteller_game import HAND_SIZE
 
@@ -18,8 +18,10 @@ TURN = "Storyteller Turn"
 REVEAL_RISE = 0.5         # seconds for a revealed card to rise out of the voting grid
 RESULT_STEP = 0.4         # seconds between the lines of a revealed result
 CLUE_APPEAR = 0.45        # seconds for the clue box to fade up
-LOOK_STEP = 0.45          # the storyteller choosing: their hand face down in a fan, a card lifting at a time
-LOOKS = (2, 2, 4, 1, 1, 3, 5, 0, 0, 3, 4, 4, 1, 5, 3)     # ...in this order, lingering on some: a browse, not a sweep
+LOOK_STEP = 1.0          # how long the storyteller considers each card before looking at the next
+LOOK_TRANSITION = 0.35   # seconds to raise or lower a card
+LOOK_FRAMES = 8          # redraw only when the card moves to a new lift step
+LOOKS = (2, 2, 4, 1, 1, 3, 5, 0, 0, 3, 4, 4, 1, 5, 3)     # repeat some cards to linger on them
 FAN_SPREAD = 9            # degrees between neighbouring cards in the fan
 STORYTELLER_GOLD = (255, 200, 40, 255)     # the frame around the storyteller's card once it's revealed
 
@@ -76,10 +78,19 @@ def info_text(view, join_url=""):
 
 
 def _looking_at(view, since):
-    """The card of the storyteller's hand lifted while they choose; None while paused (or not choosing)."""
-    if view["phase"] == "clue" and not view["paused"]:
-        return LOOKS[int(since / LOOK_STEP) % len(LOOKS)] % HAND_SIZE
-    return None
+    """Which card is lifting and how far, or None when the fan is at rest."""
+    if view["phase"] != "clue" or view["paused"]:
+        return None
+    beat, elapsed = divmod(max(0, since), LOOK_STEP)
+    step = int(beat) % len(LOOKS)
+    card = LOOKS[step] % HAND_SIZE
+    height = 1.0
+    if beat == 0 or LOOKS[step - 1] % HAND_SIZE != card:
+        height = min(height, elapsed / LOOK_TRANSITION)
+    if LOOKS[(step + 1) % len(LOOKS)] % HAND_SIZE != card:
+        height = min(height, (LOOK_STEP - elapsed) / LOOK_TRANSITION)
+    frame = round(_smooth(height) * LOOK_FRAMES)
+    return (card, frame) if frame else None
 
 
 class Stage(PartyStage):
@@ -150,7 +161,7 @@ class Stage(PartyStage):
             self._card(canvas, x, y, w, h, caption=seat["name"], caption_colors=self.colors(seat["name"]),
                        face_down=seat["submitted"], empty=not seat["submitted"], thick=seat["storyteller"])
 
-    def _draw_choosing(self, canvas, name, box, seat_w, lifted):
+    def _draw_choosing(self, canvas, name, box, seat_w, look):
         """The storyteller choosing: their hand face down in a fan, the card they're looking at lifted out of it
         with a gold edge, and their name underneath."""
         x0, y0, x1, y1 = box
@@ -159,7 +170,7 @@ class Stage(PartyStage):
         # The fan in units of a card's width, round a point below the hand. How far it reaches comes from every
         # card's corners, lifted or not, so the fan doesn't move as cards lift.
         card_h = 1 / IMAGE_ASPECT
-        radius, lift = card_h * 2.4, card_h * .2
+        radius, lift = card_h * 2.4, card_h * .15
         angles = [math.radians((index - (HAND_SIZE - 1) / 2) * FAN_SPREAD) for index in range(HAND_SIZE)]
         xs, ys = [], []
         for angle in angles:
@@ -175,10 +186,11 @@ class Stage(PartyStage):
         first = y0 + (y1 - y0 - fan_h - gap - band_h) / 2        # the fan and the name, centred together
         pivot_x, pivot_y = (x0 + x1) / 2 - (max(xs) + min(xs)) / 2 * unit, first - min(ys) * unit
         width, height = max(4, round(unit)), max(6, round(unit * card_h))
+        lifted, frame = look if look is not None else (None, 0)
         order = [index for index in range(HAND_SIZE) if index != lifted] + ([lifted] if lifted is not None else [])
         for index in order:     # the lifted card over its neighbours
             angle = angles[index]
-            distance = (radius + (lift if index == lifted else 0)) * unit
+            distance = (radius + (lift * frame / LOOK_FRAMES if index == lifted else 0)) * unit
             back = self._card_back(width, height, index == lifted, round(math.degrees(angle), 3))
             canvas.alpha_composite(back, (round(pivot_x + distance * math.sin(angle) - back.width / 2),
                                           round(pivot_y - distance * math.cos(angle) - back.height / 2)))

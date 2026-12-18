@@ -117,6 +117,7 @@ def ordinal(place):
 
 
 class Game(PartyGame):
+    ACTION_PHASES = ("pick", "draw")     # the host can add time to these
     MIN_PLAYERS = MIN_PLAYERS
     ROUND_PHASES = ("waiting", "pick", "draw")
     OPENING_PHASES = ("pick",)

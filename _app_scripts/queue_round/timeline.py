@@ -5,7 +5,7 @@ from uuid import uuid4
 from core.game_state import state
 from _app_scripts.queue_round import party_history, party_session
 from _app_scripts.queue_round.party_session import PartyMode, PartySession
-from _app_scripts.queue_round.timeline_game import Card, Game, RECAP_SECONDS, Settings, TITLE, tokens_seconds
+from _app_scripts.queue_round.timeline_game import CARDS_PER_RECAP, RECAP_SECONDS, TITLE, Card, Game, Settings, tokens_seconds
 from _app_scripts.queue_round.timeline_stage import Stage
 
 
@@ -51,14 +51,17 @@ class Session(PartySession):
         return [game.card_view(card) for card in (game.current, game.upcoming) if card]
 
     def _clip_span(self, view):
-        # The song starts during placement and continues through the answer and scores.
-        placing = view["phase"] == "place"
+        # The song starts during placement and continues through the answer and any standings recap.
+        phase = view["phase"]
+        placing = phase == "place"
         remaining = view["remaining"] or 0
         if placing:
             remaining += tokens_seconds(view["active_players"])
         if placing or view.get("reveal_stage") == "tokens":
             remaining += self.game.settings.reveal
-        return max(super()._clip_span(view), remaining + RECAP_SECONDS)
+        if phase in ("place", "reveal") and view["round"] % CARDS_PER_RECAP == 0 and not view["last_turn"]:
+            remaining += RECAP_SECONDS
+        return max(party_session.CLIP_SPAN, remaining)
 
 
 MODE = PartyMode(

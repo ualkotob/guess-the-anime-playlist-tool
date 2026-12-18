@@ -125,6 +125,7 @@ def matchup_order(count):
 
 
 class Game(PartyGame):
+    ACTION_PHASES = ("write", "vote")     # the host can add time to these
     MIN_PLAYERS = MIN_PLAYERS
     ROUND_PHASES = ("waiting", "write", "vote", "result")
     OPENING_PHASES = ("write",)

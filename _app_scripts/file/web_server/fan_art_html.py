@@ -57,32 +57,44 @@ HTML = r"""
   #fan-art .fa-eraser, #fan-art .fa-edits { flex: none }
   #fan-art .fa-clear { min-width: 56px }       /* room for "Sure?" too */
   #fan-art .fa-edits { display: flex; gap: 6px; margin-left: auto }
-  @media (max-width: 359px) { #fan-art .fa-tool-row { flex-wrap: wrap } }
+  @container party-content (max-width: 340px) { #fan-art .fa-tool-row { flex-wrap: wrap } }
   #fan-art .fa-clear[data-armed="true"] { border-color: #a96c60; background: #3d2725; color: #ffe1db }
-  #fan-art .fa-guess { margin-top: 12px }
+  #fan-art .fa-guess { display: flex; flex-direction: column; gap: 6px; min-width: 0 }
   #fan-art .fa-label { margin: 0 0 6px; color: #bbb; font-size: .9em }
   #fan-art .fa-got { margin: 0; padding: 10px 12px; background: #16261a; border: 2px solid #3cc85a; border-radius: 8px;
     font-weight: 800 }
   #fan-art .fa-input { width: 100%; box-sizing: border-box; padding: 12px; background: #222; border: 1px solid #444;
     border-radius: 8px; color: #fff; font: inherit; font-size: 1em }
   #fan-art .fa-input:focus { outline: none; border-color: #3a7abf }
-  #fan-art .fa-results { display: grid; gap: 6px; margin-top: 8px }
+  #fan-art .fa-results { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+    gap: 6px; max-height: min(160px, 23vh); overflow-y: auto; overscroll-behavior: contain; padding: 3px; order: -2 }
+  #fan-art .fa-results:empty { display: none }
   #fan-art .fa-result { display: flex; gap: 10px; align-items: center; width: 100%; padding: 6px; background: #1a1a1a;
     border: 2px solid #2a2a2a; border-radius: 8px; color: #fff; font: inherit; text-align: left; cursor: pointer }
   #fan-art .fa-result:hover:not(:disabled) { background: #222; border-color: #3a7abf }
   #fan-art .fa-result:disabled { cursor: default; opacity: .55 }
   #fan-art .fa-result[data-wrong="true"] { border-color: #6a2a2a }
-  #fan-art .fa-result img { flex: none; width: 40px; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 4px; background: #000 }
+  #fan-art .fa-result img { flex: none; width: 32px; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 4px; background: #000 }
   #fan-art .fa-result div { min-width: 0; line-height: 1.25 }
   #fan-art .fa-result strong { display: block; font-size: .92em; overflow-wrap: break-word }
   #fan-art .fa-result small { display: block; color: #999; font-size: .78em; overflow-wrap: break-word }
-  #fan-art .fa-search-hint { margin: 6px 0 0; color: #888; font-size: .85em }
-  #fan-art .fa-feed { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 4px }
-  #fan-art .fa-feed li { display: flex; align-items: center; gap: 8px; padding: 5px 10px; background: #1a1a1a;
-    border: 1px solid #2a2a2a; border-radius: 8px; color: #aaa; font-size: .9em; min-width: 0 }
+  #fan-art .fa-search-hint { margin: 0; color: #888; font-size: .85em; order: -1 }
+  #fan-art .fa-feed { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px }
+  #fan-art .fa-feed li { display: flex; align-items: flex-start; gap: 8px; padding: 5px 2px;
+    border-bottom: 1px solid #292929; color: #ccc; font-size: .9em; min-width: 0 }
+  #fan-art .fa-feed li:last-child { border-bottom: 0 }
+  #fan-art .fa-feed li .pp-chip { flex: none; max-width: 45%; overflow-wrap: anywhere }
   #fan-art .fa-feed li span:last-child { min-width: 0; overflow-wrap: anywhere }
   #fan-art .fa-feed .fa-right { color: #6fdc86; font-weight: 700 }
   #fan-art .fa-feed .fa-wrong { color: #e66 }
+  #fan-art .fa-chat { display: flex; flex-direction: column; gap: 10px; min-width: 0; margin-top: 12px;
+    padding: 10px; background: #111; border: 1px solid #333; border-radius: 10px }
+  #fan-art .fa-chat[data-entry="true"] { height: min(440px, max(380px, calc(100dvh - 270px))) }
+  #fan-art .fa-feed-box { display: flex; flex-direction: column; flex: 1; min-height: 0 }
+  #fan-art .fa-feed-window { flex: 1; min-height: 90px; overflow-y: auto; overscroll-behavior: contain; padding: 4px }
+  #fan-art .fa-chat[data-entry="false"] .fa-feed-window { min-height: 24px; max-height: min(220px, 32vh) }
+  #fan-art .fa-chat[data-entry="true"] .fa-guess { flex: none; padding-top: 8px; border-top: 1px solid #333 }
+  #fan-art .fa-feed-empty { color: #888; font-size: .9em }
   #fan-art .fa-answer { display: flex; gap: 12px; align-items: flex-start; margin: 12px 0 0; padding: 10px 12px;
     background: #111; border: 2px solid #ffc428; border-radius: 10px; line-height: 1.45 }
   #fan-art .fa-answer img { flex: none; width: 72px; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 5px;
@@ -91,6 +103,52 @@ HTML = r"""
   #fan-art .fa-answer strong { display: block; color: #fff; font-size: 1.1em; overflow-wrap: break-word }
   #fan-art .fa-answer small { display: block; color: #aaa; overflow-wrap: break-word }
   #fan-art .fa-answer p { margin: 6px 0 0 }
+  @media (min-width: 761px) {
+    #question-box.party-active:has(#fan-art:not([hidden]) .fa-workspace:is([data-layout="artist"], [data-layout="viewer-open"], [data-layout="review-open"])) { max-width: 1160px }
+  }
+  #fan-art .fa-workspace[data-layout="viewer-closed"] .fa-show { max-width: none }
+  @container party-content (min-width: 720px) {
+    #fan-art .fa-workspace:is([data-layout="artist"], [data-layout="viewer-open"], [data-layout="review-open"]) {
+      display: grid; gap: 12px; align-items: start; margin-top: 12px;
+      grid-template-columns: minmax(0, 45%) minmax(0, 1fr); grid-template-rows: auto 1fr;
+      grid-template-areas: "drawing target" "drawing chat" }
+    #fan-art .fa-workspace[data-layout="artist"] { grid-template-rows: auto auto 1fr;
+      grid-template-areas: "drawing target" "drawing tools" "drawing chat" }
+    #fan-art .fa-workspace .fa-target, #fan-art .fa-workspace .fa-hint { grid-area: target }
+    #fan-art .fa-workspace .fa-drawing-area { grid-area: drawing; min-width: 0 }
+    #fan-art .fa-workspace .fa-tools { grid-area: tools; min-width: 0 }
+    #fan-art .fa-workspace .fa-chat { grid-area: chat; min-width: 0 }
+    #fan-art .fa-workspace:is([data-layout="artist"], [data-layout="viewer-open"], [data-layout="review-open"]) :is(.fa-target, .fa-hint, .fa-show, .fa-tools, .fa-chat) { margin: 0 }
+    #fan-art .fa-workspace .fa-board { max-width: min(100%, 520px, max(220px, calc(100dvh - 265px))); margin-inline: 0 }
+    #fan-art .fa-workspace[data-layout="artist"] .fa-board { max-width: min(100%, 520px, max(220px, calc(100dvh - 260px)));
+      margin-top: 0 }
+    #fan-art .fa-tools { max-width: 420px }
+    #fan-art .fa-palette { grid-template-columns: repeat(7, minmax(0, 40px)) }
+    #fan-art .fa-tool-row { flex-wrap: wrap }
+  }
+  @container party-content (min-width: 500px) and (width < 720px) {
+    #fan-art .fa-workspace:is([data-layout="viewer-open"], [data-layout="review-open"]) { display: grid;
+      grid-template-columns: minmax(0, 36%) minmax(0, 1fr); grid-template-areas: "drawing target" "drawing chat";
+      grid-template-rows: auto 1fr; gap: 10px; align-items: start; margin-top: 12px }
+    #fan-art .fa-workspace:is([data-layout="viewer-open"], [data-layout="review-open"]) .fa-drawing-area { grid-area: drawing; min-width: 0 }
+    #fan-art .fa-workspace:is([data-layout="viewer-open"], [data-layout="review-open"]) .fa-hint { grid-area: target; margin: 0 }
+    #fan-art .fa-workspace:is([data-layout="viewer-open"], [data-layout="review-open"]) .fa-chat { grid-area: chat; margin: 0 }
+    #fan-art .fa-workspace:is([data-layout="viewer-open"], [data-layout="review-open"]) .fa-show { margin: 0 }
+    #fan-art .fa-chat[data-entry="true"] { height: 380px }
+    #fan-art .fa-results { max-height: min(112px, 23vh) }
+    #fan-art .fa-workspace[data-layout="artist"] { display: grid; gap: 10px; align-items: start; margin-top: 12px;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 145px); grid-template-areas: "target target" "drawing tools" "chat chat" }
+    #fan-art .fa-workspace[data-layout="artist"] .fa-target { grid-area: target; margin: 0 }
+    #fan-art .fa-workspace[data-layout="artist"] .fa-drawing-area { grid-area: drawing; min-width: 0 }
+    #fan-art .fa-workspace[data-layout="artist"] .fa-tools { grid-area: tools; min-width: 0 }
+    #fan-art .fa-workspace[data-layout="artist"] .fa-chat { grid-area: chat; margin: 0 }
+    #fan-art .fa-workspace[data-layout="artist"] .fa-board { margin: 0 }
+    #fan-art .fa-workspace[data-layout="artist"] .fa-tools { margin: 0 }
+    #fan-art .fa-workspace[data-layout="artist"] .fa-palette { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px }
+    #fan-art .fa-workspace[data-layout="artist"] .fa-tool-row { flex-wrap: wrap; gap: 4px }
+    #fan-art .fa-workspace[data-layout="artist"] .fa-sizes .fa-tool { width: 36px }
+    #fan-art .fa-workspace[data-layout="artist"] .fa-edits { margin: 0 }
+  }
 </style>
 <section id="fan-art" class="party-panel" hidden aria-label="Fan Art">
   <div class="pp-head">
@@ -100,31 +158,40 @@ HTML = r"""
     <p class="pp-info" role="status"></p>
     <p class="pp-action-status" role="status" hidden></p>
     <div class="fa-answer" hidden></div>
-    <div class="fa-target" hidden></div>
     <div class="fa-offers" hidden></div>
-    <p class="fa-hint" hidden aria-live="polite"></p>
-    <button type="button" class="fa-show" aria-expanded="false" hidden><span>Show the drawing</span><small>It’s on the screen</small></button>
-    <div class="fa-board" hidden><canvas aria-label="The drawing"></canvas><p class="fa-full" hidden>The canvas is full. Undo or clear to keep drawing.</p></div>
-    <div class="fa-tools" hidden>
-      <div class="fa-palette" role="group" aria-label="Colours"></div>
-      <div class="fa-tool-row">
-        <div class="fa-sizes" role="group" aria-label="Brush size"></div>
-        <button type="button" class="fa-tool fa-eraser" aria-pressed="false">Eraser</button>
-        <div class="fa-edits">
-          <button type="button" class="fa-tool fa-undo">Undo</button>
-          <button type="button" class="fa-tool fa-clear">Clear</button>
+    <div class="fa-workspace">
+      <div class="fa-target" hidden></div>
+      <p class="fa-hint" hidden aria-live="polite"></p>
+      <div class="fa-drawing-area" hidden>
+        <button type="button" class="fa-show" aria-expanded="false" hidden><span>Show the drawing</span><small>It’s on the screen</small></button>
+        <div class="fa-board" hidden><canvas aria-label="The drawing"></canvas><p class="fa-full" hidden>The canvas is full. Undo or clear to keep drawing.</p></div>
+      </div>
+      <div class="fa-tools" hidden>
+        <div class="fa-palette" role="group" aria-label="Colours"></div>
+        <div class="fa-tool-row">
+          <div class="fa-sizes" role="group" aria-label="Brush size"></div>
+          <button type="button" class="fa-tool fa-eraser" aria-pressed="false">Eraser</button>
+          <div class="fa-edits">
+            <button type="button" class="fa-tool fa-undo">Undo</button>
+            <button type="button" class="fa-tool fa-clear">Clear</button>
+          </div>
         </div>
       </div>
+      <section class="fa-chat" hidden aria-label="Guess log and entry">
+        <div class="fa-feed-box"><h3>Guess log</h3>
+          <div class="fa-feed-window"><p class="fa-feed-empty">No guesses yet.</p>
+            <ul class="fa-feed" role="log" aria-label="Guesses"></ul></div>
+        </div>
+        <div class="fa-guess" hidden>
+          <p class="fa-label"></p>
+          <p class="fa-got" hidden></p>
+          <input class="fa-input fa-search" type="search" maxlength="80" placeholder="Search for an anime…"
+                 aria-label="Search for an anime" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="search">
+          <div class="fa-results"></div>
+          <p class="fa-search-hint" hidden></p>
+        </div>
+      </section>
     </div>
-    <div class="fa-guess" hidden>
-      <p class="fa-label"></p>
-      <p class="fa-got" hidden></p>
-      <input class="fa-input fa-search" type="search" maxlength="80" placeholder="Search for an anime…"
-             aria-label="Search for an anime" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="search">
-      <div class="fa-results"></div>
-      <p class="fa-search-hint" hidden></p>
-    </div>
-    <ul class="fa-feed" hidden aria-label="Guesses"></ul>
   </div>
   <div class="pp-rules" hidden>
     <h4>How to play</h4>
@@ -146,6 +213,8 @@ HTML = r"""
 
   const panel = document.getElementById('fan-art');
   const { chip, setText } = Party;
+  const workspace = panel.querySelector('.fa-workspace');
+  const drawingArea = panel.querySelector('.fa-drawing-area');
   const target = panel.querySelector('.fa-target');
   const offersBox = panel.querySelector('.fa-offers');
   const hintBox = panel.querySelector('.fa-hint');
@@ -165,6 +234,9 @@ HTML = r"""
   const resultsBox = panel.querySelector('.fa-results');
   const searchHint = panel.querySelector('.fa-search-hint');
   const feedBox = panel.querySelector('.fa-feed');
+  const chat = panel.querySelector('.fa-chat');
+  const feedWindow = panel.querySelector('.fa-feed-window');
+  const feedEmpty = panel.querySelector('.fa-feed-empty');
   const answerBox = panel.querySelector('.fa-answer');
   let view = null;
   let turnKey = '';
@@ -514,31 +586,9 @@ HTML = r"""
   };
 
   // ── searching: a guess ──
-  let searchId = 1000000;         // apart from Majority's searches, which come back on the same event
-  let searchTimer = null, results = [], resultsFor = '', lastGuess = -Infinity;
-  function runSearch() {
-    const query = search.value.trim();
-    if (query.length < 2) {
-      results = [];
-      resultsFor = query;
-      renderResults();
-      return;
-    }
-    socket.emit('party_search', { game: view.game, q: query, id: ++searchId });
-  }
-  search.addEventListener('input', () => {
-    clearTimeout(searchTimer);
-    searchTimer = setTimeout(runSearch, 220);
-  });
-  search.addEventListener('keydown', event => {
-    if (event.key === 'Enter') { event.preventDefault(); clearTimeout(searchTimer); runSearch(); search.blur(); }
-  });
-  socket.on('party_search_results', data => {
-    if (!data || data.id !== searchId || view?.mode !== 'fan_art') return;
-    results = Array.isArray(data.results) ? data.results : [];
-    resultsFor = data.q || '';
-    renderResults();
-  });
+  let lastGuess = -Infinity;
+  const animeSearch = Party.animeSearch(search, resultsBox, { mode: 'fan_art',
+    allowed: () => Boolean(view?.can_guess), render: renderResults });
 
   function choose(result) {
     const now = performance.now();
@@ -546,22 +596,20 @@ HTML = r"""
     lastGuess = now;
     setTimeout(renderResults, GUESS_GAP);
     Party.send({ card: result.id });
-    clearTimeout(searchTimer);      // a clean box, ready for the next guess
-    search.value = '';
-    results = [];
-    resultsFor = '';
-    renderResults();
+    animeSearch.clear();            // a clean box, ready for the next guess
     Party.focusTyping();
   }
   function renderResults() {
+    const follow = feedAtLatest();
     const guessing = Boolean(view?.can_guess);
     const wrong = new Set((view?.feed || []).filter(entry => entry.title && entry.name === playerName)
       .map(entry => entry.title));
     const waiting = performance.now() - lastGuess < GUESS_GAP;
-    resultsBox.replaceChildren(...results.map(result => {
+    resultsBox.replaceChildren(...animeSearch.results.map(result => {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'fa-result';
+      button.dataset.resultId = result.id;
       const text = document.createElement('div');
       const details = [result.year || '', result.kind || ''].filter(Boolean).join(' · ');
       text.append(bold(result.title), Object.assign(document.createElement('small'), {
@@ -574,8 +622,10 @@ HTML = r"""
       return button;
     }));
     const query = search.value.trim();
-    searchHint.hidden = !(query.length >= 2 && resultsFor === query && !results.length);
-    setText(searchHint, 'Nothing found. Try another spelling, or its English or Japanese title.');
+    searchHint.hidden = !(animeSearch.pending || (query.length >= 2 && animeSearch.resultsFor === query && !animeSearch.results.length));
+    setText(searchHint, animeSearch.pending ? 'Searching…' : 'Nothing found. Try another spelling, or its English or Japanese title.');
+    animeSearch.mark();
+    if (follow) feedWindow.scrollTop = feedWindow.scrollHeight;
   }
 
   // ── rendering ──
@@ -615,25 +665,35 @@ HTML = r"""
   function renderGuess() {
     const got = view.own_place !== null && view.phase === 'draw';
     guessBox.hidden = !(view.can_guess || got);
+    chat.dataset.entry = String(!guessBox.hidden);
     if (guessBox.hidden) return;
     gotBox.hidden = !got;
     if (got) setText(gotBox, 'You got it! ' + ordinal(view.own_place) + '. Your points show at the answer.');
     const label = panel.querySelector('.fa-label');
     label.hidden = !view.can_guess;
-    setText(label, 'Guess the anime: search for it, then tap it. Any season of the right show counts.');
+    setText(label, 'Any season of the right anime counts.');
     search.hidden = resultsBox.hidden = got;
     search.disabled = !socket.connected || !view.can_guess;
     renderResults();
   }
 
+  function feedAtLatest() {
+    return feedWindow.scrollHeight - feedWindow.scrollTop - feedWindow.clientHeight <= 24;
+  }
+
   function renderFeed() {
-    const shownFeed = ['draw', 'result'].includes(view.phase) && view.feed.length;
-    feedBox.hidden = !shownFeed;
+    const shownFeed = ['draw', 'result'].includes(view.phase);
+    const round = view.game + '/' + view.turn;
+    const follow = chat.hidden || feedBox.dataset.round !== round || feedAtLatest();
+    chat.hidden = !shownFeed;
     if (!shownFeed) return;
-    const key = JSON.stringify([view.feed, view.colors]);
+    feedEmpty.hidden = Boolean(view.feed.length);
+    feedBox.hidden = !view.feed.length;
+    const key = JSON.stringify([round, view.feed, view.colors]);
     if (feedBox.dataset.key === key) return;
     feedBox.dataset.key = key;
-    feedBox.replaceChildren(...[...view.feed].reverse().map(entry => {
+    feedBox.dataset.round = round;
+    feedBox.replaceChildren(...view.feed.map(entry => {
       const li = document.createElement('li');
       const text = document.createElement('span');
       if (entry.place) {
@@ -646,6 +706,7 @@ HTML = r"""
       li.append(chip(entry.name), text);
       return li;
     }));
+    if (follow) feedWindow.scrollTop = feedWindow.scrollHeight;
   }
 
   function renderBoard(fresh) {
@@ -657,7 +718,10 @@ HTML = r"""
     setText(showButton.querySelector('span'), showDrawing ? 'Hide the drawing' : 'Show the drawing');
     showButton.querySelector('small').hidden = showDrawing;
     const showing = drawing || (offered && showDrawing);
+    drawingArea.hidden = !(drawing || offered);
     board.hidden = !showing;
+    workspace.dataset.layout = drawing ? 'artist' : view.phase === 'draw' ? (showing ? 'viewer-open' : 'viewer-closed')
+      : showing ? 'review-open' : 'stacked';
     const key = view.game + '/' + view.turn;
     if (key !== inkKey && ['pick', 'draw'].includes(view.phase)) resetInk(key);
     if (showing) {
@@ -745,10 +809,7 @@ HTML = r"""
     const key = [view.game, view.turn, view.phase, view.role_revision].join('/');
     if (key !== turnKey) {          // a new phase: a clean search box
       turnKey = key;
-      search.value = '';
-      results = [];
-      resultsFor = '';
-      clearTimeout(searchTimer);
+      animeSearch.clear();
       disarmClear();
     }
     renderRules();
@@ -768,7 +829,7 @@ HTML = r"""
 
   Party.register('fan_art', {
     panel, render, title: 'Fan Art',
-    reset: () => { turnKey = ''; results = []; },
+    reset: () => { turnKey = ''; animeSearch.clear(); },
     acting: v => v.can_pick || v.can_draw || v.can_guess,
     typing: v => v.can_guess ? search : null,
     sitOutNote: (v, _name, you) => v.phase === 'draw' && v.artist && v.role === 'artist' && you

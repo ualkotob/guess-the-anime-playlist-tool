@@ -60,6 +60,10 @@ HTML = r"""
   #hot-takes .ht-note { margin: 12px 0 0; padding: 12px 14px; background: #1a1a1a; border: 1px solid #2a2a2a;
     border-radius: 10px; line-height: 1.45 }
   #hot-takes .ht-answers { display: grid; gap: 8px; margin-top: 12px }
+  @container party-content (min-width: 720px) {
+    #hot-takes .ht-answers { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch }
+    #hot-takes .ht-answer:only-child { grid-column: 1 / -1 }
+  }
   #hot-takes .ht-answer { display: flex; gap: 10px; align-items: flex-start; box-sizing: border-box; width: 100%;
     padding: 12px;
     background: #1a1a1a; border: 2px solid #2a2a2a; border-radius: 8px; color: #fff; font: inherit; text-align: left }

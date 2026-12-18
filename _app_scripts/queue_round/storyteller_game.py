@@ -58,6 +58,7 @@ class Reveal:
 
 
 class Game(PartyGame):
+    ACTION_PHASES = ("clue", "decoy", "vote")     # the host can add time to these
     MIN_PLAYERS = MIN_PLAYERS
     ROUND_PHASES = ("waiting", "clue", "decoy", "vote")
     TURN_ROLE = ("clue", "storyteller", "Storyteller")

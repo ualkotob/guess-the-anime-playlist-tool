@@ -76,6 +76,7 @@ def board_places(choice, size):
 
 
 class Game(PartyGame):
+    ACTION_PHASES = ("clue", "guess")     # the host can add time to these
     MIN_PLAYERS = MIN_PLAYERS
     OPENING_PHASES = ("clue",)
     ROUND_PHASES = ("waiting", "clue", "guess", "reveal")
@@ -97,7 +98,7 @@ class Game(PartyGame):
         self.dealt = set()          # franchises chosen this game, so they aren't offered again
         self.board = []             # the words, in their places
         self.placed = {}            # word -> the round it came onto the board, for the stale rule
-        self.fresh = set()          # words new to the board this round
+        self.fresh = {}             # each incoming word and the word it replaced
         self.giver = None
         self.round_players = []     # who was dealt into this round, in turn order
         self.offers = []            # anime ids the giver chooses from
@@ -137,7 +138,7 @@ class Game(PartyGame):
     def _refresh_board(self):
         """After a round that counted: the pair makes way for two new words, and so does the word that's sat longest
         on the board, once it's been there `stale` rounds."""
-        self.fresh = set()
+        self.fresh = {}
         leaving = list(self.pair) if self.pair and self.scored else []
         stale = self.settings.stale
         if stale:
@@ -150,8 +151,8 @@ class Game(PartyGame):
         for place in leaving:
             if self.pile:
                 word = self.pile.pop()
+                self.fresh[word] = self.board[place]
                 self._put(place, word)
-                self.fresh.add(word)
 
     # ── the anime ─────────────────────────────────────────────────────────
     def _gives_away(self, card_id):
@@ -409,6 +410,7 @@ class Game(PartyGame):
         return {
             **self._base_view(now, key),
             "board": [{"word": word, "new": word in self.fresh} for word in self.board] if shown else [],
+            **({"replaced_words": self.fresh.copy()} if phase == "clue" and key is None and self.fresh else {}),
             "giver": name.get(self.giver) if shown or phase == "recap" else None,
             "role": ("giver" if giver else "guesser") if dealt and shown else None,
             "anime": self.card_view(self.anime) if out else None,

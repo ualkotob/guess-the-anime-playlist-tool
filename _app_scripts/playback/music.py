@@ -56,6 +56,11 @@ current_music_index = 0
 music_loaded = False
 music_changed = False
 checked_music_folder = False
+_playback_history = []          # actual listening order (the cooldown may skip playlist entries)
+_history_index = -1
+_manual_round_generation = None  # a host's track choice can override a fixed round's assignment
+break_music_active = False      # the host owns background playback during a break, even while music is paused
+_automatic_music_requested = False
 
 
 # ---------------------------------------------------------------------------
@@ -63,12 +68,14 @@ checked_music_folder = False
 # ---------------------------------------------------------------------------
 def load_music_files():
     """Load all music files from the ``music`` folder (shuffled)."""
-    global current_music_index
+    global current_music_index, _history_index
     if os.path.exists(_MUSIC_DIR):
         music_files.clear()
         music_files.extend(os.path.join(_MUSIC_DIR, f) for f in os.listdir(_MUSIC_DIR) if f.endswith(valid_music_ext))
         random.shuffle(music_files)
         current_music_index = 0
+        _playback_history.clear()
+        _history_index = -1
         # Each track's loudness, so they all play at one level: measured once, in the background.
         music_loudness.use_folder(_MUSIC_DIR)
         music_loudness.sweep(list(music_files))
@@ -157,10 +164,120 @@ def next_background_track():
         music_loudness.request(music_files[current_music_index], urgent=True)   # ready before it plays
 
 
+def background_track_state(*, can_toggle=False):
+    """Track name and navigation availability for the web volume panel."""
+    track = bgm_player.playing_track()
+    active = bool(track and music_loaded and not music_changed and music_files
+                  and track == music_files[current_music_index])
+    selected = track
+    if not selected and break_music_active and music_loaded and music_files:
+        selected = music_files[current_music_index]
+    title = os.path.splitext(os.path.basename(selected))[0] if selected else ""
+    if not title and checked_music_folder and not music_files:
+        title = "No music files found"
+    return {
+        "title": title,
+        "playing": bool(track),
+        "can_toggle": can_toggle,
+        "can_previous": active and _history_index > 0,
+        "can_next": active and len(music_files) > 1,
+    }
+
+
+def change_background_track(direction, *, show_title=False):
+    """Navigate playing music, revisiting listening history before picking new tracks."""
+    global current_music_index, music_changed, _history_index, _manual_round_generation
+    controls = background_track_state()
+    if direction == -1 and not controls["can_previous"]:
+        return False
+    if direction == 1 and not controls["can_next"]:
+        return False
+    if direction not in (-1, 1):
+        return False
+
+    previous_index = current_music_index
+    previous_history_index = _history_index
+    previous_manual_round = _manual_round_generation
+    if direction == -1 or _history_index < len(_playback_history) - 1:
+        _history_index += direction
+        current_music_index = music_files.index(_playback_history[_history_index])
+        music_changed = True
+        music_loudness.request(music_files[current_music_index], urgent=True)
+    else:
+        next_background_track()
+        # A playlist change can leave the current track outside its cooldown history.
+        # An explicit skip should always pick a different track when one is available.
+        if current_music_index == previous_index:
+            current_music_index = (previous_index + 1) % len(music_files)
+            music_loudness.request(music_files[current_music_index], urgent=True)
+
+    if not break_music_active:
+        _manual_round_generation = state.lightning.round_generation
+    play = _play_background_music if break_music_active else play_background_music
+    if play(True, show_title=show_title):
+        return True
+
+    current_music_index = previous_index
+    _history_index = previous_history_index
+    _manual_round_generation = previous_manual_round
+    music_changed = False
+    return False
+
+
+def _remember_played_track(track_path):
+    global _history_index
+    if _history_index >= 0 and _playback_history[_history_index] == track_path:
+        return
+    del _playback_history[_history_index + 1:]
+    _playback_history.append(track_path)
+    _history_index = len(_playback_history) - 1
+
+
 # ---------------------------------------------------------------------------
 # Play / pause / restart of the background mixer
 # ---------------------------------------------------------------------------
+def toggle_break_music(*, show_title=False):
+    """Let the host play or pause music until the game resumes."""
+    global break_music_active
+    previous_break = break_music_active
+    break_music_active = True
+    if bgm_player.playing_track():
+        bgm_player.pause()
+        now_playing_background_music()
+        return True
+
+    bgm_player.set_fade(1.0)
+    if _play_background_music(True, show_title=show_title):
+        return True
+    break_music_active = previous_break
+    return False
+
+
+def stop_break_music(*, resume_automatic=False):
+    """Release manual playback before continuing the game, restoring its music if requested."""
+    global break_music_active, _automatic_music_requested
+    if not break_music_active:
+        return False
+    break_music_active = False
+    bgm_player.pause()
+    now_playing_background_music()
+    if resume_automatic and _automatic_music_requested:
+        play_background_music(True)
+    elif not resume_automatic:
+        _automatic_music_requested = False
+    return True
+
+
 def play_background_music(toggle, *, show_title=False):
+    """Apply the game's audio request unless the host is playing break music."""
+    global _automatic_music_requested
+    _automatic_music_requested = bool(toggle)
+    if break_music_active:
+        return
+    return _play_background_music(toggle, show_title=show_title)
+
+
+def _play_background_music(toggle, *, show_title=False):
     """Play or pause background music."""
     global music_loaded, current_music_index, music_changed, checked_music_folder
 
@@ -179,7 +296,7 @@ def play_background_music(toggle, *, show_title=False):
     volume_level              = state.controls.volume_level
 
     # If the current fixed round specifies a background track, pin to that track
-    if toggle and fixed_current_round:
+    if toggle and not break_music_active and fixed_current_round and _manual_round_generation != state.lightning.round_generation:
         pinned = (fixed_current_round.get("background_track") or "").strip()
         if pinned:
             matched = next(
@@ -192,15 +309,15 @@ def play_background_music(toggle, *, show_title=False):
             # If not found, fall through to whatever track was already queued
 
     if music_loaded and not music_changed:
-        if toggle and not disable_video_audio:
+        if toggle and (break_music_active or not disable_video_audio):
             bgm_player.resume()
             now_playing_background_music(music_files[current_music_index], show_title=show_title)
+            return True
         else:
             bgm_player.pause()
             now_playing_background_music()
     else:
         if toggle:
-            music_loaded = True
             track_path = music_files[current_music_index]
             start = 0.0
             if lightning_mode_settings.get("_misc_settings", {}).get("background_music", {}).get("random_start", False):
@@ -215,13 +332,17 @@ def play_background_music(toggle, *, show_title=False):
                         start = random.uniform(0, duration - play_length)
                 except Exception:
                     start = 0.0
-            bgm_player.play(track_path, start)  # loops indefinitely
+            if bgm_player.play(track_path, start) is False:  # loops indefinitely
+                return False
 
+            music_loaded = True
             audio_toggles.set_volume(volume_level)
             music_changed = False
             # Record track usage only when actually played
             record_background_track_usage(track_path)
+            _remember_played_track(track_path)
             now_playing_background_music(track_path, show_title=show_title)
+            return True
 
 
 def record_background_track_usage(track_path):

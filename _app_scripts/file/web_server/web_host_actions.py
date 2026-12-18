@@ -330,15 +330,17 @@ def _handle_host_action(action: str, data: dict):
             bonus_answers._push_web_toggles()
         elif action in ('toggle_storyteller', 'toggle_timeline', 'toggle_imposter',
                         'toggle_higher_lower', 'toggle_majority', 'toggle_fake_title', 'toggle_fan_art',
-                        'toggle_hot_takes', 'toggle_whod_win', 'toggle_safe_bet', 'toggle_plot_points'):
-            from _app_scripts.queue_round import (fake_title, fan_art, higher_lower, hot_takes, imposter,
-                                                  majority, plot_points, safe_bet, storyteller, timeline,
-                                                  whod_win)
+                        'toggle_hot_takes', 'toggle_whod_win', 'toggle_safe_bet', 'toggle_plot_points',
+                        'toggle_vibe_check', 'toggle_bidding_war', 'toggle_witness', 'toggle_casting'):
+            from _app_scripts.queue_round import (bidding_war, casting, fake_title, fan_art, higher_lower, hot_takes,
+                                                  imposter, majority, plot_points, safe_bet, storyteller, timeline,
+                                                  vibe_check, whod_win, witness)
             game = {'toggle_storyteller': storyteller, 'toggle_timeline': timeline, 'toggle_imposter': imposter,
                     'toggle_higher_lower': higher_lower,
                     'toggle_majority': majority, 'toggle_fake_title': fake_title, 'toggle_fan_art': fan_art,
                     'toggle_hot_takes': hot_takes, 'toggle_whod_win': whod_win, 'toggle_safe_bet': safe_bet,
-                    'toggle_plot_points': plot_points}[action]
+                    'toggle_plot_points': plot_points, 'toggle_vibe_check': vibe_check,
+                    'toggle_bidding_war': bidding_war, 'toggle_witness': witness, 'toggle_casting': casting}[action]
             game.toggle_queue(lambda message, error=False: web_server.push_party_queue_message(
                 data.get('_sid'), message, error=error))
         elif action in ('stop_queues', 'stop_lightning'):
@@ -357,6 +359,12 @@ def _handle_host_action(action: str, data: dict):
             if music.music_loaded:
                 audio_toggles.set_volume(state.controls.volume_level)
             config_io.save_config()
+        elif action in ('bgm_previous', 'bgm_next'):
+            transport.change_background_track(-1 if action == 'bgm_previous' else 1)
+            transport.push_web_playback_state(to_sid=data.get('_sid'))
+        elif action == 'bgm_play_pause':
+            transport.toggle_break_music()
+            transport.push_web_playback_state(to_sid=data.get('_sid'))
         elif action == 'set_bzz_modifier':
             state.playback.bonus_settings.setdefault('buzzer', dict(bonus.BONUS_SETTINGS_DEFAULT['buzzer']))['sound_volume'] = max(0.0, min(1.5, float(data.get('modifier', 1.0))))
             config_io.save_config()
@@ -373,12 +381,7 @@ def _handle_host_action(action: str, data: dict):
         elif action == 'set_autoplay':
             autoplay_toggles.set_autoplay_mode(max(0, min(3, int(data.get('mode', 0)))))
         elif action == 'request_state':
-            web_server.push_playback_state(
-                state.seek.projected_player_time, state.widgets.player.get_length(), state.widgets.player.is_playing(), state.controls.volume_level, state.controls.autoplay_toggle, state.controls.bgm_volume,
-                bzz_modifier=state.playback.bonus_settings.get('buzzer', bonus.BONUS_SETTINGS_DEFAULT['buzzer']).get('sound_volume', 1.0),
-                strm_boost=state.controls.stream_volume_boost,
-                to_sid=data.get('_sid'),
-            )
+            transport.push_web_playback_state(to_sid=data.get('_sid'))
         elif action == 'toggle_scoreboard':
             # Follow the menu registry's open/close items so behavior matches UI menu
             try:

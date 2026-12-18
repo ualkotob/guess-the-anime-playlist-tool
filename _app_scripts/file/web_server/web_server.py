@@ -1493,7 +1493,7 @@ def push_up_next(data_dict: dict):
 
 def push_playback_state(current_ms: int, length_ms: int, playing: bool, volume: int = None,
                         autoplay: int = None, bgm_modifier: float = None, bzz_modifier: float = None,
-                        strm_boost: int = None, *, to_sid: str = None):
+                        strm_boost: int = None, *, bgm_track: dict = None, to_sid: str = None):
     """Push changing playback state and answer explicit host refreshes."""
     global _playback_state
     playback = {'current_ms': int(current_ms), 'length_ms': int(length_ms), 'playing': bool(playing)}
@@ -1507,6 +1507,8 @@ def push_playback_state(current_ms: int, length_ms: int, playing: bool, volume: 
         playback['bzz_modifier'] = float(bzz_modifier)
     if strm_boost is not None:
         playback['strm_boost'] = int(strm_boost)
+    if bgm_track is not None:
+        playback['bgm_track'] = bgm_track
     previous = _playback_state
     _playback_state = playback
     if not FLASK_AVAILABLE or not _socketio:
@@ -1841,10 +1843,14 @@ def _build_app(*, local_only=False, using_ngrok=False):
         from _app_scripts.file.web_server.whod_win_html import HTML as whod_win_html
         from _app_scripts.file.web_server.safe_bet_html import HTML as safe_bet_html
         from _app_scripts.file.web_server.plot_points_html import HTML as plot_points_html
+        from _app_scripts.file.web_server.vibe_check_html import HTML as vibe_check_html
+        from _app_scripts.file.web_server.bidding_war_html import HTML as bidding_war_html
+        from _app_scripts.file.web_server.witness_html import HTML as witness_html
+        from _app_scripts.file.web_server.casting_html import HTML as casting_html
         # The shared party-game code first: each game's panel registers with it.
         panels = (party_html + storyteller_html + timeline_html + imposter_html + crossover_html + higher_lower_html
                   + majority_html + fake_title_html + fan_art_html + hot_takes_html + whod_win_html + safe_bet_html
-                  + plot_points_html)
+                  + plot_points_html + vibe_check_html + bidding_war_html + witness_html + casting_html)
         return render_template_string(_HTML.replace('</body>', panels + '</body>', 1))
 
     @_app.route('/')
@@ -2046,10 +2052,9 @@ def _build_app(*, local_only=False, using_ngrok=False):
                 or request.sid not in _party_connections):
             return False
         # Only these fields go through, so a player can't pass for one of the host's sit-out requests.
-        # phase is required; a card and clue (Storyteller), a gap on the timeline (Timeline), a choice
-        # (Higher or Lower) or stars (a review in Hot Takes) as the game needs, and the deal a choice was made
-        # on (a re-roll swaps the choices).
-        texts = (('phase', 12), ('card', 64), ('clue', 160), ('choice', 12), ('action_id', 32))
+        # phase is required; the remaining fields depend on the game, including the chosen question in Witness
+        # and the deal a choice was made on (a re-roll swaps the choices).
+        texts = (('phase', 12), ('card', 64), ('clue', 160), ('choice', 12), ('question', 64), ('action_id', 32))
         if not isinstance(data.get('phase'), str) or any(
                 field in data and (not isinstance(data[field], str) or len(data[field]) > limit)
                 for field, limit in texts):
@@ -2057,7 +2062,7 @@ def _build_app(*, local_only=False, using_ngrok=False):
         if any(field in data and (type(data[field]) is not int or not 0 <= data[field] <= 100000)
                for field in ('turn', 'gap', 'stars', 'seat', 'role_revision', 'deal')):
             return False
-        data = {field: data[field] for field in ('game', 'turn', 'phase', 'card', 'clue', 'choice', 'gap', 'stars',
+        data = {field: data[field] for field in ('game', 'turn', 'phase', 'card', 'clue', 'choice', 'question', 'gap', 'stars',
                                                  'seat', 'action_id', 'role_revision', 'deal') if field in data}
         try:
             _party_actions.put_nowait((request.sid, data, time.monotonic()))
@@ -2162,6 +2167,24 @@ def _build_app(*, local_only=False, using_ngrok=False):
             return False
         action = {field: data[field] for field in (*numbers, 'game', 'phase', 'action_id')}
         action['kind'] = 'assign_turn'
+        try:
+            _party_actions.put_nowait((request.sid, action, time.monotonic()))
+        except queue.Full:
+            return False
+        return True
+
+    @_socketio.on('party_extend')
+    def handle_party_extend(data):
+        """The host adds time to the players' clock (the game checks the phase is still the one it was for)."""
+        from flask import request
+        if not _host_party_request(data):
+            return False
+        if type(data.get('turn')) is not int or not 0 <= data['turn'] <= 100000:
+            return False
+        if any(not isinstance(data.get(field), str) or len(data[field]) > 32 for field in ('phase', 'action_id')):
+            return False
+        action = {'kind': 'extend', 'game': data['game'], 'turn': data['turn'], 'phase': data['phase'],
+                  'action_id': data['action_id']}
         try:
             _party_actions.put_nowait((request.sid, action, time.monotonic()))
         except queue.Full:
