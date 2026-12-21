@@ -11,6 +11,7 @@ from tkinter import messagebox
 
 from _app_scripts import utils
 from core.game_state import state
+from core.app_logging import log_exception
 from core.event_bus import events
 import _app_scripts.file.metadata.metadata_fetch as metadata_fetch
 import _app_scripts.playback.cache_download as cache_download
@@ -287,6 +288,57 @@ def create_infinite_playlist(include_non_local=None):
     if not confirm:
         return
     new_playlist([])
+    playlist = _set_up_infinite(include_non_local)
+
+    infinite.get_pop_time_groups(refetch=True)
+    _add_first_infinite_track()
+    if not playlist["playlist"]:
+        if not state.metadata.anime_metadata:
+            help_text = "Download the anime data from File → Import → Import Data (from GitHub), then create the playlist again."
+        elif not include_non_local:
+            help_text = ("Local Files Only uses the themes in your theme directory (File → Choose Theme Directory). "
+                         "To play without any files, create it with Include Streaming Themes.")
+        else:
+            help_text = "Check the playlist's filter and Playlist → Infinite Settings."
+        messagebox.showwarning("Infinite Playlist", f"No themes were found for this playlist.\n\n{help_text}")
+
+
+def _is_blank():
+    playlist = state.metadata.playlist
+    return not (playlist.get("playlist") or playlist.get("infinite") or playlist.get("name"))
+
+
+def ensure_starter_playlist():
+    """Give a new user an infinite playlist once there's metadata for it: lightning rounds and party games need one.
+
+    It's only done once, so a playlist cleared later stays that way.
+    """
+    if state.controls.starter_playlist_made or not state.metadata.anime_metadata:
+        return
+    state.controls.starter_playlist_made = True
+    if not _is_blank():
+        return
+    playlist = _set_up_infinite(include_non_local=not state.metadata.directory_files)
+    transport.update_playlist_name("")
+    config_io.save_config()
+
+    def build():        # takes a few seconds, so not on the main thread
+        try:
+            infinite.get_pop_time_groups(refetch=True)
+        except Exception:
+            log_exception("Failed to prepare the first infinite playlist")
+        state.widgets.root.after(0, finish)
+
+    def finish():
+        global playlist_changed
+        if playlist.get("infinite") and not playlist["playlist"]:
+            _add_first_infinite_track()
+            playlist_changed = True     # so Next plays the first theme, not the second
+
+    threading.Thread(target=build, name="starter-playlist", daemon=True).start()
+
+
+def _set_up_infinite(include_non_local):
     playlist = state.metadata.playlist
     playlist["infinite"] = True
     playlist["infinite_settings"] = copy.deepcopy(infinite.infinite_settings)
@@ -294,8 +346,11 @@ def create_infinite_playlist(include_non_local=None):
         include_non_local if include_non_local is not None else False
     )
     playlist["filter"] = copy.deepcopy(playlist_filters.DEFAULT_INFINITE_FILTER)
+    return playlist
 
-    infinite.get_pop_time_groups(refetch=True)
+
+def _add_first_infinite_track():
+    playlist = state.metadata.playlist
     infinite.get_next_infinite_track()
     def _init_tail():
         infinite.fill_speculative_tail()

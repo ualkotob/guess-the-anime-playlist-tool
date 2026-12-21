@@ -14,7 +14,7 @@ import math
 
 from PIL import Image, ImageColor, ImageDraw
 
-from _app_scripts.queue_round.fan_art_game import CANVAS, PALETTE, SIZES, ordinal, stroke_points
+from _app_scripts.queue_round.fan_art_game import BUCKET_SIZE, CANVAS, FILL_SIZE, PALETTE, SIZES, bucket_rectangles, ordinal, stroke_points
 from _app_scripts.queue_round.party_sounds import GOT_IT_STEPS
 from _app_scripts.queue_round.party_stage import (
     CARD_ASPECT, RECAP_DONE, PartyStage, _fit, _font, _width,
@@ -56,9 +56,10 @@ def rules_lines(view):
 
 def scoring_lines(view):
     scoring = view["scoring"]
-    return (f"**First right guess:** +{points_text(scoring['first'])}. **Each one after:** "
-            f"+{points_text(scoring['later'])}.",
-            f"**Artist:** +{points_text(scoring['artist'])} for every two players who get it (rounded up).")
+    return (f"**First right guess:** +{points_text(scoring['first'])}. **Second:** "
+            f"+{points_text(scoring['second'])}. **Later:** +{points_text(scoring['later'])}.",
+            "**Artist:** Points depend on the share of this round's guessers who get it. Late arrivals count only if they guess.",
+            scoring["share_tiers"] + " points.")
 
 
 HARD_SPACE = "\\h"       # libass's space that never breaks a line, nor merges with the spaces beside it
@@ -127,13 +128,26 @@ class Sketch:
 
     @staticmethod
     def _paint(layer, stroke, share=1.0):
+        scale = layer.width / CANVAS
+        if stroke[1] == BUCKET_SIZE:
+            # Paint the artist's exact region rather than re-flood-filling a differently sized raster.
+            draw = ImageDraw.Draw(layer)
+            for x, y, w, h in bucket_rectangles(stroke):
+                left, top = math.floor(x * scale + .5), math.floor(y * scale + .5)
+                right, bottom = math.floor((x + w) * scale + .5), math.floor((y + h) * scale + .5)
+                if left < right and top < bottom:
+                    draw.rectangle((left, top, right - 1, bottom - 1), fill=COLORS[stroke[0]])
+            return
         points = stroke_points(stroke)
         points = points[:max(1, math.ceil(len(points) * share))]
-        scale = layer.width / CANVAS
-        width = max(1, round(SIZES[stroke[1]] * scale))
+        filled = stroke[1] == FILL_SIZE
+        width = max(1, round(SIZES[0 if filled else stroke[1]] * scale))
         color = COLORS[stroke[0]]
         draw = ImageDraw.Draw(layer)
         xy = [(x * scale, y * scale) for x, y in points]
+        if filled and share >= 1:
+            draw.polygon(xy, fill=color)
+            return
         radius = width / 2
         if len(xy) > 1:
             draw.line(xy, fill=color, width=width, joint="curve")

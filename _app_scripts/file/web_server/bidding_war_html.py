@@ -39,6 +39,7 @@ HTML = r"""
   #bidding-war .bw-list .bw-meta { color: #aaa; font-size: .85em }
   #bidding-war .bw-everyone li { display: block }
   #bidding-war .bw-everyone p { margin: 4px 0 0; color: #aaa; font-size: .88em }
+  #bidding-war .bw-everyone .bw-savings-won { color: #ffc428; font-weight: 700 }
 </style>
 <section id="bidding-war" class="party-panel" hidden aria-label="Bidding War">
   <div class="pp-head">
@@ -106,14 +107,16 @@ HTML = r"""
     rules.replaceChildren(
       item('Anime from the playlist go up for auction ', bold('one at a time'), ', each with its theme.'),
       item('You have ', bold('two secret goals'), ': AniList tags or genres, like Mecha or Time Manipulation. Buy the anime that carry them.'),
-      item('You have ', bold(creditsText(scoring.credits)), ' for the whole game. Each bid restarts the clock; the top bid when it runs out buys the anime.'),
-      item('Credits left at the end are ', bold('worth nothing'), '.'));
+      item('You have ', bold(creditsText(scoring.credits)), ' per auction. Each bid restarts the clock; the top bid when it runs out buys the anime.'),
+      item('At the end of each auction all goals and credits are revealed. The next auction deals new goals and credits. Points carry across auctions.'));
     // What each goal is worth, never which is the easy one to spot.
     const [low, high] = [scoring.easy, scoring.hard].sort((a, b) => a - b);
     const each = low === high ? '+' + pointsText(low) : '+' + low + ' or +' + pointsText(high);
     $('.bw-scoring').replaceChildren(
       item(bold('Each of your goals'), ' on an anime you buy: ' + each + ', as shown with it.'),
-      item(bold('Both on one anime:'), ' +' + pointsText(scoring.easy + scoring.hard) + '.'));
+      item(bold('Both on one anime:'), ' +' + pointsText(scoring.easy + scoring.hard) + '.'),
+      ...(scoring.savings ? [item(bold('Most credits left in each auction:'), ' +' + pointsText(scoring.savings)
+        + '. Tied players all score. Nobody gets the bonus if everyone spends all their credits.')] : []));
   }
 
   function renderOwn() {
@@ -135,6 +138,9 @@ HTML = r"""
     }
     const credits = $('.bw-credits');
     credits.replaceChildren(bold(String(own.credits)), (own.credits === 1 ? ' credit' : ' credits') + ' left');
+    if (view.scoring.savings && ['briefing', 'bidding', 'sold', 'unsold'].includes(view.phase)) {
+      credits.append(' · Most left this auction: +' + pointsText(view.scoring.savings));
+    }
   }
 
   function renderLot() {
@@ -253,7 +259,12 @@ HTML = r"""
           ? player.bought.map(entry => entry.title + ' +' + entry.points).join(' · ')
           : 'Bought nothing.'
       });
-      return item(chip(player.name), ' +' + player.total, goals, bought);
+      const balance = Object.assign(document.createElement('p'), { textContent: creditsText(player.credits_left) + ' left' });
+      if (player.savings_bonus) {
+        balance.append(' · +' + pointsText(player.savings_bonus) + ' savings bonus');
+        balance.className = 'bw-savings-won';
+      }
+      return item(chip(player.name), ' +' + player.total, goals, bought, balance);
     }));
   }
 
@@ -262,23 +273,29 @@ HTML = r"""
     renderRules();
     const lot = view.lot;
     const sale = view.sale;
-    const titles = { lobby: 'Get ready', briefing: 'Your goals', unsold: 'Out of credits',
+    const titles = { lobby: 'Get ready', waiting: 'Next auction', briefing: 'Your goals', unsold: 'Out of credits', recap: 'Auction results',
                      finished: 'Final standings' };
     setText($('.pp-title'), view.phase === 'bidding' && lot ? lot.title
       : view.phase === 'sold' && sale ? (sale.buyer ? 'Sold to ' + sale.buyer : 'Unsold') : titles[view.phase] || 'Bidding War');
     const missing = view.min_players - view.active_players;
     const needMore = missing > 0 ? 'Waiting for ' + missing + ' more player' + (missing > 1 ? 's' : '') + '.' : '';
     let info = '';
-    if (view.watching) info = 'The goals were dealt before you joined. You’ll play in the next game.';
+    const auction = view.round ? 'Auction ' + view.round + (view.ends.rounds ? ' of ' + view.ends.rounds : '') + ' · ' : '';
+    if (view.watching) info = auction + 'The goals were dealt before you joined. '
+      + (view.ends.rounds && view.round >= view.ends.rounds ? 'You’ll play the next time Bidding War starts.' : 'You’ll play in the next auction.');
     else if (view.phase === 'lobby') {
       info = (view.status ? view.status + ' ' : '') + view.active_players + ' joined. '
         + (needMore || (view.starting ? 'Starting…' : 'Waiting for the host to start.'));
+    } else if (view.phase === 'waiting') {
+      info = needMore || view.status || 'The next auction starts soon.';
     } else if (view.phase === 'briefing') {
-      info = 'These are yours alone. Buy anime that carry them: ' + view.lot_count + ' go up for auction, one at a time.';
+      info = auction + 'These are your new goals. Buy anime that carry them: ' + view.lot_count + ' go up for auction, one at a time.';
     } else if (view.phase === 'sold' && sale && sale.matched) {
       // The lot card below has the price, points and goals; this line only says what's new to the buyer.
       info = sale.matched.length ? 'It’s yours. Your goals on it are in green.' : 'It’s yours, but neither of your goals is on it.';
-    } else if (view.phase === 'unsold') info = 'Nobody can bid any more, so the rest go unsold.';
+    } else if (view.phase === 'unsold') info = auction + 'Nobody can bid any more, so the rest go unsold.';
+    else if (view.phase === 'recap') info = auction + (view.last_turn ? 'Final standings next.' : 'New goals and credits in the next auction.');
+    else if (view.phase === 'bidding') info = auction.replace(/ · $/, '');
     setText($('.pp-info'), info);
     renderOwn();
     renderLot();
@@ -290,7 +307,8 @@ HTML = r"""
   Party.register('bidding_war', {
     panel, render, title: 'Bidding War',
     acting: v => v.can_bid,
-    standings: v => ['sold', 'unsold'].includes(v.phase) ? { heading: 'Standings', round: false }
+    standings: v => v.phase === 'recap' ? { heading: 'Overall standings', round: true }
+      : ['sold', 'unsold'].includes(v.phase) ? { heading: 'Standings', round: false }
       : v.phase === 'finished' ? { heading: 'Final standings', round: false } : null,
   });
 })();

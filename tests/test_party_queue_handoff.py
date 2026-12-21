@@ -70,6 +70,55 @@ def test_taking_it_out_of_the_queue_lets_the_game_play_on(party):
     assert not party.timeline.queued() and not game.ending_after_round and not session._auto_resume()
 
 
+def test_retired_party_games_can_be_shown_and_queued_from_the_web(monkeypatch, party):
+    from _app_scripts.bonus import answers
+    from _app_scripts.data import config_io
+    from _app_scripts.file.web_server import web_host_actions, web_server
+    from _app_scripts.playback import projected_list
+    from _app_scripts.queue_round import crossover, party as catalog, party_session
+    from _app_scripts.ui import menu_builder
+
+    mode = crossover.MODE
+    monkeypatch.setattr(party_session.state.config, "show_retired_party_games", False)
+    monkeypatch.setattr(mode, "_queued", None)
+    monkeypatch.setattr(mode, "_queue_job", None)
+    monkeypatch.setattr(mode, "build_deck", lambda *_args: ["card"] * 40)
+    monkeypatch.setattr(mode, "minimum", lambda _settings: 1)
+    monkeypatch.setattr(mode, "deck_args", lambda: ())
+    monkeypatch.setattr(mode, "_announce", lambda _show: None)
+    saved, pushed = [], []
+    monkeypatch.setattr(config_io, "save_config", lambda: saved.append(party_session.state.config.show_retired_party_games))
+    monkeypatch.setattr(answers, "_push_web_toggles", lambda: pushed.append(catalog.game_options()))
+    messages = []
+    monkeypatch.setattr(web_server, "push_party_queue_message", lambda _sid, message, error=False: messages.append((message, error)))
+
+    def choices():
+        return {row["key"]: row for row in catalog.game_options()}
+
+    menu = menu_builder.get_flat_registry()
+    retired_keys = ("cash_out", "crossover", "vibe_check")
+    assert all(key not in choices() for key in retired_keys)
+    assert "storyteller" in choices()
+    for key in retired_keys:
+        assert not menu[key]["condition"]() and not menu[key + "_settings"]["condition"]()
+    assert not projected_list.rows_for("party", list(retired_keys))
+    web_host_actions._handle_host_action("toggle_crossover", {"_sid": "host"})
+    assert messages[-1][1] and not mode.queued()
+    web_host_actions._handle_host_action("set_show_retired_party_games", {"show": True})
+    assert all(choices()[key]["retired"] for key in retired_keys)
+    for key in retired_keys:
+        assert menu[key]["condition"]() and menu[key + "_settings"]["condition"]()
+    assert [row.title for row in projected_list.rows_for("party", list(retired_keys))] == [
+        "Cash Out (retired)", "Crossover (retired)", "Vibe Check (retired)"]
+    web_host_actions._handle_host_action("toggle_crossover", {"_sid": "host"})
+    assert mode.queued() and choices()["crossover"]["status"] == "queued"
+    web_host_actions._handle_host_action("set_show_retired_party_games", {"show": False})
+    assert "crossover" in choices() and "vibe_check" not in choices() and "cash_out" not in choices()
+    web_host_actions._handle_host_action("toggle_crossover", {"_sid": "host"})
+    assert not mode.queued() and "crossover" not in choices()
+    assert saved == [True, False] and len(pushed) == 2
+
+
 def test_taking_it_out_while_its_deck_is_built_lets_the_game_play_on(monkeypatch, party):
     game = party.game
     mode = party.timeline.MODE

@@ -45,6 +45,18 @@ def test_web_info_publishes_theme_list_before_artist_and_studio_counts(web_updat
     assert "artist_themes" not in metadata["current_theme"]
 
 
+def test_party_reveal_and_catalog_details_use_the_same_public_game_id(web_updates, monkeypatch):
+    metadata, pushed, workers = web_updates
+    monkeypatch.setattr(metadata_panel.web_server, "push_metadata",
+                        lambda payload, **options: pushed.append((payload, options)))
+    metadata_panel._publish_web_metadata(metadata, "song.webm", still_current=lambda: True, party_game="game")
+    assert pushed == [(metadata, {"party_game": "game"})]
+    workers.pop()()
+    details, options = pushed[1]
+    assert options == {"party_game": "game"}
+    assert details["current_theme"]["artist_themes"]["Artist"]["theme_count"] == 1
+
+
 @pytest.mark.parametrize("change", ["track", "refresh", "stop_server"])
 def test_late_web_counts_cannot_overwrite_a_newer_display(web_updates, monkeypatch, change):
     metadata, pushed, workers = web_updates

@@ -58,8 +58,9 @@ POINTS = "Points:"
 PROMPT = "Prompts:"
 MODE = PartyMode(
     key="hot_takes", title=TITLE, settings=Settings,
-    version=3,      # 2: a tie went from 1 point each to 2, as a loser with votes scores 1; 3: votes 12 -> 25 seconds
-    old_defaults={"tie": {1: 1}, "vote": {1: 12, 2: 12}},      # by the version they were saved with
+    version=4,      # 2: ties 1 -> 2 points; 3: votes 12 -> 25 seconds; 4: win 2 -> 3, sweep 3 -> 4
+    old_defaults={"tie": {1: 1}, "vote": {1: 12, 2: 12},
+                  "win": {1: 2, 2: 2, 3: 2}, "sweep": {1: 3, 2: 3, 3: 3}},
     labels={"prompts": "Prompts each player writes a round (1 or 2)",
             "countdown": "Countdown for the last writers (seconds)",
             "done_share": "Start the countdown once this share of writers is done (%)",

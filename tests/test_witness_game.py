@@ -44,7 +44,10 @@ def innocents(game, key):
 
 
 def cut(game, key, places, now=10, lock=True):
-    for place in places:
+    kept = [place for place in game.keep_options(key) if place not in places]
+    if not lock:
+        kept = kept[:game.needed(key) - 1]
+    for place in kept:
         assert act(game, key, now, choice=str(place))
     if lock:
         assert act(game, key, now, choice=DONE)
@@ -112,7 +115,7 @@ def test_an_answer_opens_the_first_cut_and_the_next_answer_waits_for_the_cut():
     assert not game.view(11, game.guessers()[0])["can_cut"]
     assert game.view(11)["asked"][0]["answer"] == "no"
     now = close(game, game.deadline)
-    assert game.phase == "cut" and game.needed() == CUTS[0]
+    assert game.phase == "cut" and game.needed() == 8
     assert game.deadline == now + game.settings.cut
     # The witness answers the next one while the others cut: held, and still theirs to change.
     assert ask(game, "yes", now=now + 1)
@@ -123,7 +126,7 @@ def test_an_answer_opens_the_first_cut_and_the_next_answer_waits_for_the_cut():
     close(game, game.deadline)
     assert game.phase == "question" and len(game.asked) == 2
     close(game, game.deadline)
-    assert game.phase == "cut" and game.needed() == CUTS[1] and len(game.asked) == 2
+    assert game.phase == "cut" and game.needed() == 5 and len(game.asked) == 2
 
 
 def test_a_late_witness_gets_a_clock_of_their_own_and_one_let_run_out_goes_unanswered():
@@ -146,16 +149,18 @@ def test_no_first_answer_skips_the_case_to_the_next_witness():
     assert "didn’t answer" in game.skip_note
 
 
-def test_cuts_must_be_full_new_and_lock_in_cuts_the_clock():
+def test_shortlists_must_be_full_new_and_lock_in_cuts_the_clock():
     game, _ = make_game()
     now = present_question(game)
     first, second, third = game.guessers()
-    places = innocents(game, first)
     assert not act(game, first, now, choice=DONE)                    # nothing picked yet
-    cut(game, first, places[:3], now=now, lock=False)
-    assert not act(game, first, now, choice=DONE)                    # 3 of 4
-    assert act(game, first, now, choice=str(places[3]))
-    assert not act(game, first, now, choice=str(places[4]))          # 5 of 4
+    kept = game.keep_options(first)[4:]
+    excluded = game.keep_options(first)[:4]
+    for place in kept[:-1]:
+        assert act(game, first, now, choice=str(place))
+    assert not act(game, first, now, choice=DONE)                    # 7 of 8
+    assert act(game, first, now, choice=str(kept[-1]))
+    assert not act(game, first, now, choice=str(excluded[0]))        # 9 of 8
     assert act(game, first, now, choice=DONE)
     for key in (second, third):
         cut(game, key, innocents(game, key)[:4], now=now)
@@ -165,7 +170,25 @@ def test_cuts_must_be_full_new_and_lock_in_cuts_the_clock():
         now = close(game, game.deadline)
     # A portrait cut before can't be cut again.
     now = present_question(game, now)
-    assert not act(game, first, now, choice=str(places[0]))
+    assert game.needed(first) == 5 and not act(game, first, now, choice=str(excluded[0]))
+
+
+def test_incomplete_shortlist_keeps_the_previous_suspects_and_earns_no_point():
+    game, _ = make_game()
+    now = present_question(game)
+    first = game.guessers()[0]
+    assert act(game, first, now, choice=str(game.target))
+    for key in game.guessers()[1:]:
+        cut(game, key, innocents(game, key)[:4], now=now)
+    now = close(game, game.deadline)
+    assert game.cuts[first] == [[]] and game.safe_cut_count(first) == 0
+    now = present_question(game, now)
+    assert game.needed(first) == 5 and game.view(now, first)["keep_options"] == list(range(LINEUP))
+    cut(game, first, innocents(game, first)[:7], now=now)
+    for key in game.guessers()[1:]:
+        cut(game, key, innocents(game, key)[:3], now=now)
+    close(game, game.deadline)
+    assert game.safe_cut_count(first) == 1
 
 
 def test_a_portrait_everyone_cut_steps_into_the_spotlight_and_is_cleared():
@@ -243,11 +266,12 @@ def test_everyone_cutting_the_target_ends_the_case_in_the_spotlight():
 
 def play_cuts(game, plan, now=10):
     """Every cut per plan (key -> per cut, "safe", "short" or "target"), up to the final guess."""
-    for index, count in enumerate(CUTS):
+    for index in range(len(CUTS)):
         now = present_question(game, now)
         for key in game.guessers():
             way = plan[key][index]
-            free = innocents(game, key)
+            free = [place for place in game.keep_options(key) if place != game.target]
+            count = len(game.keep_options(key)) - game.needed(key)
             if way == "target":
                 cut(game, key, [game.target, *free[:count - 1]], now=now)
             elif way == "safe":
@@ -272,6 +296,36 @@ def play_case(game, plan, guesses, now=10):
     return now
 
 
+def test_two_player_case_checks_each_exclusion_and_scores_the_final_guess():
+    game, _ = make_game(players=2)
+    guesser, = game.guessers()
+    play_case(game, {guesser: ("safe", "safe", "safe")}, {guesser: game.target})
+    assert game.phase == "reveal" and game.results == {guesser: 5, game.witness: 4}
+    assert len(game.cleared) == sum(CUTS) and set(game.cleared) == game._cut_by(guesser)
+
+
+def test_two_player_case_ends_early_if_the_guesser_rules_out_the_target():
+    game, _ = make_game(players=2)
+    guesser, = game.guessers()
+    now = present_question(game)
+    cut(game, guesser, [game.target, *innocents(game, guesser)[:3]], now)
+    close(game, game.deadline)
+    assert game.phase == "spotlight" and game.target in game.spotlights
+    while game.phase in SPOTLIGHT_PHASES:
+        close(game, game.deadline)
+    assert game.phase == "reveal" and game.caught and game.results == {}
+
+
+def test_a_group_case_does_not_reveal_exclusions_from_just_one_remaining_guesser():
+    game, names = make_game(players=3)
+    first, second = game.guessers()
+    now = present_question(game)
+    game.synchronize_players({key: name for key, name in names.items() if key != second}, now)
+    cut(game, first, innocents(game, first)[:4], now)
+    close(game, game.deadline)
+    assert game.phase == "ask" and game.cleared == []
+
+
 def test_scoring_safe_cuts_until_the_target_the_final_guess_and_the_witness():
     game, _ = make_game()
     first, second, third = game.guessers()
@@ -280,7 +334,7 @@ def test_scoring_safe_cuts_until_the_target_the_final_guess_and_the_witness():
     plan = {first: ("safe", "safe", "safe"), second: ("safe", "target", "safe"), third: ("short", "safe", "safe")}
     play_case(game, plan, {first: target, second: target, third: wrong})
     assert game.phase == "reveal"
-    assert game.results == {first: 3 + 2, second: 1 + 2, third: 2, game.witness: 2}
+    assert game.results == {first: 3 + 2, second: 1 + 2, third: 2, game.witness: 3}
     reveal = game.view(game.deadline - 1)["reveal"]
     assert reveal["named_by"] == [game.seats[first].name, game.seats[second].name]
     assert reveal["cut_by"] == [{"name": game.seats[second].name, "round": 2}]
@@ -396,7 +450,9 @@ def test_music_plays_until_a_spotlight_and_the_case_is_logged():
     assert record["witness"] == game.seats[game.witness].name
     assert record["target"]["name"] == game.cards[game.lineup[game.target]].name
     assert len(record["questions"]) == QUESTIONS and record["caught"] is False
-    assert record["points"][game.seats[game.witness].name] == 3
+    assert record["points"][game.seats[game.witness].name] == 4
+    assert record["guessers"] == len(game.guessers())
+    assert all(count == 3 for count in record["safe_cuts"].values())
     assert "filename" not in record
 
 

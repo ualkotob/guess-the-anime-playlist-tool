@@ -436,3 +436,11 @@ def test_inline_format_keeps_unknown_date_fallback_and_lightning_count():
     assert metadata_display._fmt_plays({"count": 10, "ago": 2668, "lightning": 3,
                                        "last_played_short": "AUG-8", "last_played_age": "2m 3d ago"}) == "10 (2668 Ago / AUG-8 / 2m 3d) (3 L)"
     assert metadata_display._fmt_plays({"count": 10, "ago": 2668, "lightning": 3}) == "10 (2668 Ago) (3 L)"
+
+
+def test_no_party_games_log_lines_interrupt_the_playlist_order():
+    from _app_scripts.file.last_played import _NON_PLAY
+    from _app_scripts.playlists.infinite import session_stats
+
+    for title in session_stats.PARTY_GAMES.values():
+        assert f"[{title.upper()} START]".startswith(_NON_PLAY), title

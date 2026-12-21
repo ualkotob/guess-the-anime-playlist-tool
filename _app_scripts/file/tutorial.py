@@ -50,17 +50,76 @@ TUTORIAL_CONTENT = [
                 ("p",   "This tool lets you run and create anime opening/ending theme guessing games/quizzes. "
                         "It has lots of functionality, and is honestly quite bloated with features. "
                         "I'll try my best to explain them all in this tutorial."),
+                ("h2",  "New here? Go to the next page"),
+                ("p",   "Press Next Page at the bottom of this window to open First Steps. "
+                        "It walks you through getting the anime data, playing your first themes, and hosting party games."),
                 ("tip", "All menu options have tooltips explaining their function."),
-                ("tip", "This tutorial is a work in progress(10% I'd say so far), and will be expanded over time to cover all features."
+                ("tip", "This tutorial is a work in progress(10% I'd say so far), and will be expanded over time to cover all features. "
                         "If you stumble across this program and have questions, you can reach out on GitHub or Discord (Ramun_Flame)."),
             ],
         "subs": [
+            {
+                "title": "First Steps",
+                "content": [
+                    ("h1",  "First Steps"),
+                    ("p",   "You don't need any files of your own: the app streams openings and endings from AnimeThemes and AniSongDB. "
+                            "It can also play themes you've downloaded."),
+                    ("h2",  "1. Download the anime data and censors"),
+                    ("ul",  [
+                        "The app offers both the first time it starts. Say Yes to both.",
+                        "The anime data has the titles, songs, covers, characters and scores, and the list of themes to stream. Without it, there's almost nothing to play.",
+                        "The censors cover titles and NSFW moments in the videos, so they don't give the answer away.",
+                        "If you said No, get them from FILE → Import → Import Data (from GitHub) and FILE → Import → Import Censors (Ramun's).",
+                    ]),
+                    ("h2",  "2. Start the web server"),
+                    ("ul",  [
+                        "The web server is a web page. You run the game from it, and your players join on it from their own devices.",
+                        "FILE → Start Web Server (Quick Link) lets people join online, with no account or setup. The first time, it offers to download a small program it needs.",
+                        "FILE → Start Local Server is only for devices on the same Wi-Fi or network as this PC. It's also fine if you're just trying things out.",
+                        "If you don't have a Host Password yet, the app asks you to set one. It unlocks the host controls, so don't share it with your players. "
+                        "You can change it in FILE → Configuration Settings.",
+                    ]),
+                    ("h2",  "3. Open the host controls"),
+                    ("ul",  [
+                        "This is the easiest way to run the game. Use FILE → Open Host Page, then enter a name and your Host Password. Your browser remembers both for next time.",
+                        "The controls open on the left: Play, Next, volume, the playlist, and buttons to reveal the answer or ask a bonus question. "
+                        "If they're closed, click ⏯️ at the bottom of the page.",
+                        "More… has everything else, like lightning rounds, party games and playlists. Edit Pins picks which buttons stay on the main controls.",
+                        "To use another device, open the player link on it, click 🔒 Host under the Join button, and enter the password there.",
+                    ]),
+                    ("h2",  "4. Play some themes"),
+                    ("ul",  [
+                        "Once the data is in, the app makes an Infinite playlist for you, which picks a new theme each time. Press Next to start it. "
+                        "The first theme can take a few seconds to be ready.",
+                        "Players guess the anime while the theme plays. Press Info Popup to show the answer.",
+                        "To pick harder or easier themes, use More… → Difficulty. To make a different playlist, use PLAYLIST → Create Playlist in the app.",
+                        "To use your own files too, choose their folder in FILE → Choose Theme Directory. Subfolders are searched as well.",
+                    ]),
+                    ("h2",  "5. Invite players"),
+                    ("ul",  [
+                        "Send your players the link from FILE → Show Player Link, or click PLAYER LINK on the host page to copy it. They open it and enter a name.",
+                        "Players also need to see and hear the themes, for example by you sharing the app's video window in a Discord call.",
+                    ]),
+                    ("h2",  "6. Play a party game or a lightning round"),
+                    ("ul",  [
+                        "On the host page, use More… → Party or More… → Lightning. In the app, they're under QUEUE ROUND. Both use the anime in your current playlist.",
+                        "Press Next to open a party game on the screen, then start it once everyone's in. Each game explains its rules on the screen and on the player page.",
+                        "A lightning round starts when you press Next.",
+                    ]),
+                    ("h2",  "More to explore"),
+                    ("ul",  [
+                        "To keep score on the screen, use FILE → Download Scoreboard.",
+                        "Everything can also be done from the app's own menus. Feel free to explore them, and discover functionality.",
+                    ]),
+                    ("tip", "The above steps are just a quick way to get started. The rest of the tutorial will go in depth on all features, and how to use them effectively.")
+                ],
+            },
             {
                 "title": "About This Tutorial",
                 "content": [
                     ("h1",  "About This Tutorial"),
                     ("p",   "I went back and forth about how to best structure this tutorial. "
-                            "I felt the best course of action was to just have it follow the same strucuture as the menus. "
+                            "I felt the best course of action was to just have it follow the same structure as the menus. "
                             "So if you want to learn about a specific feature, you can just find the relevant section in the tutorial that matches the menu structure. "
                             "It's not meant for you to read every page before starting. Go to the First Steps section to get up and running, "
                             "and then refer back to other sections as you explore the features of the program.")
@@ -74,28 +133,9 @@ TUTORIAL_CONTENT = [
                             "It may work on other platforms but I haven't tested it."),
                     ("ul",  [
                         "(Optional) FFMPEG installed and added to PATH for youtube video downloading and file editing.",
-                        "(Optional) Cloudflare or ngrok for using the Web Server online. See FILE → Web Server."
+                        "(Optional) cloudflared, Cloudflare's free tunnel program, so players can join the Web Server online. "
+                        "The app offers to download it the first time you start a Quick Link. See FILE → Web Server."
                     ]),
-                ],
-            },
-            {
-                "title": "First Steps",
-                "content": [
-                    ("h1",  "First Steps"),
-                    ("p",   "This program supports playing local downloaded themes, and streaming/downloading themes from AnimeThemes and AniSongDB. "
-                            "If you do not have local files, you can ignore the steps for local files and metadata fetching. Skip directly to playlist creation."),
-                    ("h2",  "Overview to get started quick"),
-                    ("ul",  [
-                        "(If Local Files)Select the folder you keep your themes in from FILE → Choose Theme Directory. Subfolders are searched as well.",
-                        "If you didn't import metadata on start up, go to FILE → Import → Import Data (from GitHub) to get the latest metadata.",
-                        "Create an Infinite playlist using PLAYLIST → Create Playlist → Infinite. Include streaming themes if you do not have local files.",
-                        "You can now play themes freely. Use INFORMATION → Info Popup to show the detail for the current theme.",
-                        "If you want to trigger special rounds, you can use the QUEUE ROUND menu.",
-                        "If you have two screens, and want bigger, more customizable controls, use the POPOUT menu to open/configure the Popout controls.",
-                        "If you prefer keyboard shortcuts, use the TOGGLES → Enable Shortcuts / Edit/View Shortcuts to enable and configure/view them.",
-                        "Feel free to explore menu options, and discover functionality."
-                    ]),
-                    ("tip", "The above steps are just a quick way to get started. The rest of the tutorial will go in depth on all features, and how to use them effectively.")
                 ],
             },
         ],
@@ -109,9 +149,10 @@ TUTORIAL_CONTENT = [
                     "metadata package adds richer ratings, tags, characters, and other information."),
             ("h2",  "Importing Metadata"),
             ("ul",  [
-                "Upon first launch and when it's updated, you should be prompted to import metadata from GitHub on startup.",
+                "The app offers to import it from GitHub the first time it starts, and again whenever there's a newer version.",
                 "If you want to trigger this manually you can use FILE → Import → Import Data (from GitHub).",
-                "This package is optional enrichment. AnimeThemes and AniSongDB catalog refreshes can register streamable themes without it."
+                "Import it unless you have a reason not to. Without it, the only way to get themes to stream is to refresh the AnimeThemes and AniSongDB catalogs yourself, "
+                "and the lightning rounds and party games are missing much of what they use."
             ]),
             ("h2",  "Metadata Sources"),
             ("ul",  [
@@ -193,7 +234,7 @@ TUTORIAL_CONTENT = [
                 "Choose Theme Directory: the folder with your local theme files.",
                 "Import and Export Data: get the shared metadata package and censors, or save your own metadata.",
                 "Fetch All Missing Metadata and Refresh Metadata: fill in or update metadata from its sources.",
-                "Start Web Server, Show Player Link and Start Local Server: the player page.",
+                "Start Web Server (Quick Link), Start Local Server, Start Web Server and Show Player Link: the player page.",
                 "Open Scoreboard and the other scoreboard items: the Universal Scoreboard program.",
                 "Reset Session History: start a fresh session log.",
                 "Configuration Settings: volume, colors, API keys, the web server and more.",
@@ -218,7 +259,7 @@ TUTORIAL_CONTENT = [
                 "content": [
                     ("h1", "Import"),
                     ("p", "Import metadata or censors from GitHub. This is automatically checked on start up, "
-                          "but if you decline you will not be asked again until the next update. Use this button to trigger it manually. "
+                          "but if you decline an update you will not be asked again until the next one. Use this button to trigger it manually. "
                           "I manually upload my metadata to GitHub for user convenience, but you can also get metadata on your own for local files. "
                           "Check the Metadata & Import section above for more information."),
                 ],
@@ -370,15 +411,32 @@ TUTORIAL_CONTENT = [
                           "buzz in, send reactions and play the party games. The host can use it too, to run the game from a browser."),
                     ("h2", "Starting it"),
                     ("ul", [
-                        "FILE → Start Web Server starts it, and Stop Web Server stops it. Auto-start Web Server in FILE → Configuration Settings starts it with the app.",
-                        "Start Web Server and Auto-start Web Server are available when cloudflared or ngrok is installed.",
-                        "The link also shows on the screen while a party game waits for players, and in the scoreboard rules if your rules file has a server footer.",
-                        "FILE → Show Player Link opens the link while the server runs. On the host page, the PLAYER LINK button at the top copies it.",
+                        "FILE → Start Web Server (Quick Link): players join online. No account or setup.",
+                        "FILE → Start Local Server: only devices on the same Wi-Fi or network as this PC can join. It opens the page in your browser.",
+                        "FILE → Start Web Server: players join online through your own tunnel. It shows once you've set one up (see below). "
+                        "Auto-start Web Server in FILE → Configuration Settings starts this one with the app.",
+                        "Only one can run at a time. While one is running, the same menu item stops it.",
                     ]),
-                    ("h2", "How players connect"),
-                    ("p", "Players on your network can join at this PC's local address if you leave the tunnel settings blank. "
-                          "For online play, configure a Cloudflare tunnel or ngrok domain in FILE → Configuration Settings. "
-                          "If you configure both, Cloudflare takes priority."),
+                    ("h2", "The player link"),
+                    ("ul", [
+                        "FILE → Show Player Link shows the link players open, with a Copy button. Share it, for example in your Discord chat.",
+                        "The link also shows on the screen while a party game waits for players, and in the scoreboard rules if your rules file has a server footer.",
+                        "On the host page, the PLAYER LINK button at the top copies it.",
+                    ]),
+                    ("h2", "Quick Link"),
+                    ("ul", [
+                        "The first time, the app offers to download cloudflared, Cloudflare's free tunnel program (about 55 MB). It's saved next to this program.",
+                        "The Player Link window opens and shows the link, usually within 20 seconds. You can share it right away. If it doesn't open, wait a minute and try again.",
+                        "The link is random and changes every time you start the web server. If the connection closes, the app gets a new link and shows it. "
+                        "Players then need the new one.",
+                        "If it can't start, the Player Link window says why. Cloudflare limits how often you can ask for a link, so if it says so, wait at least 15 minutes before trying again.",
+                        "Cloudflare offers these links for testing and doesn't guarantee they stay up.",
+                    ]),
+                    ("h2", "Local Server"),
+                    ("p", "Windows may ask to let the program through the firewall the first time. Allow it, or other devices can't join."),
+                    ("h2", "Your own tunnel (optional)"),
+                    ("p", "For a link that never changes, set up your own tunnel in FILE → Configuration Settings. "
+                          "If you set up both, Cloudflare takes priority."),
                     ("ul", [
                         "Cloudflare Tunnel: needs a Cloudflare account and your own domain on Cloudflare. Create a tunnel in the Cloudflare Zero Trust dashboard "
                         "(Networks → Tunnels) with a public hostname pointing at http://localhost:8080. Then paste its token into Cloudflare Tunnel Token "
@@ -388,8 +446,16 @@ TUTORIAL_CONTENT = [
                         "and shows players a warning page on their first visit.",
                     ]),
                     ("h2", "The host page"),
-                    ("p", "Set a Host Password in FILE → Configuration Settings. On the player page, click 🔒 Host under the Join button and enter it "
-                          "to get the host controls. FILE → Start Local Server opens the host page on this PC only, without letting players in."),
+                    ("p", "The host page is the player page with the host controls added. It's the easiest way to run the game."),
+                    ("ul", [
+                        "The app asks you to set a Host Password when you start a server without one. You can change it in FILE → Configuration Settings.",
+                        "On this PC, use FILE → Open Host Page and enter a name and the password. Your browser remembers them.",
+                        "On another device, open the player link, click 🔒 Host under the Join button and enter the password there. "
+                        "A Quick Link changes every time, so you'll need to enter it again each time.",
+                        "Playback, bonus questions and reveals are on the main controls, and More… has the rest. "
+                        "Use Edit Pins in More… to choose and arrange the buttons on the main controls.",
+                        "To use the controls without going online, use FILE → Start Local Server.",
+                    ]),
                 ],
             },
             {
@@ -422,7 +488,7 @@ TUTORIAL_CONTENT = [
                         "The rules folder next to the program has Example Rules.json. Copy it, rename it and edit it.",
                         "A rules file has lines for normal play and for the anime, character and trivia lightning rounds. "
                         "The scoreboard shows the set for the current round, and the player page shows them too.",
-                        "Lines under server_footer show under the rules while the web server is online, with [URL] replaced by the player link.",
+                        "Lines under server_footer show under the rules while the web server is online, with [URL] replaced by the player link. A long link is split over a few lines.",
                     ]),
                     ("tip", "Sync Scoreboard Colors in FILE → Configuration Settings keeps the scoreboard's colors matching the app's Background Color and Text Color."),
                 ],
@@ -460,7 +526,7 @@ TUTORIAL_CONTENT = [
                         "API keys: YouTube (Clip and OST lightning rounds), OpenAI (Trivia and Emoji lightning rounds), "
                         "SerpAPI (Image lightning round) and IGDB (game metadata). All are optional; only the features that use them need them.",
                         "Scoreboard: Auto-start, Auto-exit, Sync Scoreboard Colors and Rules File. See FILE → Scoreboard.",
-                        "Web server: Auto-start, Web Server Tunnel, your own tunnel's details and Host Password. See FILE → Web Server.",
+                        "Web server: Auto-start, your own tunnel's details and Host Password. See FILE → Web Server.",
                     ]),
                 ],
             },
@@ -494,6 +560,7 @@ TUTORIAL_CONTENT = [
                                     "While it does this, it takes into account popularity and release dates of anime to make sure the playlist has an "
                                     "even balance."),
                             ("ul",  [
+                                "The app makes one for you the first time you have anime data. To make another:",
                                 "Click PLAYLIST → Create Playlist → Infinite",
                                 "Choose Local Files Only or Include Streaming Themes",
                                 "Set the Difficulty Mode in the PLAYLIST menu.",
@@ -1019,10 +1086,10 @@ TUTORIAL_CONTENT = [
                 "content": [
                     ("h1", "Party Games [🛠]"),
                     ("p", "Party games are played on the player page: everyone joins from their own device, and the game shows on the screen. "
-                          "They need the online web server (see FILE → Web Server). The Party Games menu only appears while it's running."),
+                          "They need a web server running (see FILE → Web Server). If none is when you pick a game, the app offers to start one, then queues the game."),
                     ("h2", "Starting a game"),
                     ("ul", [
-                        "Click QUEUE → Party Games and pick a game. The app builds the game's deck from the current playlist, "
+                        "Click QUEUE ROUND → Party Games and pick a game. The app builds the game's deck from the current playlist, "
                         "and says so if the playlist doesn't have enough for it.",
                         "The game starts when the next theme would play, after any queued YouTube videos, searches or fixed lightning rounds. "
                         "Click it again to take it out of the queue. Only one party game can be queued at a time.",
@@ -1033,7 +1100,8 @@ TUTORIAL_CONTENT = [
                     ]),
                     ("h2", "During a game"),
                     ("ul", [
-                        "Players who join mid-game are seated and join in by the next round.",
+                        "Players who join mid-game can usually play the current round while answers or votes are open. "
+                        "Games that deal private roles or resources may require waiting.",
                         "Sit out on the player page takes a player out of the turns without losing their score; Deal me back in brings them back.",
                         "The host's Manage Players button sits anyone out or deals them back in. In games with a turn role, "
                         "like the artist in Fan Art, it can also give the role to someone else while they're still choosing.",
@@ -1070,26 +1138,93 @@ TUTORIAL_CONTENT = [
                                   "\"Mecha\" or \"Time Manipulation\", and buys the anime they think carry them. Players: 3 or more."),
                             ("h2", "How a game goes"),
                             ("ul", [
-                                "When the game starts, every player is dealt two goals, one worth 2 points and one worth 3. Only you see yours, "
+                                "At the start of each auction, every player is dealt two goals, one worth 2 points and one worth 3. Only you see yours, "
                                 "on the player page.",
-                                "Everyone has 12 credits for the whole game (a setting). Only you see how many you have left; the screen "
-                                "shows each player's last bid on the anime up for auction. Credits left at the end are worth nothing.",
+                                "Everyone has 16 credits per auction (a setting). Only you see how many you have left; the screen "
+                                "shows each player's last bid on the anime up for auction. Remaining credits are revealed at the end.",
                                 "The anime go up for auction one at a time, each with its theme. Bid on the player page: any amount opens a lot, "
                                 "each bid has to beat the last, and each bid restarts the clock. When it runs out, the top bid buys the anime.",
                                 "When nobody else can afford to raise, the lot closes in a few seconds. The top bidder waits for someone to raise.",
                                 "Each sale shows the buyer, the price, the points it earned them and the anime's info, plus which of its goals are "
                                 "in play this game, without saying whose.",
-                                "A game auctions twice as many anime as there are players, at least 12 (a setting). The goals and anime are dealt "
+                                "Each auction has twice as many anime as there are players, at least 12 (a setting). The goals and anime are dealt "
                                 "together so every player has a fair number of anime that fit, including one that fits both goals.",
                                 "When nobody can bid any more, the anime left go unsold. At the end, everyone's goals are revealed one at a time.",
-                                "Players who join after the start watch until the next game. The playlist needs anime with AniList data.",
+                                "The next auction deals fresh goals and credits. Points carry across auctions. Set the number of auctions in the game settings, "
+                                "or leave it at 0 to play until the host ends the game.",
+                                "Players who join during an auction play from the next one. The playlist needs anime with AniList data.",
                             ]),
                             ("h2", "Scoring"),
                             ("ul", [
                                 "An anime you buy with one of your goals scores that goal's points (2 or 3), and with both 5.",
                                 "An anime that fits neither scores nothing, whatever you paid.",
+                                "Whoever has the most credits left at the end of each auction earns 1 bonus point (a setting). Tied players each get the bonus, "
+                                "and there is no bonus if everyone spends all their credits.",
                             ]),
                             ("tip", "Watch what the others bid on. When someone keeps chasing mecha shows, make them pay for the next one."),
+                        ],
+                    },
+                    {
+                        "title": "Cash Out [🛠]",
+                        "content": [
+                            ("h1", "Cash Out [🛠]"),
+                            ("p", "Push your luck down a deck of anime. Each round has a category, like Aired in 2016, Made by "
+                                  "Bones or MAL score 7.5 or higher. Players: 3 or more."),
+                            ("h2", "How a round goes"),
+                            ("ul", [
+                                "The round's deck is mostly anime that fit the category, and some that don't (8 of 28, by "
+                                "default), shuffled. The ones that don't are close calls: a year or two off, a few tenths of "
+                                "a score, or the same kind of show from another studio.",
+                                "The anime turn up one at a time, each with its theme and the coins it pays if it fits. While the theme plays, "
+                                "everyone still in chooses STAY or CASH OUT on their player page. No choice stays in.",
+                                "New players can join until the first decision closes.",
+                                "Whoever cashes out banks the coins they were holding, and shares out the coins lying on the "
+                                "path.",
+                                "Then the verdict. An anime that fits shares its coins between everyone who stayed; what can't "
+                                "be shared evenly is left on the path. One that doesn't pays nothing: it's a strike, and the third strike busts "
+                                "everyone still in: they lose the coins they were holding.",
+                                "The round ends when everyone is out, or the deck runs out.",
+                            ]),
+                            ("h2", "Scoring"),
+                            ("ul", [
+                                "Coins are only for the round. The most coins banked scores 3 points, second 2, third 1. "
+                                "From 7 players, every other place in the top half scores 1 too (4th at 7 or 8 players, "
+                                "4th and 5th at 9 or 10), so passing someone is worth it even when you can't win.",
+                                "Ties share the place; no coins scores nothing.",
+                            ]),
+                            ("tip", "Cash Out: the coins lying on the path go to whoever leaves next. Sometimes leaving early "
+                                    "on your own pays more than staying."),
+                            ("p", "It uses the whole collection, not just the playlist: any anime with cover art and a theme. "
+                                  "Anime rated Hentai or Erotica on MAL are left out unless the playlist has them."),
+                        ],
+                    },
+                    {
+                        "title": "Casting [🛠]",
+                        "content": [
+                            ("h1", "Casting [🛠]"),
+                            ("p", "Vote on an anime, then cast everyone as its characters, yourself included. Each role goes to "
+                                  "whoever most people cast in it. Players: 3 to 25."),
+                            ("h2", "How a round goes"),
+                            ("ul", [
+                                "Six anime are on the screen: three popular, two less so, one obscure. Everyone votes for one on "
+                                "their player page, where each shows its cast. A tie is settled by a spin.",
+                                "The show has a role for every player: its best-known characters, and a wildcard from deeper in "
+                                "the cast (a setting). Everyone secretly puts a different player in each role, themselves included.",
+                                "Players joining before casting begins get a role if there is room. Later arrivals can cast the existing players "
+                                "and earn agreement points.",
+                                "The roles are revealed one at a time, the clearest majority first. Each player plays one role, so "
+                                "someone already cast drops out of the later ones. A tie is a coin flip.",
+                                "The show's theme plays from the pick to the round scores; when it runs out, another of its themes "
+                                "takes over.",
+                                "At the end of the game, the cast list shows every role each player landed, then the final standings.",
+                            ]),
+                            ("h2", "Scoring"),
+                            ("ul", [
+                                "Each role where you picked the player who got it scores.",
+                                "Landing the role you cast yourself in scores too.",
+                            ]),
+                            ("tip", "Casting: cast how the room sees each other, not how you'd like them to be seen."),
+                            ("p", "It uses the playlist's anime with enough characters pictured on AniList for everyone playing."),
                         ],
                     },
                     {
@@ -1137,7 +1272,36 @@ TUTORIAL_CONTENT = [
                             ("h2", "Scoring"),
                             ("ul", [
                                 "The first right guess scores the most, and each later right guess scores less.",
-                                "The artist scores for every two right guesses (rounded up).",
+                                "The artist scores for each quarter of the guessers who get it, rounded up. Late arrivals count only if they guess.",
+                            ]),
+                        ],
+                    },
+                    {
+                        "title": "Getting Warmer [🛠]",
+                        "content": [
+                            ("h1", "Getting Warmer [🛠]"),
+                            ("p", "Each round, one player (the clue giver) secretly chooses an anime and everyone else guesses it. "
+                                  "The only clues compare it with an anime that's already been guessed, like \"It has more comedy than Naruto.\" "
+                                  "Players: 2 or more."),
+                            ("h2", "How a round goes"),
+                            ("ul", [
+                                "The clue giver chooses one of three anime from the playlist: one easy (well known), one medium and one hard (obscure).",
+                                "With Re-roll on, the clue giver can swap all three for new ones once a round. The old ones don't come back.",
+                                "The round starts with a well-known anime on the screen, so there's something to compare with straight away.",
+                                "Everyone else guesses by searching for an anime on the player page, as often as they like. Any season of the right show counts.",
+                                "Each wrong guess goes up on the screen, and the clues can use it.",
+                                "The clue giver makes a clue from one of six random phrases and an anime that's up. They get six new phrases after every clue, "
+                                "and no phrase is used twice in a round.",
+                                "If no phrase fits, New phrases swaps them once the clue giver has gone a while without a clue. Settings sets how long.",
+                                "The game doesn't check whether a clue is true: that's up to the clue giver.",
+                                "The first right guess ends the round. Then the anime, its theme and all the clues.",
+                                "Each round the next player gives the clues, and everyone does once before anyone does twice.",
+                            ]),
+                            ("h2", "Scoring"),
+                            ("ul", [
+                                "The first right guess scores the same whatever the difficulty.",
+                                "The clue giver scores if someone gets it, and more for a harder anime.",
+                                "Whoever had the most guesses used in clues scores too, even if nobody gets it. Each guess counts once, and ties all score.",
                             ]),
                         ],
                     },
@@ -1168,7 +1332,7 @@ TUTORIAL_CONTENT = [
                             ("h2", "How a round goes"),
                             ("ul", [
                                 "Each prompt goes to two players. By default everyone writes one answer. With an odd number of players, "
-                                "the player left over gets a prompt of their own, which anyone who's done can take on as a bonus prompt.",
+                                "the player left over gets a prompt of their own, which anyone who's done or a newcomer can take on as a bonus prompt.",
                                 "Set Prompts each player writes to 2, and everyone writes two answers and every prompt gets two.",
                                 "A review comes with the star rating its writer gives it.",
                                 "Writing has no clock until most writers are done, or it's gone on a while; then the rest get a countdown.",
@@ -1247,7 +1411,7 @@ TUTORIAL_CONTENT = [
                             ("h2", "Scoring"),
                             ("ul", [
                                 "Each word a guesser finds scores.",
-                                "The Clue Giver scores for every two words the guessers find between them (rounded up), so a single word found counts too.",
+                                "The Clue Giver scores for each quarter of possible word matches, rounded up. Late arrivals count only if they pick.",
                             ]),
                         ],
                     },
@@ -1287,6 +1451,7 @@ TUTORIAL_CONTENT = [
                                 "The storyteller picks a card from their hand and gives a clue for it.",
                                 "Everyone else picks a decoy from their hand that fits the clue.",
                                 "All the cards are shown together, and everyone except the storyteller votes for the one they think is the storyteller's.",
+                                "Players who join during voting can vote even if they missed the decoys.",
                                 "The reveal shows the votes on each card, then whose cards they were.",
                                 "The storyteller changes each round.",
                             ]),
@@ -1334,7 +1499,7 @@ TUTORIAL_CONTENT = [
                                 "The picked anime are then revealed one at a time, in random order, each with its theme and who picked it.",
                                 "Each round has a new word, and the oldest row of anime (7, a setting) makes way: "
                                 "those covers flip over to new anime where they stand, and the rest stay put. No anime left on the board has the new word in its title.",
-                                "A round where fewer than two players pick is skipped. Players who join mid-round play from the next one.",
+                                "A round where fewer than two players pick is skipped. Players can join while picks are open.",
                             ]),
                             ("h2", "Scoring"),
                             ("ul", [
@@ -1383,9 +1548,10 @@ TUTORIAL_CONTENT = [
                             ("ul", [
                                 "The witness sees the target on their player page, picks one of three questions about personality, "
                                 "like \"Would they volunteer to be the decoy?\", and answers yes or no.",
-                                "Everyone else then secretly cuts 4 portraits they think are innocent. Two more answers follow, "
-                                "each with a cut of its own (3, then 2), and the witness picks the next question while the others cut.",
-                                "After the fourth answer, everyone names the target from all 12, portraits they cut included.",
+                                "Everyone else secretly keeps the 8 suspects they think best fit the answer. Two more answers follow, "
+                                "with shortlists of 5, then 3, and the witness picks the next question while the others select.",
+                                "After the fourth answer, everyone names the target from the unconfirmed suspects, including portraits they personally cut.",
+                                "New players can join at any open selection or final guess, earning points from that step onward.",
                                 "A portrait everyone has cut steps into the spotlight with its name, anime and theme. After a moment "
                                 "of suspense it's cleared as innocent, or it's the target, and the case is over.",
                                 "Names stay hidden during the case unless the names setting is on: it's a game of first impressions, "
@@ -1396,37 +1562,10 @@ TUTORIAL_CONTENT = [
                             ("ul", [
                                 "Each cut that misses the target scores, until you cut it. A cut only counts if you made all of it.",
                                 "Naming the target scores more.",
-                                "The witness scores for each player who names the target.",
+                                "The witness scores for each quarter of guessers who name the target, rounded up. Late arrivals count only if they make a final guess.",
                             ]),
                             ("tip", "Witness: pick the question that sets your target apart from the faces around them."),
                             ("p", "It uses the playlist's anime characters that have pictures on AniList."),
-                        ],
-                    },
-                    {
-                        "title": "Casting [🛠]",
-                        "content": [
-                            ("h1", "Casting [🛠]"),
-                            ("p", "Vote on an anime, then cast everyone as its characters, yourself included. Each role goes to "
-                                  "whoever most people cast in it. Players: 3 to 25."),
-                            ("h2", "How a round goes"),
-                            ("ul", [
-                                "Six anime are on the screen: three popular, two less so, one obscure. Everyone votes for one on "
-                                "their player page, where each shows its cast. A tie is settled by a spin.",
-                                "The show has a role for every player: its best-known characters, and a wildcard from deeper in "
-                                "the cast (a setting). Everyone secretly puts a different player in each role, themselves included.",
-                                "The roles are revealed one at a time, the clearest majority first. Each player plays one role, so "
-                                "someone already cast drops out of the later ones. A tie is a coin flip.",
-                                "The show's theme plays from the pick to the round scores; when it runs out, another of its themes "
-                                "takes over.",
-                                "At the end of the game, the cast list shows every role each player landed, then the final standings.",
-                            ]),
-                            ("h2", "Scoring"),
-                            ("ul", [
-                                "Each role where you picked the player who got it scores.",
-                                "Landing the role you cast yourself in scores too.",
-                            ]),
-                            ("tip", "Casting: cast how the room sees each other, not how you'd like them to be seen."),
-                            ("p", "It uses the playlist's anime with enough characters pictured on AniList for everyone playing."),
                         ],
                     },
                     {
@@ -2451,9 +2590,8 @@ def show_tutorial_popup(root, *, bg_color, hl_color, root_font,
 
     # ── Sidebar state ─────────────────────────────────────────────────────────
     _all_btns   = []        # list of (button, is_top_level)
-    _nav_pages  = []        # ordered list of (btn, content) for content nodes
+    _nav_pages  = []        # ordered list of (btn, content, expanders) for content nodes
     _nav_index  = [0]
-    _first_node = [None, None]  # [btn, content] of first content node
 
     def _deselect_all():
         for btn, is_top in _all_btns:
@@ -2463,8 +2601,39 @@ def show_tutorial_popup(root, *, bg_color, hl_color, root_font,
                 relief="flat",
             )
 
+    def _update_scrollregion():
+        sidebar_canvas.configure(scrollregion=sidebar_canvas.bbox("all"))
+
+    def _scroll_sidebar_to(btn):
+        """Scroll the sidebar just far enough to show a button."""
+        sidebar_inner.update_idletasks()
+        _update_scrollregion()
+        total = sidebar_inner.winfo_height()
+        view = sidebar_canvas.winfo_height()
+        top = btn.winfo_rooty() - sidebar_inner.winfo_rooty()
+        bottom = top + btn.winfo_height()
+        view_top = sidebar_canvas.canvasy(0)
+        if top < view_top:
+            sidebar_canvas.yview_moveto(top / total)
+        elif bottom > view_top + view:
+            sidebar_canvas.yview_moveto((bottom - view) / total)
+
+    def _go_to_page(idx):
+        """Show a page, with the sections it's in (and its own subpages) expanded."""
+        idx = max(0, min(idx, len(_nav_pages) - 1))
+        _nav_index[0] = idx
+        btn, content, expanders = _nav_pages[idx]
+        for set_collapsed in expanders:
+            set_collapsed(False)
+        _deselect_all()
+        btn.config(bg=_SEL_BG, fg="white")
+        _render_content(content)
+        _scroll_sidebar_to(btn)
+        prev_btn.config(state=tk.NORMAL if idx > 0 else tk.DISABLED)
+        next_btn.config(state=tk.NORMAL if idx < len(_nav_pages) - 1 else tk.DISABLED)
+
     # ── Recursive tree builder ─────────────────────────────────────────────────
-    def _build_tree(parent, nodes, level=0):
+    def _build_tree(parent, nodes, level=0, expanders=()):
         indent = "  " * (level + 1)
         for node in nodes:
             title   = node.get("title", "")
@@ -2498,44 +2667,40 @@ def show_tutorial_popup(root, *, bg_color, hl_color, root_font,
             btn.pack(fill="x")
             _all_btns.append((btn, is_top))
 
-            if content:
-                _nav_pages.append((btn, content))
-                if _first_node[0] is None:
-                    _first_node[0] = btn
-                    _first_node[1] = content
-
+            page = None
+            own_expanders = expanders
             if subs:
                 children_frame = tk.Frame(wrapper, bg=_SIDEBAR_BG)
                 _col = [True]  # True = collapsed
 
-                _build_tree(children_frame, subs, level + 1)
-
-                def _make_label(ic, t, ind, collapsed):
-                    arr = "▶ " if collapsed else "▼ "
-                    return (f"{ind}{arr}{ic}  {t}") if ic else (f"{ind}{arr}{t}")
-
-                def _click(b=btn, c=content, cf=children_frame, col=_col,
-                           ic=icon, t=title, ind=indent):
-                    if c:
-                        _deselect_all()
-                        b.config(bg=_SEL_BG, fg="white")
-                        _render_content(c)
-                    col[0] = not col[0]
-                    b.config(text=_make_label(ic, t, ind, col[0]))
-                    if col[0]:
+                def _set_collapsed(collapsed, b=btn, cf=children_frame, col=_col, lbl=label):
+                    col[0] = collapsed
+                    b.config(text=lbl if collapsed else lbl.replace("▶", "▼", 1))
+                    if collapsed:
                         cf.pack_forget()
                     else:
                         cf.pack(fill="x")
-                    b.after(0, lambda: sidebar_canvas.configure(
-                        scrollregion=sidebar_canvas.bbox("all")))
+                    b.after_idle(_update_scrollregion)
+
+                own_expanders = (*expanders, _set_collapsed)
+
+            if content:
+                page = len(_nav_pages)
+                _nav_pages.append((btn, content, own_expanders))
+
+            if subs:
+                _build_tree(children_frame, subs, level + 1, own_expanders)
+
+                def _click(p=page, col=_col, set_collapsed=_set_collapsed):
+                    # Clicking opens the section; clicking the page you're already on folds it.
+                    if p is None or (p == _nav_index[0] and not col[0]):
+                        set_collapsed(not col[0])
+                    else:
+                        _go_to_page(p)
 
                 btn.config(command=_click)
             elif content:
-                def _click(b=btn, c=content):
-                    _deselect_all()
-                    b.config(bg=_SEL_BG, fg="white")
-                    _render_content(c)
-                btn.config(command=_click)
+                btn.config(command=lambda p=page: _go_to_page(p))
 
             btn.bind("<Enter>",
                 lambda e, b=btn: b.config(bg=_HOVER_BG) if b.cget("bg") != _SEL_BG else None)
@@ -2546,12 +2711,6 @@ def show_tutorial_popup(root, *, bg_color, hl_color, root_font,
     _build_tree(sidebar_inner, TUTORIAL_CONTENT)
     sidebar_inner.update_idletasks()
     sidebar_canvas.configure(scrollregion=sidebar_canvas.bbox("all"))
-
-    # Select first content node
-    if _first_node[0] is not None:
-        _first_node[0].config(bg=_SEL_BG, fg="white")
-        _render_content(_first_node[1])
-        _nav_index[0] = 0
 
     # ── Bottom bar ────────────────────────────────────────────────────────────
     bottom_bar = tk.Frame(_tutorial_window, bg="gray18", pady=scl(7, 'UI'))
@@ -2576,16 +2735,6 @@ def show_tutorial_popup(root, *, bg_color, hl_color, root_font,
     _nav_center = tk.Frame(bottom_bar, bg="gray18")
     _nav_center.pack(side="left", fill="x", expand=True)
 
-    def _go_to_page(idx):
-        idx = max(0, min(idx, len(_nav_pages) - 1))
-        _nav_index[0] = idx
-        btn, content = _nav_pages[idx]
-        _deselect_all()
-        btn.config(bg=_SEL_BG, fg="white")
-        _render_content(content)
-        prev_btn.config(state=tk.NORMAL if idx > 0 else tk.DISABLED)
-        next_btn.config(state=tk.NORMAL if idx < len(_nav_pages) - 1 else tk.DISABLED)
-
     prev_btn = tk.Button(
         _nav_center, text="◀  Previous Page", command=lambda: _go_to_page(_nav_index[0] - 1),
         bg="black", fg="white", font=root_font,
@@ -2603,4 +2752,5 @@ def show_tutorial_popup(root, *, bg_color, hl_color, root_font,
     )
     next_btn.pack(side="left", expand=True)
 
-    next_btn.config(state=tk.NORMAL if len(_nav_pages) > 1 else tk.DISABLED)
+    # Open on the first page, with its section expanded
+    _go_to_page(0)

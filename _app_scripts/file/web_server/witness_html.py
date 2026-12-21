@@ -28,6 +28,7 @@ HTML = r"""
   #witness .wn-answers button:disabled { cursor: default; opacity: .5 }
   #witness .wn-file { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px }
   #witness .wn-file li { display: flex; gap: 8px; align-items: baseline; line-height: 1.35 }
+  #witness .wn-file li:last-child { color: #fff; font-weight: 600 }
   #witness .wn-file b { flex: none; min-width: 1.2em; color: #999 }
   #witness .wn-answer { flex: none; padding: 1px 8px; border-radius: 5px; font-size: .85em; font-weight: 800 }
   #witness .wn-answer[data-answer="yes"] { background: #3cc85a; color: #000 }
@@ -147,14 +148,18 @@ HTML = r"""
            ', secretly knows which is the ', bold('target'), '.'),
       item('The witness picks ', bold(view.questions + ' questions'), ' about personality, one at a time, and answers ',
            bold('yes or no'), '.'),
-      item('After each of the first ' + view.cuts.length + ' answers, everyone else secretly ', bold('cuts'), ' ',
-           list(view.cuts), ' portraits they think are innocent. Then ', bold('name the target'),
-           ', including portraits you cut yourself unless confirmed innocent.'),
-      item('A portrait ', bold('everyone'), ' has cut steps into the spotlight. If it’s the target, the case is over.'));
+      item('After each of the first ' + view.cuts.length + ' answers, secretly ', bold('select the suspects to keep'), ': ',
+           list(view.cuts.map((_, index) => 12 - view.cuts.slice(0, index + 1).reduce((sum, count) => sum + count, 0))),
+           '. Unselected suspects are ruled out. An unfinished selection keeps your previous shortlist.'),
+      item('For example, if the witness says YES to keeping a secret, select characters who seem trustworthy.'),
+      item('A portrait ', bold('everyone'), ' rules out is checked. If it’s the target, the case ends early.'),
+      item('After the last answer, ', bold('name the target'), ' from the unconfirmed suspects. You can reconsider your own earlier exclusions.'));
     panel.querySelector('.wn-scoring').replaceChildren(
-      item(bold('Each cut that misses the target:'), ' +' + pointsText(scoring.safe) + ', until you cut it.'),
+      item(bold('Keep the target:'), ' +' + pointsText(scoring.safe) + ' for each completed selection while the target stays in your shortlist (up to '
+        + pointsText(view.cuts.length * scoring.safe) + ').'),
       item(bold('Naming the target:'), ' +' + pointsText(scoring.named) + '.'),
-      item(bold('The witness:'), ' +' + pointsText(scoring.witness) + ' for each player who names the target.'));
+      item(bold('The witness:'), ' Points depend on the share of guessers who name the target. Late arrivals count only if they make a final guess.'),
+      item(scoring.share_tiers + ' points.'));
   }
 
   // ── the witness's secret and questions ──
@@ -257,16 +262,16 @@ HTML = r"""
     const full = view.can_cut && picks.length >= need;
     const reveal = view.reveal;
     const spotlight = view.spotlight;
-    const heading = view.can_cut ? 'Cut ' + need + ' you think are innocent · ' + picks.length + '/' + need
+    const heading = view.can_cut ? 'Keep ' + need + ' likely suspects · ' + picks.length + '/' + need + ' selected'
       : view.can_guess ? 'Tap the one you think did it' : view.role === 'witness' ? 'The lineup · your target is marked' : 'The lineup';
     setText(lineupShelf.querySelector('h3'), heading);
     setText(lock, view.locked ? 'Locked in · change a pick to unlock'
-      : view.can_cut ? (picks.length < need ? 'Pick ' + (need - picks.length) + ' more' : 'Lock in these ' + need)
+      : view.can_cut ? (picks.length < need ? 'Select ' + (need - picks.length) + ' more to keep' : 'Keep these ' + need + ' suspects')
       : picks.length ? 'Lock in your guess' : 'Pick the target');
     lock.dataset.locked = Boolean(view.locked);
     lock.disabled = !socket.connected || view.locked || picks.length !== (view.can_cut ? need : 1);
     const secretPlace = view.secret ? view.secret.place : null;
-    const key = JSON.stringify([portraits, picks, view.own_cuts, view.can_cut, view.can_guess, full, secretPlace, reveal, view.own_guess,
+    const key = JSON.stringify([portraits, picks, view.own_cuts, view.keep_options, view.can_cut, view.can_guess, full, secretPlace, reveal, view.own_guess,
       spotlight, view.revealing_guesses, socket.connected]);
     if (grid.dataset.key === key) return;
     grid.dataset.key = key;
@@ -282,11 +287,12 @@ HTML = r"""
       const art = document.createElement('button');
       art.type = 'button';
       art.className = 'wn-art';
-      const blocked = (view.can_cut && (cutIn !== undefined || (full && !picked))) || (view.can_guess && portrait.cleared);
+      const eligible = !view.can_cut || view.keep_options.includes(place);
+      const blocked = (view.can_cut && (!eligible || (full && !picked))) || (view.can_guess && portrait.cleared);
       art.disabled = !socket.connected || (tapping && blocked);
       if (tapping) {
         art.setAttribute('aria-pressed', picked);
-        art.setAttribute('aria-label', (picked ? 'Drop ' : view.can_cut ? 'Cut ' : 'Name ') + portrait.title);
+        art.setAttribute('aria-label', (picked ? 'Deselect ' : view.can_cut ? 'Keep ' : 'Name ') + portrait.title);
         art.onclick = () => Party.send({ choice: String(place) });
       } else {
         art.setAttribute('aria-label', 'View ' + portrait.title);
@@ -296,7 +302,7 @@ HTML = r"""
       box.dataset.cut = cutIn !== undefined && !target && !view.can_guess && !view.revealing_guesses;
       box.dataset.cleared = innocent;
       box.dataset.spotlight = spotlit && view.phase !== 'return';
-      box.dataset.full = Boolean(full && !picked && cutIn === undefined);
+      box.dataset.full = Boolean(full && eligible && !picked);
       box.dataset.target = target;
       box.dataset.guess = reveal != null && view.own_guess === place;
       const image = Object.assign(document.createElement('img'), { src: portrait.cover, alt: portrait.title, loading: 'lazy' });
@@ -305,9 +311,9 @@ HTML = r"""
       box.append(art, Party.zoomButton(portrait));
       let mark = null;
       if (target) mark = ['target', 'Target'];
-      else if (innocent) mark = ['innocent', 'Innocent'];
-      else if (picked) mark = [view.can_guess ? 'guess' : 'pick', view.can_guess ? 'Guess' : 'Cut ' + (picks.indexOf(place) + 1)];
-      else if (cutIn !== undefined) mark = ['cut', 'Cut in ' + cutIn];
+      else if (innocent) mark = ['innocent', 'Confirmed innocent'];
+      else if (picked) mark = [view.can_guess ? 'guess' : 'pick', view.can_guess ? 'Guess' : 'Keep'];
+      else if (cutIn !== undefined) mark = ['cut', view.can_guess ? 'You ruled out' : 'Ruled out · ' + cutIn];
       if (mark) {
         const label = Object.assign(document.createElement('div'), { className: 'wn-mark', textContent: mark[1] });
         label.dataset.kind = mark[0];
@@ -324,19 +330,19 @@ HTML = r"""
     const reveal = view.reveal;
     result.hidden = !(reveal && ['reveal', 'lineup_reveal'].includes(view.phase));
     if (result.hidden) return;
-    const key = JSON.stringify([reveal, view.own_points, view.role, view.own_cuts, view.awards, view.colors]);
+    const key = JSON.stringify([reveal, view.own_points, view.role, view.own_cuts, view.own_safe_cuts, view.own_guess, view.awards, view.colors]);
     if (result.dataset.key === key) return;
     result.dataset.key = key;
     const parts = ['The target was ', bold(reveal.name), ' (' + reveal.anime + '). '];
-    if (reveal.caught) parts.push('Everyone cut them, so the case ended early. ');
+    if (reveal.caught) parts.push('Everyone ruled them out, so the case ended early. ');
     if (view.role === 'guesser') {
       const cutIn = (view.own_cuts || []).findIndex(places => places.includes(reveal.place));
-      if (cutIn >= 0) parts.push('You cut them in cut ' + (cutIn + 1) + '. ');
-      parts.push(view.own_guess === reveal.place ? 'You named them!' : reveal.caught ? '' : 'You didn’t name them.');
+      if (cutIn >= 0) parts.push('You ruled them out after question ' + (cutIn + 1) + '. ');
+      parts.push('Kept the target for ' + view.own_safe_cuts + ' completed selections (+' + pointsText(view.own_safe_cuts * view.scoring.safe) + '). ');
+      parts.push(view.own_guess === reveal.place ? 'Correct final guess (+' + pointsText(view.scoring.named) + ')!' : reveal.caught ? '' : 'Your final guess was incorrect or missing.');
     } else if (view.role === 'witness' && !reveal.caught) {
       const names = reveal.named_by;
-      parts.push(!names.length ? 'Nobody named them.'
-        : 'Named by ' + (names.length === 1 ? names[0] : names.slice(0, -1).join(', ') + ' and ' + names.at(-1)) + '.');
+      parts.push(names.length + ' of ' + reveal.guessers + ' guessers named the target (+' + pointsText(view.own_points || 0) + ' for you).');
     }
     if ((view.awards || []).length) {
       parts.push(document.createElement('br'), ...view.awards.map(award => chip(award.name, award.name + ' +' + award.points)));
@@ -350,7 +356,7 @@ HTML = r"""
     const witness = view.role === 'witness';
     const titles = { lobby: 'Get ready', waiting: 'Next case', ask: witness ? 'Pick a question' : 'The witness is choosing',
       question: 'Question ' + view.asked.length + ' of ' + view.questions,
-      cut: witness ? 'They’re cutting' : 'Cut ' + view.need, spotlight: view.revealing_guesses ? 'Revealing a guess' : 'Everyone cut…',
+      cut: witness ? 'They’re narrowing their lists' : 'Select suspects to keep', spotlight: view.revealing_guesses ? 'Revealing a guess' : 'Everyone ruled out…',
       verdict: view.spotlight?.verdict === 'innocent' ? 'Innocent' : 'The target!', return: 'Innocent',
       guess: witness ? 'They’re naming the target' : 'Who did it?', reveal: 'The target', lineup_reveal: 'Case closed', recap: 'Round scores',
       finished: 'Final standings' };
@@ -358,7 +364,7 @@ HTML = r"""
     const missing = view.min_players - view.active_players;
     const needMore = missing > 0 ? 'Waiting for ' + missing + ' more player' + (missing > 1 ? 's' : '') + '.' : '';
     const ready = view.ready + '/' + view.guessing + ' locked in.';
-    const late = view.joined_late ? 'You’ll be dealt in next case. ' : '';
+    const late = view.joined_late ? 'You can join at the next open decision. ' : '';
     const spot = view.spotlight;
     const suspect = spot ? 'Suspect ' + spot.letter + ' · ' + spot.name + '. ' : '';
     const named = spot?.named_by || [];
@@ -371,13 +377,13 @@ HTML = r"""
         : (view.witness || 'The witness') + ' is choosing a question…'),
       question: (view.asked.at(-1)?.answer ? 'The witness has answered.' : 'The witness ran out of time.') + ' The next selection begins shortly.',
       cut: late + (witness
-        ? (view.pending ? 'Your next answer is ready; you can change it. ' : 'Choose your next question while they cut. ') + ready
-        : view.can_cut ? 'Tap a portrait to cut it, again to keep it. You can change your cuts until time’s up, even after locking in. ' + ready : ready),
-      spotlight: suspect + (view.revealing_guesses ? (named.length ? guessDetails + ' Is it the target?' : 'One last suspect steps forward.')
-        : 'Everyone cut this one. Is it the target?'),
-      verdict: suspect + (view.revealing_guesses ? guessDetails : 'Everyone cut this one.'),
-      return: suspect + (view.revealing_guesses ? guessDetails : 'Everyone cut this one.'),
-      guess: late + (witness ? ready : 'Name any suspect still in play, including one you cut yourself. Confirmed innocents are out. ' + ready),
+        ? (view.pending ? 'Your next answer is ready; you can change it. ' : 'Choose your next question while they select. ') + ready
+        : view.can_cut ? 'Tap the characters that best fit the answer. Select your full shortlist before time runs out. You can revise it after locking in. ' + ready : ready),
+      spotlight: (view.joined_late && !view.revealing_guesses ? late : '') + suspect + (view.revealing_guesses ? (named.length ? guessDetails + ' Is it the target?' : 'One last suspect steps forward.')
+        : 'Everyone ruled this one out. Is it the target?'),
+      verdict: suspect + (view.revealing_guesses ? guessDetails : 'Everyone ruled this one out.'),
+      return: suspect + (view.revealing_guesses ? guessDetails : 'Everyone ruled this one out.'),
+      guess: late + (witness ? ready : 'Name any unconfirmed suspect. You can reconsider your own earlier exclusions. ' + ready),
       reveal: '', recap: 'Round ' + view.round, finished: '',
     }[view.phase] || '';
     setText(panel.querySelector('.pp-info'), info);

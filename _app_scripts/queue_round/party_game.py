@@ -12,6 +12,7 @@ from uuid import uuid4
 
 
 ALL_IN_SECONDS = 3      # grace period once everyone has acted
+DROP_IN_SECONDS = 8     # one short chance to act if an all-in clock was already closing
 START_SECONDS = 5       # the countdown once the host starts the game
 RECAP_SECONDS = 8       # round scores, with time for the standings to settle
 MIN_LEFT = 5            # a clock shortened by a settings change mid-phase still leaves this long
@@ -32,6 +33,17 @@ def token_step(count):
 def token_flight(count):
     """Seconds until the last of count vote tokens lands."""
     return TOKEN_WAIT + (count - 1) * token_step(count) + TOKEN_MOVE_TIME if count > 0 else 0.0
+
+
+def quarter_points(successes, total, points):
+    """Award points for each quarter of the possible successes, rounding up."""
+    return ((4 * successes + total - 1) // total) * points if total else 0
+
+
+def quarter_points_text(points):
+    """The four scoring bands, shared by the rules on the TV and player pages."""
+    return (f"None: 0 · Up to 25%: +{points} · Over 25% to 50%: +{2 * points} · "
+            f"Over 50% to 75%: +{3 * points} · Over 75%: +{4 * points}")
 
 
 def words_of(text):
@@ -84,6 +96,9 @@ class PartyGame:
     ROUND_NOUN = "round"        # what one round is called when the lobby says how the game ends
     TURN_ROLE = None            # (phase, player attribute, role label) for a role the host can hand off
     ACTION_PHASES = ()          # phases whose clock waits on the players: the host can add time to them
+    SHUFFLE_SEATS = True        # a game with a TURN_ROLE deals the seats in a new order when it starts
+    DROP_IN_PHASES = ()         # phases where a fixed round roster can admit more players
+    DROP_IN_ACTION_PHASES = ()  # phases where an arrival may need time after an all-in countdown
 
     def __init__(self, settings, *, rng=None):
         self.id = uuid4().hex
@@ -93,6 +108,8 @@ class PartyGame:
         self.connected = set()
         self.sitting_out = set()    # seated players out of the turns, by choice or the host's; seat and score kept
         self.rotation = []
+        self.late_round_players = set()
+        self.drop_in_grace_used = False
         self._scheduled_turn_player = None   # the rotation's choice, even if the host hands off this turn
         self.turn = 0               # every turn dealt, skipped ones too: players' actions name it
         self.role_revision = 0      # distinguishes submissions before and after a handoff within the same phase
@@ -193,6 +210,8 @@ class PartyGame:
             self.skip_note = ""     # the next round is under way
         self.floor = None
         self._set_timer(now, duration, setting)
+        self.drop_in_grace_used = False
+        self._admit_round_players(now)
         self._touch()
 
     def _set_timer(self, now, duration=None, setting=None):
@@ -278,6 +297,7 @@ class PartyGame:
 
     def synchronize_players(self, players, now):
         """Keep seats for the game and seat newly connected players."""
+        previous = self._active()
         changed = self.connected != set(players)
         self.connected = set(players)
         for key, name in players.items():
@@ -292,7 +312,7 @@ class PartyGame:
                 changed = True
         if changed:
             self._touch()
-        self._follow_players(now)
+        self._follow_players(now, self._active() - previous)
 
     def sit_out(self, key, out, now):
         """Take a seated player out of the turns, or deal them back in. Seat and score are kept,
@@ -305,16 +325,54 @@ class PartyGame:
             self.sitting_out.discard(key)
         self._touch()
         if not (out and self._on_sit_out(key, now)):
-            self._follow_players(now)
+            self._follow_players(now, {key} if not out and key in self._active() else ())
         return True
 
-    def _follow_players(self, now):
+    def _deal_round_players(self, eligible):
+        self.round_players = [key for key in self.rotation if key in eligible]
+        self.late_round_players.clear()
+
+    def _scoring_players(self, players, answered):
+        """Keep the original participants, but count late arrivals only if they answered."""
+        return [key for key in players if key not in self.late_round_players or key in answered]
+
+    def _admit_round_players(self, now):
+        """Add active seats to an open round, keeping already-dealt roles and inputs intact."""
+        if self.phase not in self.DROP_IN_PHASES or self.remaining(now) == 0:
+            return []
+        active = self._active()
+        arrivals = [key for key in self.rotation if key in active and key not in self.round_players]
+        if arrivals:
+            self.round_players.extend(arrivals)
+            self.late_round_players.update(arrivals)
+            self._touch()
+        return arrivals
+
+    def _restore_drop_in_time(self, now):
+        """Give an arrival a little time after an early close, once per phase and within its original clock."""
+        if (self.drop_in_grace_used or self.deadline is None or self.clock_end is None
+                or self.deadline >= self.clock_end or self.remaining(now) == 0):
+            return
+        end = min(self.clock_end, self._clock(now) + DROP_IN_SECONDS)
+        if end > self.deadline:
+            self.deadline = end
+            self.drop_in_grace_used = True
+            self._touch()
+
+    def _follow_players(self, now, arrivals=()):
         """React to players arriving, leaving, or sitting out."""
         if self.phase == "lobby":
             self._arm_lobby(now)
         elif self.phase == "waiting" and not self.paused:
             self._start_turn(now)
         else:
+            admitted = self._admit_round_players(now)
+            if self.phase in self.DROP_IN_ACTION_PHASES:
+                newcomers = set(arrivals).union(admitted)
+                if self.DROP_IN_PHASES:
+                    newcomers.intersection_update(self.round_players)
+                if newcomers:
+                    self._restore_drop_in_time(now)
             self._hurry(now)
 
     def _arm_lobby(self, now):
@@ -330,6 +388,10 @@ class PartyGame:
         if self.deadline is None:
             self._set_phase("lobby", now, START_SECONDS)
             return False
+        if self.TURN_ROLE and self.SHUFFLE_SEATS:
+            # A role that goes round the table starts with someone different each game, in a new order: not
+            # always the first to join, and not the same last joiners missing out when a game ends mid-lap.
+            self.rng.shuffle(self.rotation)
         return True
 
     def _mark_played(self, keys):

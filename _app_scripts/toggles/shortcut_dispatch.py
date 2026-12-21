@@ -358,11 +358,25 @@ mouse_listener = None
 
 
 def start_listeners():
+    """Start the global input hooks and their dispatching. Called once at startup from guess_the_anime.py."""
+    start_hooks()
+    state.widgets.root.after(16, _dispatch_input)
+
+
+def stop_hooks():
+    """Take the global hooks out for a while, so the app can't hold up the PC's input. Shortcuts don't work meanwhile."""
+    global keyboard_listener, mouse_listener
+    for listener in (keyboard_listener, mouse_listener):
+        if listener is not None:
+            listener.stop()
+    keyboard_listener = mouse_listener = None
+
+
+def start_hooks():
     """Create and start the global pynput keyboard + mouse listeners.
 
-    Called once at startup from guess_the_anime.py. The listeners run in their
-    own threads and dispatch to the on_press/on_release/on_mouse_* handlers in
-    this module.
+    The listeners run in their own threads and dispatch to the
+    on_press/on_release/on_mouse_* handlers in this module.
     """
     global keyboard_listener, mouse_listener
     keyboard_listener = keyboard.Listener(
@@ -374,4 +388,3 @@ def start_listeners():
         on_click=lambda x, y, button, pressed: _queue_input(on_mouse_click, x, y, button, pressed),
         on_move=_queue_mouse_move)
     mouse_listener.start()
-    state.widgets.root.after(16, _dispatch_input)

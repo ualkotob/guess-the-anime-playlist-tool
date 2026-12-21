@@ -12,6 +12,7 @@ from _app_scripts.queue_round import party_history, party_session
 from _app_scripts.queue_round.bidding_war_game import TITLE, Card, Game, Settings
 from _app_scripts.queue_round.bidding_war_goals import goals_of
 from _app_scripts.queue_round.bidding_war_stage import Stage
+from _app_scripts.queue_round.party_game import end_text
 from _app_scripts.queue_round.party_session import CLIP_SPAN, PartyMode, PartySession, clip_sources, log_entry
 from _app_scripts.queue_round.plot_points import _franchises
 
@@ -26,8 +27,10 @@ def _points(value):
 def _coming_up():
     settings = MODE.settings
     return ("Anime from the playlist go up for auction, one at a time. Everyone has two secret goals, AniList\n"
-            f"tags or genres, and {settings.credits} credits for the whole game. Buy the anime that carry your goals.\n\n"
-            f"Each goal: {_goal_points(settings)} · both on one anime: {_points(settings.easy + settings.hard)}")
+            f"tags or genres, and {settings.credits} credits per auction. Buy the anime that carry your goals.\n\n"
+            f"Each goal: {_goal_points(settings)} · both on one anime: {_points(settings.easy + settings.hard)}"
+            + (f"\nMost credits left: +{_points(settings.savings)} (ties all score)" if settings.savings else "")
+            + "\n\n" + end_text(settings.rounds, 0, "auction").replace("**", ""))
 
 
 def _goal_points(settings):
@@ -59,7 +62,8 @@ class Session(PartySession):
     LOG_PHASES = ("sold",)
     HISTORY = "bidding_war"     # the anime auctioned: the next game on this playlist starts fresh
     FINAL_SECONDS = 15          # the final standings reveal everyone's goals: time to take them in
-    logged_goals = False
+    logged_auction = 0
+    AUCTION_SETTINGS = ("credits", "lots", "easy", "hard", "savings")
 
     def _info_card(self, view):
         return view.get("playing") if view["phase"] == "sold" else None
@@ -87,24 +91,32 @@ class Session(PartySession):
 
     def _log_session(self):
         game = self.game
-        if game.phase == "finished" and game.goals and not self.logged_goals:
-            self.logged_goals = True
-            log_entry({"type": "bidding_war_goals", "players": game.goals_record()})
+        if game.phase in ("recap", "finished") and game.auction_settled and game.auction_index > self.logged_auction:
+            self.logged_auction = game.auction_index
+            log_entry({"type": "bidding_war_goals", "auction": game.auction_index, "players": game.goals_record()})
         super()._log_session()
+
+    def _setting_field(self, name):
+        field = super()._setting_field(name)
+        if name in self.AUCTION_SETTINGS and self.game.phase in (*self.game.ROUND_PHASES, "recap"):
+            field["next_auction"] = True
+        return field
 
 
 POINTS = "Points:"
 MODE = PartyMode(
-    key="bidding_war", title=TITLE, settings=Settings, version=1, old_defaults={},
-    labels={"credits": "Credits each player has for the whole game",
-            "lots": "Anime auctioned (0: twice the players, at least 12)",
+    key="bidding_war", title=TITLE, settings=Settings, version=2, old_defaults={"credits": {1: 12}},
+    labels={"rounds": "Auctions per game (0 for no limit)",
+            "credits": "Credits each player has per auction",
+            "lots": "Anime per auction (0: twice the players, at least 12)",
             "open": "Seconds for a lot's first bid",
             "counter": "Seconds after each bid for someone to raise it",
             "sold": "Show each sale, with its theme (seconds)",
             "easy": f"{POINTS} a lot with your easy-to-spot goal",
-            "hard": f"{POINTS} a lot with your hard-to-spot goal"},
-    limits={"credits": (3, 30), "lots": (0, 40), "open": (5, 120), "counter": (3, 60), "sold": (2, 20),
-            "easy": (0, 10), "hard": (0, 10)},
+            "hard": f"{POINTS} a lot with your hard-to-spot goal",
+            "savings": f"{POINTS} for the most credits left at the end (ties all score, 0 credits earns nothing)"},
+    limits={"rounds": (0, 999), "credits": (3, 30), "lots": (0, 40), "open": (5, 120), "counter": (3, 60), "sold": (2, 20),
+            "easy": (0, 10), "hard": (0, 10), "savings": (0, 10)},
     build_deck=_build_deck, deck_args=lambda: (party_session.difficulty_ranges(),),
     minimum=lambda settings: 2 * max(12, settings.lots),
     requirement="anime with cover art and AniList tags (one per franchise)",
@@ -112,8 +124,7 @@ MODE = PartyMode(
     make_game=lambda cards, settings: Game(cards, settings,
                                            past=party_history.recent(state.metadata.playlist, Session.HISTORY)),
     session=Session, coming_up=_coming_up, banner=BANNER,
-    lobby_settings=("lots", "credits"),
-    next_game=("credits", "lots", "easy", "hard"),      # dealt with at the start
+    lobby_settings=("rounds", "lots", "credits"),
 )
 SETTINGS_VERSION = MODE.version
 

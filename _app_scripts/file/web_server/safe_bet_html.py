@@ -352,7 +352,9 @@ HTML = r"""
       li.append(nameChip, detail);
       return li;
     };
-    list.append(row(view.namer || 'The namer', 'named ' + view.count, view.namer_points));
+    const bets = view.bettors.filter(bettor => bettor.bet !== null);
+    const beaten = bets.filter(bettor => bettor.bet < view.count).length;
+    list.append(row(view.namer || 'The namer', 'beat ' + beaten + ' of ' + bets.length + ' bets', view.namer_points));
     [...view.bettors].sort((a, b) => (a.bet ?? 1000) - (b.bet ?? 1000)).forEach(bettor => {
       const off = bettor.bet === null ? 0 : Math.abs(bettor.bet - view.count);
       const note = view.scoring.not_over ? (bettor.bet > view.count ? ' (over)' : '') : off ? ' (' + off + ' off)' : '';
@@ -387,12 +389,15 @@ HTML = r"""
       item('Everyone else ', bold('bets'), ' how many they’ll name. Bets stay secret until the end of the turn, and you can change yours until betting ends.'),
       item('The namer finds each anime by searching for it. Any season or spin-off of a show that fits counts, once per show. The category’s own words don’t find anime on their own.'),
       item('After a ', bold('3, 2, 1'), ' countdown, the namer has ', bold(view.answer_seconds + ' seconds'), ' for each answer: every right one starts the clock again. The ', bold('first wrong answer'), ' ends the turn, and so does the clock running out, or ', bold('naming more than every bet'), '.'),
-      item('The namer changes every round, round the table. If you join mid-game, you’re in from the next turn.'));
+      item('The namer changes every round, round the table. Join any time before betting closes.'));
     panel.querySelector('.sb-scoring').replaceChildren(
       scoring.not_over
         ? item(bold('Closest bet without going over:'), ' +' + pointsText(scoring.closest) + ' (ties all score), +' + pointsText(scoring.exact) + ' more if it’s exact. A bet over the count scores nothing.')
         : item(bold('Closest bet, over or under:'), ' +' + pointsText(scoring.closest) + ' (ties all score), +' + pointsText(scoring.exact) + ' more if it’s exact.'),
-      item(bold('Namer:'), ' +' + pointsText(scoring.beat) + ' for every bet under their count.'));
+      item(bold('Namer:'), ' Points depend on the share of submitted bets they exceed.'),
+      item(scoring.share_tiers + ' points.'),
+      item(bold('Beat every bet:'), ' +' + pointsText(scoring.perfect) + ' extra ('
+        + pointsText(4 * scoring.beat + scoring.perfect) + ' total).'));
   }
 
   function infoText() {

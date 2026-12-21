@@ -31,6 +31,7 @@ RULES = (    # **text** is drawn bold
     "No need to know the anime: a clue about the cover works too.",
     "Everyone else **plays an anime** from their hand that fits the clue.",
     "Then everyone **votes** for the storyteller’s anime.",
+    "New arrivals can join the vote even if they missed the decoys.",
     "You can swap the anime you played, or change your vote, until time’s up.",
 )
 SCORING = (

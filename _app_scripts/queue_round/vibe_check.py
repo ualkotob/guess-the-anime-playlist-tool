@@ -74,7 +74,7 @@ class Session(PartySession):
 
 POINTS = "Points:"
 MODE = PartyMode(
-    key="vibe_check", title=TITLE, settings=Settings, version=2, old_defaults={"reveal": {1: 5}},
+    key="vibe_check", title=TITLE, settings=Settings, version=2, old_defaults={"reveal": {1: 5}}, retired=True,
     labels={"pick": "Pick the anime (seconds)",
             "most": "The most anime a player can pick",
             "size": "Anime on the board",

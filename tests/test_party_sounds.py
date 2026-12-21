@@ -109,7 +109,7 @@ def test_each_raise_on_a_lot_hits_a_step_higher():
 
 @pytest.mark.parametrize("game", ["safe_bet", "majority", "whod_win", "fake_title", "timeline", "higher_lower",
                                   "imposter", "storyteller", "hot_takes", "fan_art", "plot_points", "vibe_check",
-                                  "bidding_war", "witness", "casting"])
+                                  "bidding_war", "witness", "casting", "cash_out", "getting_warmer"])
 def test_each_board_makes_its_own_effects_ahead(game):
     import importlib
     from _app_scripts.queue_round.party_sounds import NAMES
@@ -386,6 +386,34 @@ def test_plot_points_anime_turns_up_then_the_answer_says_how_the_picks_did(monke
     assert names(played) == ["card_up", sound]
 
 
+@pytest.mark.parametrize("solved", [True, False])
+def test_getting_warmer_marks_each_clue_then_who_got_it_and_the_answer(monkeypatch, solved):
+    """Each clue as it goes up, guesses quiet; a right guess rings, then the chord as the secret card turns over, or
+    the "aww" there if nobody got it. The board repainting never plays one again."""
+    import test_getting_warmer_game as T
+    from _app_scripts.queue_round.getting_warmer_stage import Stage
+
+    game, _names = T.make_game(players=3)
+    stage, played, clock = make_board(monkeypatch, Stage)
+    now = pump(stage, clock, game, .5, .5)
+    T.pick(game, "frieren", now=now)
+    now = pump(stage, clock, game, now, 1)
+    assert T.guess(game, "seat1", "kon", now)
+    now = pump(stage, clock, game, now, 1)
+    assert names(played) == ["clue"]
+    for name in ("kon", T.STARTER):
+        assert T.clue(game, name, now)
+        now = pump(stage, clock, game, now, 1.5)
+    if solved:
+        assert T.guess(game, "seat2", "frieren", now)
+    else:
+        game.advance(now)
+    now = pump(stage, clock, game, now, 2)
+    stage.paint_key = None                         # a repaint of the same moment
+    pump(stage, clock, game, now, 2)
+    assert names(played) == ["clue", "clue", "clue"] + (["got_it_1", "tada"] if solved else ["nobody"])
+
+
 def test_vibe_check_board_turns_up_then_each_cover_says_how_its_picks_did(monkeypatch):
     """The board turning up as the picking starts; then each picked cover in turn: the bells for a match, the bright
     chord when everyone picked it, the "aww" for a lone pick. The board repainting never plays one again."""
@@ -503,3 +531,30 @@ def test_casting_show_chord_then_each_role_rises_and_is_stamped_then_applause(mo
              for step in steps]
     assert any(step["method"] in ("flip", "draw") for step in steps) == tied
     assert names(played) == (["accuse"] if tied else []) + ["tada"] + sum(rolls, []) + ["win"]
+
+
+def test_cash_out_each_anime_turns_up_counts_down_then_pays_strikes_cashes_out_or_busts(monkeypatch):
+    """Each anime pops up, the last three seconds to choose tick down, then the verdict: the bells and a clink for each
+    coin dealt for one that fits, the dark stab for a strike, the till and a clink for each coin picked up first when
+    someone cashed out, and the cave-in for the bust. A repaint plays none again."""
+    import test_cash_out_game as T
+    from _app_scripts.queue_round.cash_out_game import LEAVE, STAY
+    from _app_scripts.queue_round.cash_out_stage import Stage
+
+    game, _names = T.make_game(players=4, strikes=2)
+    T.rig(game, [(9, True), (5, False), (7, True), (4, False), (3, True)])
+    stage, played, clock = make_board(monkeypatch, Stage)
+    now = pump(stage, clock, game, T.START_SECONDS, 20, until=lambda g: g.phase == "decide")
+    for cover in range(4):
+        for key in game.round_players:
+            if key in game.in_play:
+                assert T.act(game, key, LEAVE if cover == 2 and key == "seat0" else STAY, now)
+        now = pump(stage, clock, game, now, 40,
+                   until=lambda g, after=cover + 1: g.phase == "end" or (g.phase == "decide" and g.index == after))
+    assert game.phase == "end"
+    stage.paint_key = None                         # a repaint of the same moment
+    pump(stage, clock, game, now, 1)
+    ticks = ["tick_3", "tick_2", "tick_1"]
+    # 9 coins dealt 2 each to 4 (8 dealt, 1 left on the path); the 1 picked up by the one cashing out; 7 dealt 2 each to 3.
+    assert names(played) == ["card_up", *ticks, "coins_8", "card_up", *ticks, "ban",
+                             "card_up", *ticks, "cash_1", "coins_6", "card_up", *ticks, "bust"]

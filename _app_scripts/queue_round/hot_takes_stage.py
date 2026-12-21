@@ -97,7 +97,7 @@ def rules_lines(view):
         "Everyone else **votes** for the one they like best.",
         *(("With an odd number of players, one prompt has only one writer: once your answer's in, you can take it "
            "on as a **bonus prompt**. If nobody does, its answer wins by default.",) if one else ()),
-        "Join any time: you vote straight away and write from the next round.",
+        "Join any time: vote straight away, or take an open extra prompt while everyone is writing.",
     )
 
 

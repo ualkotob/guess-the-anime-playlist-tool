@@ -287,9 +287,17 @@ def test_finishing_mid_vote_still_counts_the_votes_in():
     assert game.phase == "finished" and game.seats["seat1"].score == 2 and game.rounds == 1
 
 
-def test_a_round_needs_three_players():
-    game, _names = make_game(players=2)
+def test_a_round_needs_two_players():
+    game, _names = make_game(players=1)
     assert game.phase == "lobby" and game.card is None
+    game, _names = make_game(players=2)
+    write_all(game, {"seat0": "Moon Over Tokyo", "seat1": "Star Road"})
+    assert len(game.options) == 4 and sum(option["house"] for option in game.options) == 1
+    assert act(game, "seat0", card=real_option(game), now=3)
+    assert act(game, "seat1", card=option_for(game, "Moon Over Tokyo"), now=3)
+    game.advance(game.deadline)
+    game.advance(game.deadline)
+    assert game.phase == "result" and game.results == {"seat0": 3}
 
 
 def test_a_label_with_no_names_fits_a_narrow_row_instead_of_crashing_the_board():
@@ -329,11 +337,15 @@ def test_no_clock_over_the_reveal_since_its_length_tells_how_many_titles_are_com
         assert view["remaining"] is None and view["timer_duration"] is None
 
 
-def test_a_player_who_joined_mid_round_isnt_dealt_in_until_the_next():
+def test_a_player_can_join_while_writing_or_voting():
     game, names = make_game()
     game.synchronize_players({**names, "late": "Late"}, 1)
-    assert game.view(1, "late")["dealt"] is False and game.view(1, "seat0")["dealt"] is True
-    assert not game.view(1, "late")["can_write"]
+    assert game.view(1, "late")["dealt"] and game.view(1, "late")["can_write"]
+    assert act(game, "late", clue="A strange adventure")
+    game.advance(2)
+    game.synchronize_players({**names, "late": "Late", "voter": "Voter"}, 3)
+    assert game.view(3, "voter")["can_vote"]
+    assert act(game, "voter", card=game.options[0]["id"], now=3)
 
 
 def make_stage(monkeypatch):

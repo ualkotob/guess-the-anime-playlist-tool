@@ -166,7 +166,7 @@ HTML = r"""
       <li class="ht-rule-bonus">With an odd number of players, one prompt has only one writer: once your answer’s
         in, you can take it on as a <strong>bonus prompt</strong>, for another matchup. If nobody does, its answer wins
         by default.</li>
-      <li>Join any time: you vote straight away and write from the next round.</li>
+      <li>Join any time: vote straight away, or take an unclaimed extra prompt while everyone is writing.</li>
     </ol>
     <h4>Scoring</h4>
     <ul class="ht-scoring"></ul>
@@ -356,7 +356,7 @@ HTML = r"""
     doneNote.hidden = !(done || joiner);
     setText(doneNote, done ? (prompts.length === 1 ? 'Your answer is in. Tap Change to rewrite it until time’s up.'
       : 'Both answers are in. Tap Change on either to rewrite it until time’s up.')
-      : joiner ? 'You joined mid-round: you’ll write from the next round. You can vote on this round’s answers.' : '');
+      : joiner ? (view.bonus_offer ? 'Take the open prompt to write an answer this round.' : 'You can vote on this round’s answers, and write from the next round.') : '');
     renderMine(prompts, next);
     renderOffer();
   }

@@ -673,17 +673,16 @@ def test_lobby_shows_players_and_how_many_are_still_needed(monkeypatch):
     assert {frame.size for frame in frames} == {(1920, 1080)}
 
 
-def test_queueing_needs_the_online_web_server(monkeypatch):
+def test_queueing_needs_a_running_web_server(monkeypatch):
     from _app_scripts.queue_round import storyteller
 
     messages = []
-    monkeypatch.setattr(storyteller.web_server, "is_running", lambda: True)
-    monkeypatch.setattr(storyteller.web_server, "is_local_running", lambda: True)   # host-only server
+    monkeypatch.setattr(storyteller.web_server, "is_running", lambda: False)
     assert not storyteller.online()
     storyteller.toggle_queue(lambda message, error=False: messages.append((message, error)))
-    assert messages == [("Start the online web server first so players can join.", True)]
+    assert messages == [("Start a web server from the File menu first so players can join.", True)]
     assert not storyteller.queued() and not storyteller.queue_pending()
-    monkeypatch.setattr(storyteller.web_server, "is_local_running", lambda: False)
+    monkeypatch.setattr(storyteller.web_server, "is_running", lambda: True)
     assert storyteller.online()
 
 

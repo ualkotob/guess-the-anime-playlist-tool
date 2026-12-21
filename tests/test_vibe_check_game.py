@@ -226,11 +226,11 @@ def test_picks_close_when_time_is_up():
     assert not act(game, "seat0", "0", now=game.deadline)
 
 
-def test_a_late_joiner_plays_from_the_next_round():
+def test_a_late_joiner_plays_while_picks_are_open():
     game, names = make_game()
     game.synchronize_players({**names, "late": "Late"}, 5)
-    assert not act(game, "late", "0")
-    assert game.view(5, "late")["joined_late"]
+    assert act(game, "late", "0", now=5)
+    assert not game.view(5, "late")["joined_late"]
 
 
 def test_fewer_than_two_pickers_skips_the_round():

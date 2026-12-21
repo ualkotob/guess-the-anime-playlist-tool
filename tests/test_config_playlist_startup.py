@@ -1,15 +1,20 @@
 import json
 from types import SimpleNamespace
 
+import pytest
+
 from core.game_state import GameState
 from _app_scripts.data import config_io
 from _app_scripts.playback import transport
 from _app_scripts.playlists import playlist
 
 
-def test_startup_fills_missing_playlist_fields_without_saving(tmp_path, monkeypatch):
+@pytest.mark.parametrize("retired", [None, True, False])
+def test_startup_fills_missing_playlist_fields_without_saving(tmp_path, monkeypatch, retired):
     path = tmp_path / "config.json"
     saved = {"playlist": {"playlist": ["theme.webm"], "current_index": 0}}
+    if retired is not None:
+        saved["show_retired_party_games"] = retired
     path.write_text(json.dumps(saved), encoding="utf-8")
     app = GameState()
     app.widgets.root = SimpleNamespace(title=lambda title: titles.append(title))
@@ -36,4 +41,5 @@ def test_startup_fills_missing_playlist_fields_without_saving(tmp_path, monkeypa
     assert live_playlist == {**playlist.BLANK_PLAYLIST, **saved["playlist"]}
     assert titles
     assert index_refresh == [False]
+    assert app.config.show_retired_party_games == bool(retired)
     assert json.loads(path.read_text(encoding="utf-8")) == saved

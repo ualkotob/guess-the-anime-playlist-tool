@@ -99,12 +99,13 @@ def _party_rows(keys):
     rows = []
     for key in keys:
         mode = modes.get(key)
-        if mode is None:
+        if mode is None or not mode.visible():
             continue
         details = mode.coming_up() if callable(mode.coming_up) else mode.coming_up
         about = " ".join(str(details or "").split("\n\n")[0].split())     # the rules, without the scoring line
         chip = "PLAYING" if mode.active() else "QUEUED" if mode.queued() else None
-        rows.append(Row(key, mode.title, (about,), ("banners", (mode.banner,)), chip))
+        title = mode.title + (" (retired)" if mode.retired else "")
+        rows.append(Row(key, title, (about,), ("banners", (mode.banner,)), chip))
     return rows
 
 

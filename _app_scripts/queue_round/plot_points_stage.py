@@ -16,7 +16,7 @@ from PIL import Image, ImageDraw
 
 from _app_scripts.queue_round.party_game import TOKEN_MOVE_TIME, TOKEN_WAIT, token_flight, token_step
 from _app_scripts.queue_round.party_stage import (
-    CARD_ASPECT, RECAP_DONE, TICK_GREEN, PartyStage, _fit, _font, _mid_ink, _panel_colors, _smooth, _width,
+    CARD_ASPECT, RECAP_DONE, TICK_GREEN, PartyStage, _font, _mid_ink, _panel_colors, _smooth, _width,
 )
 from _app_scripts.queue_round.plot_points_game import COLUMNS, PICKS
 
@@ -59,7 +59,9 @@ def rules_lines(view):
 def scoring_lines(scoring):
     return (
         f"**Each word you find:** +{points_text(scoring['word'])}.",
-        f"**Clue Giver:** +{points_text(scoring['giver'])} for every two words found, rounded up.",
+        f"**Find both words:** +{points_text(PICKS * scoring['word'] + scoring['both'])} total.",
+        "**Clue Giver:** Points depend on the share of possible word matches (two per guesser). Late arrivals count only if they pick.",
+        scoring["share_tiers"] + " points.",
     )
 
 
@@ -212,19 +214,26 @@ class Stage(PartyStage):
             self._card(canvas, x, y, w, h, face_down=True, caption="CHOOSING…")
 
     def _word_lines(self, word, w, h):
-        """(font, lines) for a word on its tile: one line as large as it fits, or two for a phrase that would be
-        small on one."""
+        """Fit the complete word on its tile, or use two lines for a phrase that would be small on one."""
         text = word.upper()
-        px, least = round(h * .34), max(9, round(h * .17))
         room = w * .86
-        font, fitted = _fit(text, px, least, room)
-        if " " in text and (fitted != text or font.size < h * .26):
-            first, _, second = text.partition(" ")
-            size = min(px, round(h * .28))
-            while size > least and max(_width(_font(size, text), part) for part in (first, second)) > room:
+
+        def fit(lines, size):
+            size = max(1, size)
+            while True:
+                font = _font(size, text)
+                if size < font.size:  # the board may be in a very small window
+                    font = font.font_variant(size=size)
+                if max(_width(font, line) for line in lines) <= room or size == 1:
+                    return font
                 size -= 1
-            return _font(size, text), [first, second]
-        return font, [fitted]
+
+        font = fit([text], round(h * .34))
+        if " " in text and font.size < h * .26:
+            first, _, second = text.partition(" ")
+            lines = [first, second]
+            return fit(lines, round(h * .28)), lines
+        return font, [text]
 
     def _draw_word_tile(self, draw, box, word, fill, ink, edge, border):
         x, y, w, h = box

@@ -66,10 +66,17 @@ def _web_catalog_details(metadata, filename):
     return {**metadata, "current_theme": current_theme} if current_theme else dict(metadata)
 
 
-def _publish_web_metadata(metadata, filename, still_current=None):
+def _publish_web_metadata(metadata, filename, still_current=None, party_game=None):
     """Publish themes now; only the optional catalog details may arrive later (if still_current() says
     the same thing is still showing; by default, the same theme still playing)."""
     global _web_metadata_token
+
+    def publish(payload):
+        if party_game is None:
+            web_server.push_metadata(payload)
+        else:
+            web_server.push_metadata(payload, party_game=party_game)
+
     if still_current is None:
         playing = state.playback.currently_playing
         identity = (playing.get("playlist_entry"), playing.get("data"))
@@ -81,7 +88,7 @@ def _publish_web_metadata(metadata, filename, still_current=None):
     with _web_metadata_lock:
         _web_metadata_token += 1
         token = _web_metadata_token
-        web_server.push_metadata(metadata)
+        publish(metadata)
     if not ((metadata.get("current_theme") or {}).get("artists") or metadata.get("studios")):
         return
 
@@ -93,18 +100,18 @@ def _publish_web_metadata(metadata, filename, still_current=None):
                 details = _web_catalog_details(metadata, filename)
             with _web_metadata_lock:
                 if token == _web_metadata_token and web_server.is_running() and still_current():
-                    web_server.push_metadata(details)
+                    publish(details)
         except Exception:
             log_exception("Failed to prepare web Info artist/studio details for %s", filename)
     threading.Thread(target=enrich, daemon=True).start()
 
 
-def show_web_info(data, filename):
-    """Put an anime in the host page's Info panel without it playing in the player: a party game showing its
-    info popup on the TV. It stays until something else is shown or played."""
+def show_web_info(data, filename, party_game):
+    """Publish a party game's TV info popup to everyone's Info panel, where it stays for reading."""
     if not web_server.is_running() or not data:
         return
-    _publish_web_metadata(build_web_metadata(data, filename), filename, still_current=lambda: True)
+    _publish_web_metadata(build_web_metadata(data, filename), filename, still_current=lambda: True,
+                          party_game=party_game)
 
 
 def update_extra_metadata(column=None):

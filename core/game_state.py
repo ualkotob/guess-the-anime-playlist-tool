@@ -114,6 +114,7 @@ class GameState:
             disable_shortcuts=True,         # keyboard-shortcut master switch
             progress_bar_enabled=True,      # mpv OSD playback progress bar
             tutorial_shown=False,           # persisted: tutorial auto-shown once
+            starter_playlist_made=False,    # persisted: the first infinite playlist was made (or not needed)
             video_stopped=True,             # runtime: playback halted / EOF guard (not persisted)
             updating_metadata=False,        # runtime: async metadata-update lock (not persisted)
             coming_up_queue=None,           # runtime: dict|None queued "coming up" popup (rebound by seek-bar ticker)
@@ -275,6 +276,7 @@ class GameState:
             keep_set_toggles=True,          # remember toggle states across restarts
             # Non-schema config globals (config_io round-trips them by hand).
             show_anilist_row=True,
+            show_retired_party_games=False,
             host="",                        # persisted host identity (config round-trip)
             inverted_colors=False,          # legacy color-invert flag (loaded from config only)
         )

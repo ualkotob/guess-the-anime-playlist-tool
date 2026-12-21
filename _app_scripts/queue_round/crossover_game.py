@@ -45,6 +45,8 @@ class Card:
 
 
 class Game(PartyGame):
+    DROP_IN_PHASES = ("clue", "guess")
+    DROP_IN_ACTION_PHASES = ("guess",)
     ACTION_PHASES = ("clue", "guess")     # the host can add time to these
     MIN_PLAYERS = MIN_PLAYERS
     OPENING_PHASES = ("clue",)
@@ -132,7 +134,7 @@ class Game(PartyGame):
         else:
             order = self.rotation
         self.giver = self._scheduled_turn_player = next(key for key in order if key in eligible)
-        self.round_players = [key for key in self.rotation if key in eligible]
+        self._deal_round_players(eligible)
         self._offer_pairs()
         self.pair, self.reveal_order, self.answer_stage, self.clue = None, [], None, ""
         self.picks, self.found, self.results, self.scored = {}, set(), {}, False

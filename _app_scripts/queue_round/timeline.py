@@ -74,6 +74,7 @@ MODE = PartyMode(
     limits={"pick": (5, 300), "reveal": (2, 60), "start_cards": (1, 10), "cards": (0, 999), "target": (0, 999), "correct": (0, 10),
             "close": (0, 10), "tiebreak": (0, 1)},
     build_deck=_build_deck, deck_args=_deck_args, lobby_settings=("start_cards", "cards", "target", "tiebreak"),
+    end_settings=("cards", "target", "tiebreak"),
     next_game=("start_cards",),     # dealt when the game starts
     minimum=lambda settings: settings.start_cards + (settings.cards or 9),
     requirement="anime with cover art and an air date",

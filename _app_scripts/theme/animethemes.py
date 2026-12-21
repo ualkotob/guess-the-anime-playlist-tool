@@ -689,10 +689,10 @@ def registered_video_count() -> int:
     return count
 
 
-def registered_projection_version() -> int:
+def registered_projection_version(file_metadata=None) -> int:
     versions = (
         entry.get("animethemes_projection_version", 0)
-        for entry in state.metadata.file_metadata.values()
+        for entry in (state.metadata.file_metadata if file_metadata is None else file_metadata).values()
         if isinstance(entry, dict)
     )
     return max(versions, default=0)

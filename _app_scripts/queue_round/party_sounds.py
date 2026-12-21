@@ -22,6 +22,11 @@ Every effect is made here in code (no sound files), each for a moment on a board
   hint, tada, nobody       a glockenspiel run as a hint shows; the answer: a bright chord, or the "aww"
   bid_1, bid_2...          Bidding War's bids: a thump and a bright stab with a bell, a step higher for each raise
   gavel                    ...and the gavel coming down on each sale
+  coins_1, coins_2...      Cash Out: a fit's two bells, then the coins dealt rolling in like Higher or Lower's counter,
+                             a tick and a clink as each lands, climbing, and a bell as the last lands (coins_<dealt>)
+  cash, cash_1, cash_2...  ...a till's ka-ching as players cash out, then the same clinks for each coin they pick up off
+                             the path (cash_<picked up>)
+  bust                     ...the bust: the ban's dark stab over a cave-in (a boom, a rumble, rocks falling)
 Each is levelled to a set loudness, and has its own body above 200 Hz so it carries on a TV's or a laptop's
 speakers. A board makes its own effects in the background as it opens (each takes about a tenth of a second).
 """
@@ -709,6 +714,113 @@ def _gavel():
     return _finish(_reverb(_stereo(_taper(out)), 0.7, 0.18, 5000), -11, -1)
 
 
+# ── Cash Out ────────────────────────────────────────────────────────────────
+def _clink(freq, seed, seconds=0.35, level=1.0):
+    """One coin striking another: a metal disc's inharmonic ring, very short, on a tiny tick."""
+    t = _axis(seconds)
+    ring = np.zeros_like(t)
+    for ratio, amp, tau in ((1.0, 1.0, 0.07), (1.51, 0.7, 0.05), (2.24, 0.5, 0.035), (3.02, 0.3, 0.02)):
+        ring += amp * _osc(freq * ratio, seconds) * _env(len(t), 0.0003, tau)
+    tick = _biquad(_noise(seconds, seed), "hp", 5000) * _env(len(t), 0.0002, 0.003) * 0.6
+    return _taper((ring * 0.5 + tick) * level, 0.05)
+
+
+COINS_STEPS = 17        # coins_1 to coins_17: a deal of that many coins (17 is the most an anime pays)
+CASH_STEPS = 16         # cash_1 to cash_16: a pickup of that many; a bigger one, a shower by then, sounds like 16
+def _coin_run(times):
+    """Coins landing on the players' rows at these times, rolling in like Higher or Lower's counter: a counter's tick
+    and a little clink for each, gliding up in pitch as the shares fill, over a swell that rises with them; then a
+    bell and a sparkle as the last one lands and the shares are in."""
+    first, last = times[0], times[-1]
+    seconds = last + 1.0
+    total = np.zeros(int(seconds * RATE))
+    rng = np.random.default_rng(221)
+    n = int(0.03 * RATE)
+    for index, at in enumerate(times):
+        rise = index / max(len(times) - 1, 1)
+        tick = _osc(1100 * 2 ** (rise * 0.75), 0.03) * _env(n, 0.0003, 0.007) * 0.5
+        tick += _biquad(_noise(0.03, 230 + index % 16), "hp", 2500) * _env(n, 0.0002, 0.0025) * 0.5
+        _place(total, tick * (0.9 + 0.6 * rise), at)
+        _place(total, _clink(rng.uniform(2800, 3800), 222 + index % 8, level=0.45), at)
+    if last > first:
+        span = last - first
+        t = _axis(span)
+        swell = _osc(220 * 2 ** (t / span), shape="saw")
+        _place(total, _taper(_biquad(swell, "lp", 900) * (0.3 + 0.7 * (t / span) ** 2) * 0.06, 0.05), first)
+    _place(total, _bell(_note("E7"), 0.9) * 0.2, last)
+    t = _axis(seconds)
+    sparkle = _biquad(_noise(seconds, 240), "hp", 7000) * np.exp(-np.maximum(t - last, 0) / 0.25) * (t >= last) * 0.07
+    return _taper(total + sparkle, 0.2)
+
+
+def _coins(count):
+    """A fit's coins dealt round the players who stayed: the two bells as it lands, then a clink for each coin as it
+    reaches its player, in time with the board."""
+    from _app_scripts.queue_round.cash_out_stage import coin_landings
+
+    run = _coin_run(coin_landings("deal", count))
+    bells = _right_bells() * 1.6          # the fit's bells lead; the coins roll in under them
+    total = np.zeros(max(len(run), len(bells)))
+    total[:len(bells)] += bells
+    total[:len(run)] += run
+    return _finish(_reverb(_stereo(_taper(total, 0.2)), 0.8, 0.2, 7000), -14, -1)
+
+
+def _cash_pickup(count):
+    """Players cashing out: the till, then a clink for each coin they pick up off the path as it reaches them."""
+    from _app_scripts.queue_round.cash_out_stage import coin_landings
+
+    run = _coin_run(coin_landings("pickup", count))
+    till = _till()
+    total = np.zeros(max(len(run), len(till)))
+    total[:len(till)] += till
+    total[:len(run)] += run
+    return _finish(_reverb(_stereo(_taper(total, 0.2)), 0.8, 0.18, 6500), -14, -1)
+
+
+def _cash():
+    return _finish(_reverb(_stereo(_taper(_till())), 0.8, 0.18, 6500), -14, -1)
+
+
+def _till():
+    """Cashing out: a till's ka-ching, the lever's clack and the drawer's bell, with a few coins in it."""
+    seconds = 1.3
+    t = _axis(seconds)
+    total = np.zeros_like(t)
+    clack = _biquad(_noise(seconds, 191), "bp", 1500, 1.2) * _env(len(t), 0.0003, 0.02) * 2.0
+    clack += _osc(240 + 120 * np.exp(-t / 0.008)) * _env(len(t), 0.0005, 0.03) * 0.6
+    total += clack
+    bell = np.zeros(int(1.1 * RATE))
+    for ratio, amp, tau in ((1.0, 1.0, 0.5), (2.76, 0.4, 0.25), (5.4, 0.2, 0.1)):
+        bell += amp * _osc(_note("C#7") * ratio, 1.1) * _env(len(bell), 0.0006, tau)
+    _place(total, _taper(bell * 0.32, 0.3), 0.09)
+    for index, at in enumerate((0.13, 0.19, 0.24)):
+        _place(total, _clink(3000 + 300 * index, 195 + index, level=0.5), at)
+    return total
+
+
+def _bust():
+    """The bust: the strike's dark stab, under a cave-in, a deep boom and a rumble, rocks clattering down."""
+    seconds = 2.2
+    t = _axis(seconds)
+    # Driven hard, so its overtones carry the boom up to where a small speaker plays.
+    boom = np.tanh(4.0 * _osc(45 + 110 * np.exp(-t / 0.05)) * _env(len(t), 0.002, 0.4)) * 0.45
+    rumble = _biquad(_biquad(_noise(seconds, 201), "lp", 700), "hp", 60) * _env(len(t), 0.03, 0.55, hold=0.15) * 1.4
+    debris = np.zeros_like(t)
+    rng = np.random.default_rng(202)
+    for index in range(18):
+        at = 0.08 + rng.uniform(0, 1.1) ** 1.4
+        hit = _biquad(_noise(0.12, 210 + index), "bp", rng.uniform(500, 1600), 1.4)
+        hit = hit * _env(len(hit), 0.0004, 0.02) * rng.uniform(0.4, 1.0) * (1.2 - at / 1.6)
+        _place(debris, _taper(hit, 0.02), at)
+    ground = _stereo(_taper(boom + rumble + debris * 2.2, 0.3))
+    stab = _ban()
+    total = np.zeros((max(len(ground), len(stab)), 2))
+    total[:len(ground)] += ground
+    total[:len(stab)] += stab * 1.1
+    return _finish(_reverb(total, 1.4, 0.26, 3500), -11, -1)
+
+
 _BUILD = {
     "go": _go, "ban": _ban, "result": _result, "stamp": _stamp, "real_stamp": _real_stamp,
     "right": _right, "nobody": _nobody,
@@ -719,20 +831,28 @@ _BUILD = {
     "win": _win, "sweep": _sweep, "tie": _tie,
     "hint": _hint, "tada": _tada,
     "gavel": _gavel,
+    "cash": _cash, "bust": _bust,
 }
 NAMES = ("tick_3", "tick_2", "tick_1", *_BUILD, *(f"got_it_{place}" for place in range(1, GOT_IT_STEPS + 1)),
-         *(f"bid_{step}" for step in range(1, BID_STEPS + 1)))
+         *(f"bid_{step}" for step in range(1, BID_STEPS + 1)),
+         *(f"coins_{count}" for count in range(1, COINS_STEPS + 1)),
+         *(f"cash_{count}" for count in range(1, CASH_STEPS + 1)))
 
 
 def build(name):
     """An effect's samples: stereo floats at RATE. A countdown number is tick_<number>; Fan Art's right guesses are
-    got_it_<place>; Bidding War's bids are bid_<raise>."""
+    got_it_<place>; Bidding War's bids are bid_<raise>; Cash Out's deals are coins_<coins> and its pickups
+    cash_<coins>."""
     if name.startswith("tick_"):
         return _tick(int(name[5:]))
     if name.startswith("got_it_"):
         return _got_it(int(name[7:]))
     if name.startswith("bid_"):
         return _bid(int(name[4:]))
+    if name.startswith("coins_"):
+        return _coins(int(name[6:]))
+    if name.startswith("cash_"):
+        return _cash_pickup(int(name[5:]))
     return _BUILD[name]()
 
 

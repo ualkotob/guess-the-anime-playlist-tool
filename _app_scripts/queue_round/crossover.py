@@ -46,7 +46,7 @@ class Session(PartySession):
 
 POINTS = "Points:"
 MODE = PartyMode(
-    key="crossover", title=TITLE, settings=Settings, version=1, old_defaults={},
+    key="crossover", title=TITLE, settings=Settings, version=1, old_defaults={}, retired=True,
     labels={"clue": "Pick a pair and give a clue (seconds)", "guess": "Pick the two anime (seconds)",
             "reveal": "Show each anime of the pair (seconds)",
             "rounds": "Rounds per game (0 for no limit)", "target": "Target score (0 for none)",

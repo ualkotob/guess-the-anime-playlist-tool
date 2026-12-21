@@ -4,10 +4,11 @@ Players open the public URL on any device and submit answers in real time.
 The host's Python app polls get_answers() to print/display submitted answers.
 
 Quick start:
-  1. Start the web server from the File menu (WEB_SERVER_ENABLED starts it with the app).
-  2. Configure a named Cloudflare tunnel or ngrok domain for public access. With neither configured,
-     players can join on the same network.
-  3. Players open the link, enter their name, and submit answers.
+  1. Start one of the web servers from the File menu:
+     - own: the host's own Cloudflare tunnel or ngrok domain (WEB_SERVER_ENABLED starts it with the app).
+     - quick: a Cloudflare quick tunnel. No setup, and a new random link each time.
+     - local: no tunnel, so only devices on the same network can join.
+  2. Players open the link, enter their name, and submit answers.
 """
 
 import gzip
@@ -71,12 +72,19 @@ if FLASK_AVAILABLE:
                     pass
 
 # ---------------------------------------------------------------------------
-# Tunnel availability (resolved at import time in web_tunnels)
+# Tunnel availability (found at import time in web_tunnels; cloudflared can be downloaded later)
 # ---------------------------------------------------------------------------
 from _app_scripts.file.web_server import web_tunnels
 
-NGROK_AVAILABLE = web_tunnels.NGROK_AVAILABLE
-CLOUDFLARED_AVAILABLE = web_tunnels.CLOUDFLARED_AVAILABLE
+
+def ngrok_available():
+    """Whether ngrok is on this PC (its setting needs it)."""
+    return web_tunnels.ngrok_available()
+
+
+def cloudflared_available():
+    """Whether cloudflared is on this PC (quick tunnels and the Cloudflare tunnel settings need it)."""
+    return web_tunnels.cloudflared_available()
 
 # ---------------------------------------------------------------------------
 # Internal state
@@ -145,6 +153,8 @@ _buzz_pending: dict[str, int] = {}    # name → id of the buzz the host has not
 _buzz_last_press_ms: dict[str, int] = {}  # name → wall-clock ms of the last accepted buzz
 _ngrok_process = None
 _cloudflared_process = None
+_quick_tunnel = None            # web_tunnels.QuickTunnel while the server uses one
+_server_mode = ''               # 'own', 'quick' or 'local' while the server runs
 _server_listener = None
 _server_thread = None
 _server_lock = threading.Lock()
@@ -158,6 +168,8 @@ _session_history = ((), 'session_history.txt')  # text lines and download filena
 _timer_state: dict = {}    # {seconds, paused} while a timer is active; empty = no timer
 _current_metadata: dict = {}  # latest currently-playing metadata; pushed to host clients
 _info_public: bool = False    # when True, metadata button is shown to all clients
+_party_public_metadata: dict = {}  # most recent anime publicly revealed in the active party game
+_metadata_lock = threading.Lock()
 _playback_state: dict = {}    # {current_ms, length_ms, playing} pushed to host clients
 _up_next: dict = {}           # up-next track info; pushed to host clients
 _current_marks: dict = {}     # {tagged, favorited, blind, peek, mute_peek} for current theme
@@ -185,14 +197,16 @@ public_url = None          # Readable from main app after start()
 
 
 def get_url():
-    """Return the current browser URL, or an empty string while the server is stopped."""
+    """The address players open to join: '' while the server is stopped or a quick tunnel is getting its
+    link. Without a tunnel, or after a quick tunnel failed, it's this PC's address on the network."""
     listener = _server_listener
     if listener is None:
         return ""
-    if listener.host == '127.0.0.1':
-        return f"http://localhost:{listener.port}"
     if public_url:
         return public_url
+    tunnel = _quick_tunnel
+    if tunnel is not None and not tunnel.failed:
+        return ""
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             s.settimeout(0)
@@ -201,6 +215,12 @@ def get_url():
     except OSError:
         ip = "localhost"
     return f"http://{ip}:{listener.port}"
+
+
+def this_pc_url():
+    """The address for a browser on this PC, or '' while the server is stopped."""
+    listener = _server_listener
+    return f"http://localhost:{listener.port}" if listener is not None else ""
 
 
 def _real_client_ip(environ) -> str | None:
@@ -1307,34 +1327,42 @@ def _sanitize_for_json(obj):
     return obj
 
 
-def push_metadata(data_dict: dict):
-    """Push currently-playing metadata to all connected host clients.
+def push_metadata(data_dict: dict, *, party_game=None):
+    """Push metadata to hosts, and to players when the anime has been revealed.
 
     data_dict should contain fields mirroring what update_metadata() renders in
     the left column (title, eng_title, aired, score, members, tags, studios, etc.).
-    Pass an empty dict to clear the metadata panel.
+    A party_game ID identifies an explicit public party reveal, including its later catalog details.
+    Pass an empty dict to clear the host metadata panel.
     """
-    global _current_metadata
-    _current_metadata = _sanitize_for_json(data_dict or {})
-    if FLASK_AVAILABLE and _socketio:
-        for sid in list(_host_sids):
-            _socketio.emit('metadata_update', _current_metadata, to=sid)
-        if _info_public:
-            _socketio.emit('info_public_update', {'show': True, 'metadata': _current_metadata})
+    global _current_metadata, _party_public_metadata
+    with _metadata_lock:
+        if party_game is not None and party_game != _party_game:
+            return  # a catalog details worker from a game that has since ended
+        _current_metadata = _sanitize_for_json(data_dict or {})
+        if party_game is not None:
+            _party_public_metadata = _current_metadata
+        if FLASK_AVAILABLE and _socketio:
+            for sid in list(_host_sids):
+                _socketio.emit('metadata_update', _current_metadata, to=sid)
+            if party_game is not None or (_party_game is None and _info_public):
+                _socketio.emit('info_public_update', {'show': True, 'metadata': _current_metadata})
 
 
 def set_info_public(show: bool):
-    """Show or hide the metadata button for all non-host clients."""
+    """Show or hide normal playback information for all non-host clients."""
     global _info_public
-    _info_public = show
+    with _metadata_lock:
+        if _party_game is not None:
+            return  # party-game reveals publish their own public information
+        _info_public = show
+        if FLASK_AVAILABLE and _socketio is not None:
+            if show:
+                _socketio.emit('info_public_update', {'show': True, 'metadata': _current_metadata})
+            else:
+                _socketio.emit('info_public_update', {'show': False})
     if show:
         open_vote_skip()
-    if not FLASK_AVAILABLE or _socketio is None:
-        return
-    if show:
-        _socketio.emit('info_public_update', {'show': True, 'metadata': _current_metadata})
-    else:
-        _socketio.emit('info_public_update', {'show': False})
 
 
 def host_connected(sid) -> bool:
@@ -1616,20 +1644,22 @@ def has_skip_declined(name: str) -> bool:
     return str(name or '').strip() in _skip_declined_players
 
 
-def start(port=8080, ngrok_domain=None, cloudflare_token=None, cloudflare_url=None, *, local_only=False):
-    """Start the server, using a loopback listener for host-only access."""
-    global _server_listener, _server_thread
-    global _ngrok_process, _cloudflared_process, public_url
+def start(port=8080, ngrok_domain=None, cloudflare_token=None, cloudflare_url=None, *, quick_tunnel=False):
+    """Start the server. A quick tunnel takes the place of any configured tunnel; with no tunnel at all, only
+    devices on this network can reach it."""
+    global _server_listener, _server_thread, _server_mode
+    global _ngrok_process, _cloudflared_process, _quick_tunnel, public_url
     if not FLASK_AVAILABLE:
         return False
     with _server_lock:
+        using_cloudflare = not quick_tunnel and bool(cloudflare_token and cloudflare_url)
+        using_ngrok = not quick_tunnel and not using_cloudflare and bool(ngrok_domain)
+        mode = 'quick' if quick_tunnel else 'own' if using_cloudflare or using_ngrok else 'local'
         if _server_listener is not None:
-            return is_local_running() == local_only
+            return mode == _server_mode
 
-        using_cloudflare = not local_only and bool(cloudflare_token and cloudflare_url)
-        using_ngrok = not local_only and not using_cloudflare and bool(ngrok_domain)
-        _build_app(local_only=local_only, using_ngrok=using_ngrok)
-        host = '127.0.0.1' if local_only else '0.0.0.0'
+        _build_app(same_origin=mode == 'local', using_ngrok=using_ngrok)
+        host = '0.0.0.0'
         try:
             listener = _WebListener(host, port, _app)
         except (OSError, SystemExit):
@@ -1642,24 +1672,30 @@ def start(port=8080, ngrok_domain=None, cloudflare_token=None, cloudflare_url=No
         thread.start()
         _server_listener = listener
         _server_thread = thread
-        if local_only:
-            print(f"[Web Server] Host controls at {get_url()}")
+        _server_mode = mode
+        if quick_tunnel:
+            print("[Web Server] Starting a quick tunnel...")
+            _quick_tunnel = web_tunnels.QuickTunnel(listener.port, _quick_tunnel_changed)
+            _quick_tunnel.start()
         elif using_cloudflare:
             _cloudflared_process, public_url = web_tunnels.start_cloudflared(cloudflare_token, cloudflare_url)
         elif using_ngrok:
             _ngrok_process, public_url = web_tunnels.start_ngrok(ngrok_domain, listener.port)
         else:
-            print(f"[Web Server] Running on port {listener.port} (no tunnel configured).")
+            print(f"[Web Server] Live on this network at: {get_url()}")
         return True
 
 
 def stop():
     """Close the listener, active connections and any tunnel process."""
-    global _ngrok_process, _cloudflared_process, public_url
-    global _server_listener, _server_thread
+    global _ngrok_process, _cloudflared_process, _quick_tunnel, public_url
+    global _server_listener, _server_thread, _server_mode
     with _server_lock:
         if _server_listener is None:
             return
+        tunnel, _quick_tunnel = _quick_tunnel, None
+        if tunnel is not None:
+            tunnel.stop()
         for process in (_ngrok_process, _cloudflared_process):
             if process is not None:
                 try:
@@ -1675,6 +1711,7 @@ def stop():
         if shutdown is not None:
             shutdown()
         _server_listener = _server_thread = None
+        _server_mode = ''
 
         _connected_players.clear()
         _party_connections.clear()
@@ -1694,14 +1731,44 @@ def is_running():
     return _server_listener is not None
 
 
-def is_local_running():
-    listener = _server_listener
-    return listener is not None and listener.host == '127.0.0.1'
+def running_mode():
+    """'own', 'quick' or 'local' (see the top of this file), or '' while the server is stopped."""
+    return _server_mode
 
 
-def player_link():
-    """Return the join address for a server open to players."""
-    return get_url() if is_running() and not is_local_running() else ""
+def quick_tunnel_status():
+    """The quick tunnel's progress while it has no link yet, else ''."""
+    tunnel = _quick_tunnel
+    return tunnel.status if tunnel is not None and not tunnel.address and not tunnel.failed else ""
+
+
+def quick_tunnel_failure():
+    """Why the quick tunnel gave up, or ''."""
+    tunnel = _quick_tunnel
+    return tunnel.failed if tunnel is not None else ""
+
+
+def quick_tunnel_confirmed():
+    """Whether the quick tunnel's link was checked and works, or None while that isn't known yet."""
+    tunnel = _quick_tunnel
+    return tunnel.confirmed if tunnel is not None else None
+
+
+def _quick_tunnel_changed(tunnel):
+    """The quick tunnel got, lost or gave up on its link (called on the tunnel's thread)."""
+    global public_url
+    if tunnel is not _quick_tunnel:     # the tunnel of a server that has stopped
+        return
+    public_url = tunnel.address
+    if tunnel.address:
+        print(f"[Web Server] Live at: {tunnel.address}")
+    elif tunnel.failed:
+        print(f"[Web Server] The quick tunnel couldn't run: {tunnel.failed}")
+    else:
+        print("[Web Server] The quick tunnel closed; starting a new one.")
+    if _socketio is not None:
+        for sid in list(_host_sids):
+            _socketio.emit('player_link', {'url': get_url()}, to=sid)
 
 
 def party_connections():
@@ -1722,8 +1789,14 @@ def next_party_action():
 
 
 def set_party_game(game_id):
-    global _party_game, _party_search
-    _party_game = game_id
+    global _party_game, _party_search, _party_public_metadata, _info_public
+    with _metadata_lock:
+        had_public_info = bool(_party_public_metadata) or _info_public
+        _party_game = game_id
+        _party_public_metadata = {}
+        _info_public = False
+        if had_public_info and FLASK_AVAILABLE and _socketio:
+            _socketio.emit('info_public_update', {'show': False})
     _party_search = None
     _party_images.clear()
     _party_ink_watchers.clear()
@@ -1797,7 +1870,7 @@ def _gzip_body(body: bytes) -> bytes:
     return gzip.compress(body, compresslevel=5, mtime=0)
 
 
-def _build_app(*, local_only=False, using_ngrok=False):
+def _build_app(*, same_origin=False, using_ngrok=False):
     from flask import Response, jsonify, request
     from werkzeug.http import generate_etag
 
@@ -1805,7 +1878,7 @@ def _build_app(*, local_only=False, using_ngrok=False):
     _app = Flask(__name__)
     _app.config['SECRET_KEY'] = 'gta-web-server'
     _socketio = SocketIO(
-        _app, cors_allowed_origins=None if local_only else '*', async_mode='threading',
+        _app, cors_allowed_origins=None if same_origin else '*', async_mode='threading',
         # Each polling heartbeat uses a GET and a POST. Keep the interval below a minute.
         ping_interval=50 if using_ngrok else 25,
         logger=False, engineio_logger=False
@@ -1847,10 +1920,13 @@ def _build_app(*, local_only=False, using_ngrok=False):
         from _app_scripts.file.web_server.bidding_war_html import HTML as bidding_war_html
         from _app_scripts.file.web_server.witness_html import HTML as witness_html
         from _app_scripts.file.web_server.casting_html import HTML as casting_html
+        from _app_scripts.file.web_server.cash_out_html import HTML as cash_out_html
+        from _app_scripts.file.web_server.getting_warmer_html import HTML as getting_warmer_html
         # The shared party-game code first: each game's panel registers with it.
         panels = (party_html + storyteller_html + timeline_html + imposter_html + crossover_html + higher_lower_html
                   + majority_html + fake_title_html + fan_art_html + hot_takes_html + whod_win_html + safe_bet_html
-                  + plot_points_html + vibe_check_html + bidding_war_html + witness_html + casting_html)
+                  + plot_points_html + vibe_check_html + bidding_war_html + witness_html + casting_html
+                  + cash_out_html + getting_warmer_html)
         return render_template_string(_HTML.replace('</body>', panels + '</body>', 1))
 
     @_app.route('/')
@@ -1977,8 +2053,11 @@ def _build_app(*, local_only=False, using_ngrok=False):
         emit('player_names', _get_session_player_names())
         if _timer_state:
             emit('timer_update', _timer_state)
-        if _info_public and _current_metadata:
-            emit('info_public_update', {'show': True, 'metadata': _current_metadata})
+        with _metadata_lock:
+            public_metadata = _party_public_metadata if _party_game is not None else (
+                _current_metadata if _info_public else None)
+            if public_metadata:
+                emit('info_public_update', {'show': True, 'metadata': public_metadata})
         emit('vote_skip_state', get_vote_skip_state(_req.sid))
         emit('emoji_status', {'muted': False, 'timed_out': False, 'timeout_until': 0, 'remaining_ms': 0})
         _emit_buzzer_state(to_sid=_req.sid)
@@ -2106,7 +2185,7 @@ def _build_app(*, local_only=False, using_ngrok=False):
 
     @_socketio.on('party_search')
     def handle_party_search(data):
-        """A player searches for an anime (Majority's answers, Fan Art's guesses, Safe Bet's namer): answered to
+        """A player searches for an anime (Majority's answers, Fan Art's and Getting Warmer's guesses, Safe Bet's namer): answered to
         them alone."""
         from flask import request
         if (not isinstance(data, dict) or not _party_game or data.get('game') != _party_game
@@ -2262,7 +2341,7 @@ def _build_app(*, local_only=False, using_ngrok=False):
                 _playback_watchers.discard(_req.sid)
             else:
                 _playback_watchers.add(_req.sid)
-            emit('host_granted', {'answers': list(_submitted_answers), 'player_link': player_link()})
+            emit('host_granted', {'answers': list(_submitted_answers), 'player_link': get_url()})
             if _current_metadata:
                 emit('metadata_update', _current_metadata)
             if _playback_state:

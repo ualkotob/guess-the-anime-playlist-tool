@@ -62,7 +62,10 @@ def scoring_lines(view):
     return (f"**Closest bet without going over:** +{closest} (ties all score), +{exact} more if it's exact. "
             "A bet over the count scores nothing." if scoring["not_over"] else
             f"**Closest bet, over or under:** +{closest} (ties all score), +{exact} more if it's exact.",
-            f"**Namer:** +{points_text(scoring['beat'])} for every bet under their count.")
+            "**Namer:** Points depend on the share of submitted bets they exceed.",
+            scoring["share_tiers"] + " points.",
+            f"**Beat every bet:** +{points_text(scoring['perfect'])} extra "
+            f"({points_text(4 * scoring['beat'] + scoring['perfect'])} total).")
 
 
 def header_text(view):

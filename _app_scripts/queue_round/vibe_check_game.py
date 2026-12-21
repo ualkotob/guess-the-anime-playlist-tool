@@ -16,7 +16,7 @@ Picks can be changed until time's up. Locking in says you're done; changing a pi
 Once everyone dealt into the round has locked in, the clock cuts to a few seconds.
 
 A round is one board. A round where fewer than two players pick is skipped, uncounted: nobody could match anyone.
-Players who join mid-round play from the next one.
+Players who join while picks are open can play the current board.
 """
 
 from collections import Counter
@@ -28,7 +28,7 @@ from _app_scripts.queue_round.plot_points_words import Titles, load_words
 
 
 TITLE = "Vibe Check"
-MIN_PLAYERS = 3
+MIN_PLAYERS = 2
 MIN_PICKERS = 2         # a round needs two players picking, or there's nobody to match
 TIERS = 3               # popularity groups, taken in turn as the board is dealt
 DONE = "done"           # the choice that locks a player's picks in
@@ -71,6 +71,8 @@ class Reveal:
 
 
 class Game(PartyGame):
+    DROP_IN_PHASES = ("pick",)
+    DROP_IN_ACTION_PHASES = ("pick",)
     ACTION_PHASES = ("pick",)     # the host can add time to these
     MIN_PLAYERS = MIN_PLAYERS
     ROUND_PHASES = ("waiting", "pick")     # the round counts from the reveal on
@@ -193,7 +195,7 @@ class Game(PartyGame):
         leaving = self._leaving()
         self.word = self._next_word([card_id for place, card_id in enumerate(self.board) if place not in leaving])
         self.board = self._deal_board(self.word, leaving)
-        self.round_players = [key for key in self.rotation if key in eligible]
+        self._deal_round_players(eligible)
         self.picks, self.done = {}, set()
         self.reveals, self.reveal_index, self.reveal_stage = [], -1, None
         self.results = Counter()

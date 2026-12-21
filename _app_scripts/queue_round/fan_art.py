@@ -34,8 +34,9 @@ def _coming_up():
 
     return ("Each round, one player draws an anime while everyone else guesses it.\n"
             "Guess by searching for the anime: any season of the right show counts.\n\n"
-            f"First right guess: {points(settings.first)} · Later ones: {points(settings.later)}"
-            f" · Artist: {points(settings.artist)} for every two right guesses")
+            f"First right guess: {points(settings.first)} · Second: {points(settings.second)} · Later: {points(settings.later)}\n"
+            f"Artist: {points(settings.artist)} per 25% of guessers who get it, rounded up "
+            f"(max {points(4 * settings.artist)})")
 
 
 def _franchises(data, mal, found):
@@ -122,8 +123,10 @@ class Session(PartySession):
             # A page's first message of the turn goes even with nothing drawn: it paints what's there at once,
             # and draws in the strokes after.
             if fresh or strokes or keep < sent[2]:
-                web_server.push_party_ink({"game": game.id, "turn": game.turn, "keep": keep, "strokes": strokes},
-                                          sid)
+                payload = {"game": game.id, "turn": game.turn, "keep": keep, "strokes": strokes}
+                if key == game.artist and fresh:
+                    payload["redo"] = game.redo_strokes
+                web_server.push_party_ink(payload, sid)
             self.ink_sent[sid] = mark
 
     def _info_card(self, view):
@@ -137,7 +140,7 @@ class Session(PartySession):
 POINTS = "Points:"
 MODE = PartyMode(
     key="fan_art", title=TITLE, settings=Settings,
-    version=2, old_defaults={"rounds": {1: 1}},     # 2: a round went from everyone drawing once to one drawing
+    version=3, old_defaults={"rounds": {1: 1}, "first": {1: 2, 2: 2}},     # 2: one drawing a round; 3: 3/2/1 scoring
     labels={"pick": "Choose an anime to draw (seconds)", "draw": "Draw and guess (seconds)",
             "result": "Show the answer, with its theme (seconds)",
             "hints": "Letter hints: the title as blanks at half time, a couple of letters near the end",
@@ -146,10 +149,11 @@ MODE = PartyMode(
             "target": "Target score (0 for none)",
             "tiebreak": "Tie for the lead: play on until someone's ahead",
             "first": f"{POINTS} the first right guess",
-            "later": f"{POINTS} each right guess after the first",
-            "artist": f"{POINTS} the artist, for every two right guesses (rounded up)"},
+            "second": f"{POINTS} the second right guess",
+            "later": f"{POINTS} each right guess after the first two",
+            "artist": f"{POINTS} the artist, per 25% of guessers who get it (rounded up)"},
     limits={"pick": (5, 120), "draw": (20, 300), "result": (2, 60), "hints": (0, 1), "reroll": (0, 1), "rounds": (0, 999),
-            "target": (0, 999), "tiebreak": (0, 1), "first": (0, 10), "later": (0, 10), "artist": (0, 10)},
+            "target": (0, 999), "tiebreak": (0, 1), "first": (0, 10), "second": (0, 10), "later": (0, 10), "artist": (0, 10)},
     build_deck=_build_deck, deck_args=lambda: (party_session.difficulty_ranges(),),
     minimum=lambda _settings: DECK_MINIMUM, requirement="anime with cover art (one per franchise)",
     count_noun="anime",

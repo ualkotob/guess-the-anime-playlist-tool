@@ -179,6 +179,16 @@ class Catalog:
         tracks = self._tracks[anime.id]
         return replace(anime, tracks=tracks, metadata_entry=tracks[0] if tracks else None)
 
+    def best_known(self, count):
+        """The ids of the count best-known anime, one per franchise: ones anybody playing is likely to know."""
+        found = {}
+        for anime, _names in sorted(self._index(), key=lambda row: -row[0].members):
+            if self._visible(anime):
+                found.setdefault(anime.franchise, anime.id)
+                if len(found) == count:
+                    break
+        return list(found.values())
+
     @staticmethod
     def _themes(mal_id):
         return theme_entries(mal_id)

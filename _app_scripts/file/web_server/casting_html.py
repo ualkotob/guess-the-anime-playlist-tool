@@ -82,6 +82,9 @@ HTML = r"""
   #casting .cs-film img { display: block; width: 100%; aspect-ratio: 2 / 3; object-fit: cover; background: #000 }
   #casting .cs-film figcaption { padding: 4px 6px; font-size: .75em; line-height: 1.3 }
   #casting .cs-film figcaption span { display: block; color: #999 }
+  #casting .cs-film[data-best="true"] { border-color: #ffc428 }
+  #casting .cs-film figcaption .cs-credit-votes { margin-top: 3px; color: #ddd; font-weight: 600 }
+  #casting .cs-film[data-best="true"] .cs-credit-votes { color: #ffc428 }
   @container party-content (min-width: 320px) and (max-width: 699px) {
     #casting .cs-shows { max-width: 390px }
     #casting .cs-palette { padding: 8px }
@@ -169,6 +172,7 @@ HTML = r"""
     rules.replaceChildren(
       item('Everyone votes on ', bold('one of six anime'), ': three popular, two less so, one obscure.'),
       item('Then everyone secretly ', bold('casts the players'), ' as its characters, one role each, ', bold('yourself included'), '.'),
+      item('Joining late? Vote for the show. If the cast is already set, you can still cast the existing players and score for agreeing with the group.'),
       item('Each role goes to whoever ', bold('most people'), ' cast in it, clearest first. A tie is a ', bold('coin flip'), '.'),
       ...(view.wildcard ? [item('The last role is a ', bold('wildcard'), ': someone from deeper in the cast.')] : []));
     panel.querySelector('.cs-scoring').replaceChildren(
@@ -358,18 +362,24 @@ HTML = r"""
     const line = document.createElement('div');
     if (mine !== null && mine !== undefined) line.append('You cast ', chip(names[mine]), '. ');
     if (decided) {
-      line.append(step.method === 'left' ? 'Last one left: ' : 'Cast: ', chip(step.winner), '.');
-      const points = step.awards.find(award => award.name === names[view.own_index])?.points || 0;
-      const ownBonus = step.winner === names[view.own_index] ? step.self_bonus : 0;
+      const reason = { left: 'Last one left: ', draw: 'Cast by draw: ', flip: 'Cast by tie break: ' };
+      line.append(reason[step.method] || 'Cast: ', chip(step.winner),
+        step.voters ? ' (' + step.votes + ' of ' + step.voters + ' votes).' : ' (no votes).');
+      const points = step.awards.find(award => award.name === myName())?.points || 0;
+      const ownBonus = step.winner === myName() ? step.self_bonus : 0;
+      const agreed = points - ownBonus;
       const score = document.createElement('div');
       score.className = 'cs-score';
       score.dataset.earned = points > 0;
       score.append(bold(points ? '+' + pointsText(points) : 'No points'));
-      if (ownBonus) score.append(' · includes +' + ownBonus + ' self-cast');
+      if (agreed) score.append(' · +' + agreed + ' for matching the cast');
+      if (ownBonus) score.append(' · +' + ownBonus + ' self-cast bonus');
       text.append(line, score);
     } else {
       line.append(counted && step.method === 'flip' ? 'A tie…' : counted && step.method === 'draw' ? 'Nobody left has a vote…' : 'Counting the votes…');
-      text.append(line);
+      text.append(line, Object.assign(document.createElement('small'), {
+        textContent: '+' + pointsText(view.scoring.agree) + ' if your pick matches the cast.'
+      }));
     }
     box.append(image(role.cover, role.name), text);
     result.replaceChildren(box);
@@ -384,11 +394,15 @@ HTML = r"""
     const key = JSON.stringify(entry);
     if (films.dataset.key === key) return;
     films.dataset.key = key;
+    const best = Math.max(0, ...entry.roles.map(role => role.votes));
     films.replaceChildren(...entry.roles.map(role => {
       const figure = document.createElement('figure');
       figure.className = 'cs-film';
+      figure.dataset.best = best > 0 && role.votes === best;
       const caption = document.createElement('figcaption');
-      caption.append(bold(role.name), Object.assign(document.createElement('span'), { textContent: role.show }));
+      caption.append(bold(role.name), Object.assign(document.createElement('span'), { textContent: role.show }),
+        Object.assign(document.createElement('span'), { className: 'cs-credit-votes',
+          textContent: role.voters ? role.votes + ' of ' + role.voters + ' votes' : 'No votes' }));
       figure.append(image(role.cover, role.name), caption, Party.zoomButton(role));
       return figure;
     }));
@@ -410,11 +424,12 @@ HTML = r"""
       waiting: needMore || view.status || 'The next show starts soon.',
       vote: late + (view.skipped ? view.skipped + ' ' : '') + (view.can_vote
         ? 'Tap the show you want to cast. You can change your vote until time’s up. ' + ready + ' voted.' : ready + ' voted.'),
-      pick: late + (pickShown() ? 'The votes are in.' : 'Counting the votes…'),
+      pick: (pickShown() ? 'The votes are in.' : 'Counting the votes…'),
       cast: late + (view.can_cast
-        ? 'Put a different player in every role, yourself included. You can change it until time’s up, even after locking in. ' + ready + ' locked in.'
+        ? (view.guest_caster ? 'You joined after the cast was set. Cast the existing players to earn agreement points. '
+          : 'Put a different player in every role, yourself included. ') + 'You can change it until time’s up, even after locking in. ' + ready + ' locked in.'
         : ready + ' locked in.'),
-      reveal: '', photo: '', recap: 'Round ' + view.round, credits: 'Every role, round by round.', finished: '',
+      reveal: '', photo: '', recap: 'Round ' + view.round, credits: 'Your roles, most votes first.', finished: '',
     }[view.phase] || '';
     setText(panel.querySelector('.pp-info'), info);
     renderResult();

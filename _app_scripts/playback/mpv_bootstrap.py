@@ -47,15 +47,15 @@ def ensure_mpv_dll():
 
     try:
         if not messagebox.askyesno(
-            "mpv not found",
-            f"{MPV_DLL_NAME} was not found in the application folder.\n\n"
-            "Download it automatically from GitHub? (~30 MB)\n\n"
-            "This is required to play media.",
-            icon="warning"
+            "Set Up the Video Player",
+            "The app plays videos with mpv, a free media player, and it isn't here yet.\n\n"
+            "Download it now? (about 30 MB from GitHub, saved next to this program)\n\n"
+            "This is only needed once.",
         ):
-            messagebox.showerror(
-                "Cannot continue",
-                f"{MPV_DLL_NAME} is required. Exiting."
+            messagebox.showinfo(
+                "Video Player Needed",
+                f"The app can't start without mpv ({MPV_DLL_NAME}), so it will close now.\n\n"
+                "Start it again when you're ready to download it."
             )
             sys.exit(1)
 

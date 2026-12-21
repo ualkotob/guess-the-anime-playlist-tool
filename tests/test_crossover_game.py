@@ -54,7 +54,8 @@ def test_host_hands_off_the_clue_and_deals_fresh_pair_offers():
     original_pairs = game.pairs.copy()
     game.synchronize_players({**names, "late": "New Player"}, 1)
     request = {"game": game.id, "turn": game.turn, "phase": "clue", "role_revision": 0, "seat": 2}
-    assert not game.assign_turn({**request, "seat": 4}, 2)
+    assert 4 in game.turn_assignment(2)["eligible"]
+    assert not game.assign_turn({**request, "seat": 5}, 2)
     assert game.assign_turn(request, 2)
     assert game.pairs != original_pairs
     assert not game.view(2, previous)["pairs"]

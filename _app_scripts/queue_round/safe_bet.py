@@ -34,7 +34,8 @@ def _coming_up():
             "betting ends.\n\n"
             f"{'Closest bet without going over' if settings.not_over else 'Closest bet'}: "
             f"{points(settings.closest)} (+{settings.exact} if exact)"
-            f" · Namer: {points(settings.beat)} for every bet under their count")
+            f"\nNamer: {points(settings.beat)} per 25% of bets beaten, rounded up. "
+            f"Beat all bets: +{points(settings.perfect)} extra (max {points(4 * settings.beat + settings.perfect)})")
 
 
 def _build_deck(_source):
@@ -114,10 +115,12 @@ MODE = PartyMode(
             "closest": f"{POINTS} the closest bet, over or under (ties all score)",
             "not_over": "Closest without going over: a bet over the count scores nothing",
             "exact": f"{POINTS} more when that bet is exact",
-            "beat": f"{POINTS} the namer, for every bet under their count"},
+            "beat": f"{POINTS} the namer, per 25% of submitted bets beaten (rounded up)",
+            "perfect": f"{POINTS} extra for beating every submitted bet"},
     limits={"pick": (5, 120), "reroll": (0, 1), "bet": (5, 120), "answer": (5, 60), "result": (3, 60),
             "rounds": (0, 999), "not_over": (0, 1),
-            "target": (0, 999), "tiebreak": (0, 1), "closest": (0, 10), "exact": (0, 10), "beat": (0, 10)},
+            "target": (0, 999), "tiebreak": (0, 1), "closest": (0, 10), "exact": (0, 10), "beat": (0, 10),
+            "perfect": (0, 10)},
     build_deck=_build_deck, minimum=lambda _settings: OFFERS, requirement="categories",
     count_noun="categories", make_game=_make_game, session=Session, coming_up=_coming_up, banner=BANNER,
     lobby_settings=("rounds", "target", "tiebreak", "answer"),

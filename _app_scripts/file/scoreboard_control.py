@@ -10,6 +10,7 @@ Handles:
 
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -410,10 +411,58 @@ def load_rules(filename=None, folder=None):
         return {}
 
 
+_LINK_WIDTH = 30        # characters: longer links are split, as the scoreboard widens to its longest line
+
+
+def _with_link(line, url):
+    """Put *url* in place of [URL] in a server footer line.
+
+    A long link goes on lines of its own under the text, at the size of the rules. It only breaks before
+    a hyphen or the domain, so each line plainly carries on from the last.
+    """
+    if len(url) <= _LINK_WIDTH or "[URL]" not in line:
+        return line.replace("[URL]", url)
+    before, after = line.split("[URL]", 1)
+    indent, heading, before = re.match(r"(>* ?)((?:#+ )?)(.*)", before).groups()
+
+    # Bold and other styles that are on at [URL] have to end and start again on every line.
+    styles = []
+    for mark in re.findall(r"\*\*|__|~~|\*|_", before):
+        styles.remove(mark) if mark in styles else styles.append(mark)
+    start, end = "".join(styles), "".join(reversed(styles))
+    before = before.rstrip()
+    before = before[:-len(start)].rstrip() if start and before.endswith(start) else before + end
+    after = after[len(end):].strip() if after.startswith(end) else start + after.strip()
+
+    name, dot, domain = url.partition(".")
+    parts = [""]
+    for word in re.findall(r"-?[^-]+", name):
+        if parts[-1] and len(parts[-1] + word) > _LINK_WIDTH:
+            parts.append("")
+        parts[-1] += word
+    parts.append(dot + domain)
+    lines = [indent + heading + before] if before else []
+    lines += [indent + start + part + end for part in parts]
+    if after:
+        lines.append(indent + heading + after.replace("[URL]", url))
+    return "\n".join(lines)
+
+
+_last_rules = None      # the last set_rules() arguments, for resend_rules()
+
+
+def resend_rules():
+    """Send the last rules again, as when the players' link changes (the server footer shows it)."""
+    if _last_rules is not None:
+        set_rules(*_last_rules)
+
+
 def set_rules(rules_dict, type=None, web_server=None, push_web_toggles=None):
     """Format *rules_dict* and send it to the scoreboard (and web clients if running)."""
+    global _last_rules
     if not rules_dict:
         return
+    _last_rules = (rules_dict, type, web_server, push_web_toggles)
 
     rules_txt = f"[RULES]{chr(10).join(rules_dict.get('global_title', []))}\n"
     if type == "anime":
@@ -437,10 +486,10 @@ def set_rules(rules_dict, type=None, web_server=None, push_web_toggles=None):
         if web_server.is_running():
             if push_web_toggles:
                 push_web_toggles()
-            if not web_server.is_local_running():
-                footer = "\n".join(rules_dict.get("server_footer", []))
-                url    = web_server.get_url().replace("http://", "").replace("https://", "")
-                rules_txt += "\n" + footer.replace("[URL]", url)
+            url = web_server.get_url().replace("http://", "").replace("https://", "")
+            if url:     # none yet while a quick tunnel is getting its link
+                for line in rules_dict.get("server_footer", []):
+                    rules_txt += "\n" + _with_link(line, url)
 
     send_command(rules_txt)
 

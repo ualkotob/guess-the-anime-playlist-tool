@@ -1,7 +1,7 @@
 """Rules for Witness, after Unusual Suspects: a lineup of 12 anime characters, and one player, the witness, who
 secretly knows which of them is the target. Four times a case the witness picks one of three questions about
 personality ("Would they volunteer to be the decoy?") and answers yes or no. After each of the first three answers,
-everyone else privately cuts 4, then 3, then 2 of the portraits they think are innocent. After the fourth, they name
+everyone else privately selects the 8, then 5, then 3 remaining suspects they want to keep. After the fourth, they name
 the target from the suspects still in play, including ones they personally cut.
 
 The lineup comes from the playlist, one character per franchise, taking the popularity groups in turn, each the
@@ -19,9 +19,9 @@ suspense comes the verdict: an innocent returns to the lineup, or the target end
 When final guesses are in, wrong guesses are spotlit first, followed by the target. Every case ends with the full
 lineup and all identities and verdicts visible.
 
-Scoring, at the end of the case: a guesser scores for each cut round in which they didn't cut the target, up to the
-round they did (a round scores only if all its cuts were made), and more for naming the target. The witness scores
-for each guesser who names it.
+Scoring, at the end of the case: a guesser scores for each completed selection while the target remains on their
+shortlist, and earns a separate award for naming the target. The witness scores for the share of guessers who
+name it, in quarters rounded up.
 
 A case is a round: one witness's turn, round the table. A case the witness doesn't start (no first answer in time)
 is skipped, uncounted, and so is one the witness leaves.
@@ -31,18 +31,20 @@ from collections import Counter
 from dataclasses import dataclass
 
 from _app_scripts.queue_round import party_history
-from _app_scripts.queue_round.party_game import ALL_IN_SECONDS, RECAP_SECONDS, PartyGame
+from _app_scripts.queue_round.party_game import (
+    ALL_IN_SECONDS, RECAP_SECONDS, PartyGame, quarter_points, quarter_points_text,
+)
 
 
 TITLE = "Witness"
-MIN_PLAYERS = 3
+MIN_PLAYERS = 2
 LINEUP = 12             # portraits in a case: two rows of 6 on the screen
 LETTERS = "ABCDEFGHIJKL"
 CUTS = (4, 3, 2)        # portraits each guesser cuts after the first three answers, leaving 3 standing
 QUESTIONS = len(CUTS) + 1
 OFFERS = 3              # questions the witness chooses from, each from a different theme
 TIERS = 3               # popularity groups, taken in turn as the lineup is dealt
-MIN_CUTTERS = 2         # a spotlight needs at least two guessers who all cut the same portrait
+MIN_CUTTERS = 2         # more than one guesser must agree on an exclusion in a group case
 DONE = "done"           # the choice that locks a player's cuts (or final guess) in
 YES, NO = "yes", "no"
 SUSPENSE = 3.0          # a spotlit portrait waits this long for its verdict
@@ -65,9 +67,9 @@ class Settings:
     rounds: int = 0         # the game ends after this many cases (one witness each); 0 for no limit
     target: int = 0         # ...or once someone reaches this score; 0 for none
     tiebreak: bool = False  # a tie for the lead at the end plays on, a case at a time, until someone's ahead
-    safe: int = 1           # a guesser, for each cut round that misses the target, until they cut it
+    safe: int = 1           # a guesser, for each completed selection with the target still on their shortlist
     named: int = 2          # a guesser who names the target
-    witness: int = 1        # the witness, for each guesser who names the target
+    witness: int = 1        # the witness, for each quarter of guessers who name the target (rounded up)
 
 
 @dataclass(frozen=True)
@@ -87,6 +89,8 @@ def letter(place):
 
 
 class Game(PartyGame):
+    DROP_IN_PHASES = ("ask", "question", "cut", "guess")
+    DROP_IN_ACTION_PHASES = ("cut", "guess")
     ACTION_PHASES = ("ask", "cut", "guess")     # the host can add time to these
     MIN_PLAYERS = MIN_PLAYERS
     OPENING_PHASES = ("ask",)
@@ -125,7 +129,8 @@ class Game(PartyGame):
         self.asked = []             # (question id or None for one let run out, "yes"/"no" or None), as shown
         self.pending = None         # (question id, answer): the next answer, given early, held until the cut closes
         self.cuts = {}              # guesser -> [places cut in each cut round]
-        self.picks = {}             # guesser -> places picked in this cut (or their final guess), in the order picked
+        self.completed_cuts = {}    # guesser -> completed selection rounds (for partial-credit scoring)
+        self.picks = {}             # guesser -> suspects selected to keep (or their final guess), in the order picked
         self.done = set()           # guessers who've locked their picks in
         self.guesses = {}           # guesser -> the place they named
         self.spotlights = []        # places stepping into the spotlight after this cut, in order
@@ -217,12 +222,13 @@ class Game(PartyGame):
         else:
             order = self.rotation
         self.witness = self._scheduled_turn_player = next(key for key in order if key in eligible)
-        self.round_players = [key for key in self.rotation if key in eligible]
+        self._deal_round_players(eligible)
         self.lineup = self._deal_lineup()
         self.target = self.rng.randrange(len(self.lineup))
         self.asked, self.pending = [], None
         self.offers = self._offer()
         self.cuts = {key: [] for key in self.guessers()}
+        self.completed_cuts = {key: set() for key in self.guessers()}
         self.picks, self.done, self.guesses = {}, set(), {}
         self.spotlights, self.spot_index, self.cleared, self.caught = [], -1, [], False
         self.revealing_guesses = False
@@ -246,10 +252,23 @@ class Game(PartyGame):
         self.pending = None
         self.offers = self._offer()
         self.cuts = {key: [] for key in self.guessers()}
+        self.completed_cuts = {key: set() for key in self.guessers()}
 
     def guessers(self):
         """Everyone dealt into the case but the witness, in turn order."""
         return [key for key in self.round_players if key != self.witness]
+
+    def _admit_round_players(self, now):
+        arrivals = super()._admit_round_players(now)
+        previous_cuts = max((len(cuts) for cuts in self.cuts.values()), default=0)
+        for key in arrivals:
+            # Earlier selections were missed, and cannot earn points retrospectively.
+            self.cuts[key] = [[] for _ in range(previous_cuts)]
+            self.completed_cuts[key] = set()
+        return arrivals
+
+    def _scoring_guessers(self):
+        return self._scoring_players(self.guessers(), self.guesses)
 
     def _playing_guessers(self):
         active = self._active()
@@ -277,14 +296,30 @@ class Game(PartyGame):
             self.deadline = end
             self._touch()
 
-    def needed(self):
-        """How many portraits each guesser picks now: this cut's count, or one for the final guess."""
+    def keep_options(self, key):
+        """The portraits this guesser can still keep on their shortlist."""
+        excluded = self._cut_by(key) | set(self.cleared)
+        return [place for place in range(len(self.lineup)) if place not in excluded]
+
+    def needed(self, key=None):
+        """The size of the shortlist to select now, or one for the final guess."""
         if self.phase == "cut":
-            return CUTS[min(len(self.asked), len(CUTS)) - 1]
+            size = len(self.lineup) - sum(CUTS[:len(self.asked)])
+            return min(size, len(self.keep_options(key))) if key is not None else size
         return 1 if self.phase == "guess" else 0
 
     def _cut_by(self, key):
         return {place for places in self.cuts.get(key, ()) for place in places}
+
+    def safe_cut_count(self, key):
+        """Completed selections before ruling out the target, worth a point each by default."""
+        safe = 0
+        for index, places in enumerate(self.cuts.get(key, ())):
+            if self.target in places:
+                break
+            if index in self.completed_cuts.get(key, ()):
+                safe += 1
+        return safe
 
     # ── actions ───────────────────────────────────────────────────────────
     def submit(self, key, event, now):
@@ -300,15 +335,15 @@ class Game(PartyGame):
             return False
         choice = event.get("choice")
         picks = list(self.picks.get(key, ()))
-        need = self.needed()
+        need = self.needed(key)
         if choice == DONE:
             if len(picks) != need or key in self.done:
                 return False
             self.done.add(key)
         elif isinstance(choice, str) and choice.isdigit() and len(choice) <= 2 and int(choice) < len(self.lineup):
             place = int(choice)
-            if self.phase == "cut" and place in self._cut_by(key):
-                return False                # already cut
+            if self.phase == "cut" and place not in self.keep_options(key):
+                return False                # already ruled out or confirmed innocent
             if self.phase == "guess" and place in self.cleared:
                 return False                # confirmed innocent by a spotlight
             if place in picks:
@@ -397,14 +432,24 @@ class Game(PartyGame):
                 self._next_turn(now)
 
     def _close_cut(self, now):
-        """The cuts go in as they stand (locked in or not). Then any portrait every guesser has now cut steps into the
-        spotlight, in random order."""
+        """A completed shortlist rules out the unselected suspects. An incomplete shortlist keeps the previous one.
+        Then each newly unanimous exclusion steps into the spotlight."""
+        index = len(self.asked) - 1
         for key in self.guessers():
-            self.cuts.setdefault(key, []).append(list(self.picks.get(key, ())))
+            picks = self.picks.get(key, ())
+            available = self.keep_options(key)
+            if available and len(picks) == self.needed(key):
+                ruled_out = [place for place in available if place not in picks]
+                self.completed_cuts[key].add(index)
+            else:
+                ruled_out = []
+            self.cuts.setdefault(key, []).append(ruled_out)
         self.picks, self.done = {}, set()
-        playing = self._playing_guessers()
+        cutters = self._scoring_players(self.guessers(), {key for key, cuts in self.completed_cuts.items() if cuts})
+        playing = [key for key in self._playing_guessers() if key in cutters]
         spotlit = set(self.cleared)
-        if len(playing) >= MIN_CUTTERS:
+        # In a two-player case each of the sole guesser's exclusions is unanimous.
+        if len(playing) >= MIN_CUTTERS or len(playing) == len(cutters) == 1:
             everyone = set.intersection(*(self._cut_by(key) for key in playing))
             self.spotlights = [place for place in sorted(everyone - spotlit)]
             self.rng.shuffle(self.spotlights)
@@ -457,21 +502,19 @@ class Game(PartyGame):
         self._set_phase("reveal", now, setting="reveal")
 
     def _score(self):
-        """Score the case (once): each guesser's safe cut rounds up to the one that cut the target, a right final
-        guess, and the witness for each right guess."""
+        """Score the case once: safe selections, a correct final guess, and the witness's share."""
         if self.scored:
             return
         settings = self.settings
         results = Counter()
-        for key in self.guessers():
-            for count, places in zip(CUTS, self.cuts.get(key, ())):
-                if self.target in places:
-                    break
-                if len(places) == count:
-                    results[key] += settings.safe
+        guessers = self.guessers()
+        named = 0
+        for key in guessers:
+            results[key] += self.safe_cut_count(key) * settings.safe
             if self.guesses.get(key) == self.target:
                 results[key] += settings.named
-                results[self.witness] += settings.witness
+                named += 1
+        results[self.witness] += quarter_points(named, len(self._scoring_guessers()), settings.witness)
         self.results = {key: points for key, points in results.items() if points}
         for key, points in self.results.items():
             if key in self.seats:
@@ -514,6 +557,8 @@ class Game(PartyGame):
         return {
             "turn": self.rounds,
             "witness": name.get(self.witness),
+            "guessers": len(self._scoring_guessers()),
+            "safe_cuts": {name[key]: self.safe_cut_count(key) for key in self.guessers() if key in name},
             # Nested on purpose: a top-level "filename" would count the case as a played theme.
             "target": {"name": target.name, "anime": target.anime, "entry": target.metadata_entry},
             "questions": [[self._question_text(qid), answer] for qid, answer in self.asked],
@@ -577,6 +622,7 @@ class Game(PartyGame):
                     if self.target in places and player in name:
                         cut_by.append({"name": name[player], "round": number})
             reveal = {**self.portrait(self.target, True), "caught": self.caught, "cut_by": cut_by,
+                      "guessers": len(self._scoring_guessers()),
                       "named_by": [name[player] for player in self.guessers()
                                    if self.guesses.get(player) == self.target and player in name]}
         players = [{"name": name[player], "done": player in self.done}
@@ -595,7 +641,8 @@ class Game(PartyGame):
             "asked": asked,
             "questions": QUESTIONS,
             "cuts": list(CUTS),
-            "need": self.needed(),
+            "need": self.needed(key) if guessing else self.needed(),
+            "keep_options": self.keep_options(key) if guessing and phase == "cut" else [],
             "cut_number": len(self.asked) if phase == "cut" else None,
             "spotlight": spotlight,
             "revealing_guesses": self.revealing_guesses,
@@ -612,6 +659,7 @@ class Game(PartyGame):
             "own_cuts": own_cuts,
             "own_picks": list(self.picks.get(key, ())),
             "own_guess": self.guesses.get(key) if revealed else None,
+            "own_safe_cuts": self.safe_cut_count(key) if revealed and guessing else None,
             "locked": key in self.done,
             "can_cut": guessing and key in active and phase == "cut",
             "can_guess": guessing and key in active and phase == "guess",
@@ -622,7 +670,8 @@ class Game(PartyGame):
                        if player in name] if revealed else [],
             "own_points": self.results.get(key, 0) if revealed else None,
             "names": self.settings.names,
-            "scoring": {field: getattr(self.settings, field) for field in ("safe", "named", "witness")},
+            "scoring": {"safe": self.settings.safe, "named": self.settings.named, "witness": self.settings.witness,
+                        "share_tiers": quarter_points_text(self.settings.witness)},
             "waiting_for": waiting,
             "playing": self.playing if phase != "finished" else None,
             "last_turn": phase == "recap" and self._limits_reached(),

@@ -7,6 +7,7 @@ call :func:`import_data_from_package` exactly as before.
 from __future__ import annotations
 from core.game_state import state
 
+import gc
 import gzip
 import json
 import os
@@ -72,23 +73,70 @@ def _sync_imported_catalog(name):
         anisongdb.sync_catalog_to_metadata()
 
 
+def _is_ready_to_use(imported_stores):
+    """Whether the package's snapshots already hold its catalogs' themes, matched by this version of the app."""
+    from _app_scripts.theme import animethemes, anisongdb
+
+    files, anime = imported_stores.get('file_metadata'), imported_stores.get('anime_metadata')
+    return bool(files and anime
+                and animethemes.registered_projection_version(files) >= animethemes.PROJECTION_VERSION
+                and anisongdb.registered_projection_version(files, anime) >= anisongdb.PROJECTION_VERSION)
+
+
+def _has_own_matching():
+    """Whether this user has reviewed matches that differ from the published ones."""
+    for mal_id, personal in state.metadata.anime_metadata_overrides.items():
+        decisions = personal.get('anisongdb_matching') if isinstance(personal, dict) else None
+        if decisions:
+            published = (state.metadata.anime_metadata.get(mal_id) or {}).get('anisongdb_matching') or {}
+            if any(published.get(key) != value for key, value in decisions.items()):
+                return True
+    return False
+
+
+def _provider_files(entry):
+    return {
+        filename.casefold()
+        for versions in (entry.get('themes') or {}).values()
+        for files in versions.values()
+        for filename, properties in files.items()
+        if isinstance(properties, dict) and properties.get('source') == 'ANISONGDB'
+    }
+
+
+def _has_moved_files(package_files):
+    """Whether an anime missing from the package still has an AniSongDB file the package gives another one."""
+    kept = set()
+    for mal_id, entry in state.metadata.file_metadata.items():
+        if mal_id not in package_files:
+            kept |= _provider_files(entry)
+    return bool(kept) and any(kept & _provider_files(entry) for entry in package_files.values())
+
+
 def _apply_package_stores(imported_stores):
     """Apply a package in source-to-release precedence order.
 
-    Raw provider catalogs are projected first.  The package's normal metadata
-    snapshots and publisher overrides are then applied over that projection,
+    A published package's snapshots already hold the themes of its catalogs, so
+    they're used as they are. Matching the catalogs again takes much longer than
+    the rest of the import. It's only for a package that is partial or was made
+    by an older version, and for a user whose own data changes the matches.
+
+    Raw provider catalogs are then projected first.  The package's normal
+    metadata snapshots and publisher overrides are applied over that projection,
     so a curated correction (for example, an artist missing upstream) cannot
     be immediately replaced by the raw catalog bundled in the same package.
     The recipient's own override dictionaries are never changed here and are
     re-applied by ``load_metadata`` after the result is saved.
     """
     counts = {}
+    ready = _is_ready_to_use(imported_stores)
 
     for name in _PROVIDER_CATALOG_STORES:
         if name not in imported_stores:
             continue
         counts[name] = _merge_package_store(name, imported_stores[name])
-        _sync_imported_catalog(name)
+        if not ready:
+            _sync_imported_catalog(name)
 
     normal_stores = (
         name
@@ -115,9 +163,12 @@ def _apply_package_stores(imported_stores):
 
     if anisongdb.has_catalog():
         anisongdb.build_indexes(force=True)
-        matching_update = any(isinstance(anime, dict) and "anisongdb_matching" in anime
-                              for name in ("anime_metadata", "anime_metadata_overrides")
-                              for anime in (imported_stores.get(name) or {}).values())
+        if ready:
+            matching_update = _has_own_matching() or _has_moved_files(imported_stores['file_metadata'])
+        else:
+            matching_update = any(isinstance(anime, dict) and "anisongdb_matching" in anime
+                                  for name in ("anime_metadata", "anime_metadata_overrides")
+                                  for anime in (imported_stores.get(name) or {}).values())
         if matching_update or anisongdb.registered_projection_version() < anisongdb.PROJECTION_VERSION:
             anisongdb.sync_catalog_to_metadata()
 
@@ -330,5 +381,23 @@ def import_data_from_package(source, is_local=False, prompt=True):
                 status_label.config(text="Ready", fg="white")
 
     # Start import in thread to keep UI responsive
-    import_thread = threading.Thread(target=do_import, daemon=True)
+    def run_import():
+        from _app_scripts.toggles import shortcut_dispatch
+
+        # Reading and saving this much data keeps Python busy for up to a second at a time. Windows holds
+        # up every program's mouse and keyboard until the shortcut hooks answer, so take them out meanwhile.
+        shortcut_dispatch.stop_hooks()
+        gc_enabled = gc.isenabled()
+        gc.disable()        # as at startup: the data has no cycles, and each pass over it freezes the app
+        try:
+            do_import()
+        finally:
+            if gc_enabled:
+                gc.enable()
+            shortcut_dispatch.start_hooks()
+        from _app_scripts.playlists import playlist
+
+        state.widgets.root.after(0, playlist.ensure_starter_playlist)
+
+    import_thread = threading.Thread(target=run_import, daemon=True)
     import_thread.start()

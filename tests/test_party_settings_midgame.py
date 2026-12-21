@@ -127,3 +127,30 @@ def test_deck_settings_wait_for_the_next_game(monkeypatch):
     timeline_session = session_for(timeline.MODE, lobby)
     assert timeline_session._applies_now("start_cards")         # dealt again from the lobby
     assert not session_for(timeline.MODE, make_game())._applies_now("start_cards")
+
+
+def test_end_conditions_are_highlighted_and_bidding_war_settings_apply_to_the_next_auction(monkeypatch):
+    from _app_scripts.data import config_io
+    from _app_scripts.queue_round import bidding_war, storyteller, timeline
+    from test_bidding_war_game import make_game as make_bidding_war
+
+    monkeypatch.setattr(config_io, "save_config", lambda: None)
+    for mode, game, expected in (
+        (storyteller.MODE, make_game(), {"rounds", "target", "tiebreak"}),
+        (timeline.MODE, SimpleNamespace(id="timeline", phase="lobby", settings=timeline.MODE.settings),
+         {"cards", "target", "tiebreak"}),
+    ):
+        fields = session_for(mode, game)._settings_form()["fields"]
+        assert {field["key"] for field in fields if field.get("end_condition")} == expected
+
+    game, _ = make_bidding_war()
+    session = session_for(bidding_war.MODE, game)
+    try:
+        fields = {field["key"]: field for field in session._settings_form()["fields"]}
+        assert fields["rounds"]["end_condition"] and fields["rounds"]["value"] == 0
+        assert fields["lots"]["next_auction"] and fields["credits"]["next_auction"]
+        session._change_settings({"rounds": 2, "credits": 24}, 6)
+        assert game.settings.rounds == 2 and game.settings.credits == 24
+        assert game.bankroll == 16 and bidding_war.settings_config()["rounds"] == 2
+    finally:
+        bidding_war.load_settings({})

@@ -328,19 +328,27 @@ def _handle_host_action(action: str, data: dict):
             seconds = max(0, int(data.get('seconds', 0) or 0))
             peek_dispatch.set_auto_reveal_seconds(seconds, toggle=False)
             bonus_answers._push_web_toggles()
-        elif action in ('toggle_storyteller', 'toggle_timeline', 'toggle_imposter',
+        elif action == 'set_show_retired_party_games':
+            from _app_scripts.queue_round import party
+            show = data.get('show')
+            if isinstance(show, bool):
+                party.set_show_retired_games(show)
+        elif action in ('toggle_storyteller', 'toggle_timeline', 'toggle_imposter', 'toggle_crossover',
                         'toggle_higher_lower', 'toggle_majority', 'toggle_fake_title', 'toggle_fan_art',
                         'toggle_hot_takes', 'toggle_whod_win', 'toggle_safe_bet', 'toggle_plot_points',
-                        'toggle_vibe_check', 'toggle_bidding_war', 'toggle_witness', 'toggle_casting'):
-            from _app_scripts.queue_round import (bidding_war, casting, fake_title, fan_art, higher_lower, hot_takes,
-                                                  imposter, majority, plot_points, safe_bet, storyteller, timeline,
-                                                  vibe_check, whod_win, witness)
+                        'toggle_vibe_check', 'toggle_bidding_war', 'toggle_witness', 'toggle_casting',
+                        'toggle_cash_out', 'toggle_getting_warmer'):
+            from _app_scripts.queue_round import (bidding_war, cash_out, casting, crossover, fake_title, fan_art, getting_warmer,
+                                                  higher_lower, hot_takes, imposter, majority, plot_points, safe_bet, storyteller,
+                                                  timeline, vibe_check, whod_win, witness)
             game = {'toggle_storyteller': storyteller, 'toggle_timeline': timeline, 'toggle_imposter': imposter,
+                    'toggle_crossover': crossover,
                     'toggle_higher_lower': higher_lower,
                     'toggle_majority': majority, 'toggle_fake_title': fake_title, 'toggle_fan_art': fan_art,
                     'toggle_hot_takes': hot_takes, 'toggle_whod_win': whod_win, 'toggle_safe_bet': safe_bet,
                     'toggle_plot_points': plot_points, 'toggle_vibe_check': vibe_check,
-                    'toggle_bidding_war': bidding_war, 'toggle_witness': witness, 'toggle_casting': casting}[action]
+                    'toggle_bidding_war': bidding_war, 'toggle_witness': witness, 'toggle_casting': casting,
+                    'toggle_cash_out': cash_out, 'toggle_getting_warmer': getting_warmer}[action]
             game.toggle_queue(lambda message, error=False: web_server.push_party_queue_message(
                 data.get('_sid'), message, error=error))
         elif action in ('stop_queues', 'stop_lightning'):

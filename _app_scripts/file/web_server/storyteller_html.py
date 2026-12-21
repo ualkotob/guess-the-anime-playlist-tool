@@ -60,6 +60,7 @@ HTML = r"""
         No need to know the anime: a clue about the cover works too.</li>
       <li>Everyone else <strong>plays an anime</strong> from their hand that fits the clue.</li>
       <li>Then everyone <strong>votes</strong> for the storyteller’s anime.</li>
+      <li>New arrivals can join the vote even if they missed the decoys.</li>
       <li>You can swap the anime you played, or change your vote, until time’s up.</li>
     </ol>
     <h4>Scoring</h4>

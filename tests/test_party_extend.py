@@ -72,7 +72,8 @@ def test_the_added_time_survives_a_settings_change_and_a_pause():
     assert game.can_extend(41)
 
 
-@pytest.mark.parametrize("game", ["bidding_war", "casting", "crossover", "fake_title", "fan_art", "higher_lower",
+@pytest.mark.parametrize("game", ["bidding_war", "cash_out", "casting", "crossover", "fake_title", "fan_art",
+                                  "getting_warmer", "higher_lower",
                                   "hot_takes", "imposter", "majority", "plot_points", "safe_bet", "storyteller",
                                   "timeline", "vibe_check", "whod_win", "witness"])
 def test_every_game_names_the_phases_its_players_act_in(game):

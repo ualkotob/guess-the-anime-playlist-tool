@@ -3,17 +3,18 @@ genres or tags (bidding_war_goals): one easy to see, worth less, and one hard to
 out which anime carry them from the title, the cover and the theme, and bidding for them with a bankroll that has to
 last the whole auction.
 
-The goals and the lots are dealt together when the game starts (bidding_war_deal), for the players seated then.
-Players who join later watch until the next game.
+The goals and the lots are dealt together at the start of each auction (bidding_war_deal), for the players seated then.
+Players who join later watch until the next auction.
 
 Each lot opens at 0 with a clock for the first bid. Every bid restarts the clock (shorter than the opening one), and
 the highest bid when it runs out buys the lot. A bid has to beat the standing one and be affordable; the top bidder
 waits for someone else to raise (waiting is how a player passes). Once nobody else can afford to raise, the clock cuts
 to a few seconds. When a lot sells, everyone sees the buyer, the price and the points it earned them, and which of
-the lot's goals are in play this game (not whose). Credits left at the end are worth nothing.
+the lot's goals are in play this game (not whose). At the end, each player tied for the most credits remaining
+earns a savings bonus, provided some credits remain.
 
-A lot is a round: there are no round scores between lots. When nobody can bid any more, the lots left go by stamped
-UNSOLD. After the last lot, the final standings reveal every player's goals beside what they bought.
+An auction is a round. When nobody can bid any more, the lots left go by stamped UNSOLD. After the last lot, the
+auction standings reveal every player's goals beside what they bought. Points carry across auctions.
 """
 
 from dataclasses import dataclass
@@ -25,22 +26,25 @@ from _app_scripts.queue_round.party_game import ALL_IN_SECONDS, PartyGame
 
 
 TITLE = "Bidding War"
-MIN_PLAYERS = 3
+MIN_PLAYERS = 2
 BRIEFING = 12.0         # the goals on the player page, the rules on the screen, before the first lot
 UNSOLD_STEP = 0.5       # out of credits: each lot left stamped UNSOLD in turn...
 UNSOLD_HOLD = 2.0       # ...then the whole lot of them, before the final standings
+AUCTION_RESULTS_SECONDS = 15.0
 NO_DEAL = "No fair deal on this playlist for this many players. Try a bigger playlist."
 
 
 @dataclass(frozen=True)
 class Settings:
-    credits: int = 12       # each player's bankroll, for the whole game
+    rounds: int = 0         # complete auctions to play; 0 continues until the host ends the game
+    credits: int = 16       # each player's bankroll, for one auction
     lots: int = 0           # anime auctioned; 0: twice the players, at least 12
     open: int = 15          # seconds for a lot's first bid
     counter: int = 10       # seconds after each bid for someone to raise it
     sold: int = 5           # seconds on each sale: buyer, price, points and the goals in play on the lot
     easy: int = 2           # points for a lot with your easy-to-see goal...
     hard: int = 3           # ...and your hard-to-see one (both: the two added up)
+    savings: int = 1        # points for the highest positive balance at the end (ties all score)
 
 
 @dataclass(frozen=True)
@@ -75,8 +79,9 @@ def label(goal):
 class Game(PartyGame):
     ACTION_PHASES = ("bidding",)     # the host can add time to these
     MIN_PLAYERS = MIN_PLAYERS
-    ROUND_PHASES = ("bidding",)     # a lot counts once it closes
-    ROUND_NOUN = "lot"
+    ROUND_PHASES = ("briefing", "bidding", "sold", "unsold")
+    ROUND_NOUN = "auction"
+    END_AFTER_NOUN = "lot"
 
     def __init__(self, cards, settings, *, rng=None, past=None):
         super().__init__(settings, rng=rng)
@@ -86,11 +91,14 @@ class Game(PartyGame):
         deck = list(self.cards)
         self.rng.shuffle(deck)
         self.deck = [self.cards[card_id] for card_id in party_history.freshest_last(deck, str, past or {})]
+        self.previous_deck = None  # a known viable ordering, in case a fresh pool cannot support a fair deal
         self.goals = {}             # player -> (easy, hard), from the start
         self.credits = {}           # player -> credits left
         self.bought = {}            # player -> indexes in sales of what they bought
         self.points = (settings.easy, settings.hard)     # snapshots taken at the deal: the points and bankroll
         self.bankroll = settings.credits
+        self.savings_points = settings.savings
+        self.savings_awards = {}
         self.lots = []              # card ids, in auction order
         self.lot = -1               # the lot up now (or last)
         self.price = 0
@@ -101,40 +109,65 @@ class Game(PartyGame):
         self.first_bid_at = self.last_bid_at = None
         self.sales = []             # one per lot that has closed, sold or not
         self.unsold_rest = []       # card ids nobody could bid on any more
-
-    @property
-    def capacity(self):
-        """Once dealt, only the players dealt in keep seats; anyone new watches until the next game."""
-        return len(self.seats) if self.goals else 10**6
+        self.auction_index = 0      # every successful deal, even if stopped before its first lot
+        self.auction_settled = False
+        self.show_final_details = False
 
     def _round_limit(self):
-        if self.lots:
+        return self.settings.rounds
+
+    def _lot_count(self):
+        if self.lots and self.phase not in ("lobby", "waiting"):
             return len(self.lots)
         return lot_count(len(self._active()), self.settings.lots)
 
+    def round_number(self):
+        return self.rounds + (self.phase in self.ROUND_PHASES)
+
     def _start_turn(self, now):
-        """(The base class's waiting room isn't used: lots follow each other.)"""
+        if self._limits_reached():
+            self.finish(now)
+        else:
+            self._begin(now)
 
     def _ranked(self):
-        if not self.goals:
+        if self.phase in ("lobby", "waiting"):
             return super()._ranked()
-        return [(key, seat) for key, seat in super()._ranked() if key in self.goals]
+        return [(key, seat) for key, seat in super()._ranked() if seat.played]
 
     # ── the deal ──────────────────────────────────────────────────────────
     def _begin(self, now):
         players = [key for key in self.rotation if key in self._active()]
         if len(players) < self.MIN_PLAYERS:
             return
-        self.points = (self.settings.easy, self.settings.hard)
-        self.bankroll = self.settings.credits
-        found = deal(self.deck, len(players), lot_count(len(players), self.settings.lots),
-                     random.Random(self.rng.random()), self.points)
+        points = (self.settings.easy, self.settings.hard)
+        count = lot_count(len(players), self.settings.lots)
+        deck = self.deck
+        found = deal(deck, len(players), count, random.Random(self.rng.random()), points)
+        if found is None and self.previous_deck is not None:
+            deck = self.previous_deck
+            found = deal(deck, len(players), count, random.Random(self.rng.random()), points)
         if found is None:
             self.status = NO_DEAL
             self._set_phase("lobby", now)       # back to the lobby, the host told why
             return
         self.status = ""
+        self.previous_deck = deck
+        self.auction_index += 1
+        self.auction_settled = False
+        self.points = points
+        self.bankroll = self.settings.credits
+        self.savings_points = self.settings.savings
+        self.goals, self.credits, self.bought, self.savings_awards = {}, {}, {}, {}
+        self.sales, self.unsold_rest = [], []
+        self.lot = -1
+        self.price, self.leader, self.bids = 0, None, 0
+        self.lot_bids = {}
+        self.opened_at = self.first_bid_at = self.last_bid_at = None
         self.lots = list(found.lots)
+        # Prefer anime that haven't been auctioned recently, cycling through the playlist as needed.
+        chosen = set(self.lots)
+        self.deck = [self.cards[card_id] for card_id in self.lots] + [card for card in self.deck if card.id not in chosen]
         for key, goals in zip(players, found.goals):
             self.goals[key] = goals
             self.credits[key] = self.bankroll
@@ -156,7 +189,7 @@ class Game(PartyGame):
     # ── lots ──────────────────────────────────────────────────────────────
     def _open_lot(self, now):
         if self.ending_after_round or self.lot + 1 >= len(self.lots):
-            self.finish(now)
+            self._end_auction(now)
             return
         if not self._anyone_can_bid():
             self._run_out(now)
@@ -187,14 +220,13 @@ class Game(PartyGame):
         since = (lambda at: None if at is None else round(at - self.opened_at, 1))
         self.sales.append(Sale(card.id, buyer, self.price if buyer else 0, points, matched, tags, self.bids,
                                since(self.first_bid_at), since(self.last_bid_at)))
-        self.rounds += 1
         self._set_phase("sold", now, setting="sold")
 
     def _run_out(self, now):
         """Nobody can bid any more: the lots left go by stamped UNSOLD, then the final standings."""
         self.unsold_rest = self.lots[self.lot + 1:]
         if not self.unsold_rest:
-            self.finish(now)
+            self._end_auction(now)
             return
         self.used_keys.extend(self.unsold_rest)
         self.lot = len(self.lots) - 1
@@ -246,7 +278,9 @@ class Game(PartyGame):
             self.pause(now)
         if self.phase == "lobby":
             if self._lobby_start(now):
-                self._begin(now)
+                self._start_turn(now)
+        elif self.phase == "waiting":
+            self._start_turn(now)
         elif self.phase == "briefing":
             if self.ending_after_round:
                 self.finish(now)
@@ -257,18 +291,46 @@ class Game(PartyGame):
         elif self.phase == "sold":
             self._open_lot(now)
         elif self.phase == "unsold":
-            self.finish(now)
+            self._end_auction(now)
+        elif self.phase == "recap":
+            if self._limits_reached():
+                self.finish(now)
+            else:
+                self._next_turn(now)
 
     def request_end_after_round(self, now):
         """End after this lot: it sells as normal, then the final standings reveal the goals."""
-        if self.phase == "unsold":
-            return      # already on the way out
         super().request_end_after_round(now)
 
+    def _settle_auction(self):
+        """Score a completed or shortened auction exactly once."""
+        if self.auction_settled or not self.goals:
+            return
+        self.auction_settled = True
+        # A cancelled game with no closed lots has no auction result to reward.
+        if not self.sales:
+            return
+        most_left = max(self.credits.values(), default=0)
+        if most_left > 0 and self.savings_points:
+            for key, credits in self.credits.items():
+                if credits == most_left:
+                    self.savings_awards[key] = self.savings_points
+                    self._give(key, self.savings_points)
+        self.rounds += 1
+
+    def _end_auction(self, now):
+        self._settle_auction()
+        if self._limits_reached() and self.rounds <= 1:
+            self.finish(now)  # a single-auction game can use the detailed final standings directly
+        else:
+            self._set_phase("recap", now, AUCTION_RESULTS_SECONDS)
+
     def finish(self, now):
-        """The game ends: a lot still open is called off (nobody pays), and everything bought keeps its points."""
+        """Finish the game, keeping points from closed lots and revealing an unfinished auction's goals."""
         if self.phase == "finished":
             return
+        self.show_final_details = bool(self.goals) and self.phase in self.ROUND_PHASES
+        self._settle_auction()
         self.paused = False
         self.pause_time = None
         self.leader = None
@@ -284,7 +346,8 @@ class Game(PartyGame):
             return None
         sale = self.sales[-1]
         card = self.cards[sale.card]
-        record = {"turn": self.rounds, "lot": card.title, "entry": card.metadata_entry, "bids": sale.bids,
+        record = {"turn": self.turn, "auction": self.auction_index, "lot_number": self.lot + 1,
+                  "lot": card.title, "entry": card.metadata_entry, "bids": sale.bids,
                   "first_bid": sale.first_bid, "last_bid": sale.last_bid,
                   "tags": [label(goal) for goal in sale.tags]}
         if sale.buyer is not None:
@@ -297,7 +360,8 @@ class Game(PartyGame):
         return [{"name": self.seats[key].name, "easy": label(self.goals[key][0]), "hard": label(self.goals[key][1]),
                  "bought": [{"title": self.cards[self.sales[index].card].title, "price": self.sales[index].price,
                              "points": self.sales[index].points} for index in self.bought[key]],
-                 "credits_left": self.credits[key], "points": self.seats[key].score}
+                 "credits_left": self.credits[key], "savings_bonus": self.savings_awards.get(key, 0),
+                 "points": self._auction_points(key)}
                 for key in self.rotation if key in self.goals]
 
     def card_view(self, card_id):
@@ -318,10 +382,15 @@ class Game(PartyGame):
             view["matched"] = [label(goal) for goal in sale.matched]
         return view
 
+    def _auction_points(self, key):
+        return sum(self.sales[index].points for index in self.bought.get(key, ())) + self.savings_awards.get(key, 0)
+
     def _reveal_view(self, key):
+        points = self._auction_points(key)
         return {"name": self.seats[key].name, "goals": self._goal_view(key),
                 "bought": [self._sale_view(index, own=True) for index in self.bought[key]],
-                "total": sum(self.sales[index].points for index in self.bought[key]), "score": self.seats[key].score}
+                "credits_left": self.credits[key], "savings_bonus": self.savings_awards.get(key, 0),
+                "total": points, "score": points}
 
     def view(self, now, key=None):
         phase = self.phase
@@ -339,11 +408,14 @@ class Game(PartyGame):
                     "bought": len(self.bought[player]), "away": player not in active}
                    for player in self.rotation if player in self.goals]
         own = None
-        if dealt:
+        if dealt and phase not in ("lobby", "waiting"):
             own = {"goals": self._goal_view(key), "credits": self.credits[key],
                    "bought": [self._sale_view(index, own=True) for index in self.bought[key]]}
+        current_deal = bool(self.goals) and phase not in ("lobby", "waiting")
+        revealed = phase == "recap" or (phase == "finished" and self.show_final_details)
         return {
             **self._base_view(now, key),
+            "auction_index": self.auction_index,
             "lot": {**self.card_view(lot), "number": self.lot + 1, "of": len(self.lots)} if lot else None,
             "next": self.card_view(upcoming) if upcoming else None,
             "after": self.card_view(after) if after else None,
@@ -353,21 +425,24 @@ class Game(PartyGame):
             "sale": sale,
             "players": players,
             "unsold": [self.card_view(card_id) for card_id in self.unsold_rest] if phase == "unsold" else [],
-            # Once the game's over, everyone's goals are no secret (in the order of the standings).
-            "everyone": [self._reveal_view(player) for player, _ in self._ranked() if player in self.goals]
-            if phase == "finished" else [],
+            # Reveal this auction's goals and results, ranked by the points earned in this auction.
+            "everyone": [self._reveal_view(player) for player in sorted(self.goals,
+                         key=lambda player: (-self._auction_points(player), self.seats[player].name.casefold()))]
+            if revealed else [],
             "own": own,
             "can_bid": dealt and key in active and phase == "bidding" and not self.paused
             and (self.remaining(now) or 0) > 0 and self._can_bid(key),
             "leading": dealt and key == self.leader and phase == "bidding",
-            "watching": key in self.seats and not dealt and phase not in ("lobby", "finished"),
-            "start_credits": self.bankroll if self.goals else self.settings.credits,     # one key per amount
-            "lot_count": self._round_limit(),
-            "scoring": {"easy": self.points[0] if self.goals else self.settings.easy,
-                        "hard": self.points[1] if self.goals else self.settings.hard,
-                        "credits": self.bankroll if self.goals else self.settings.credits},
+            "watching": key is not None and not dealt and phase in self.ROUND_PHASES,
+            "start_credits": self.bankroll if current_deal else self.settings.credits,     # one key per amount
+            "lot_count": self._lot_count(),
+            "scoring": {"easy": self.points[0] if current_deal else self.settings.easy,
+                        "hard": self.points[1] if current_deal else self.settings.hard,
+                        "savings": self.savings_points if current_deal else self.settings.savings,
+                        "credits": self.bankroll if current_deal else self.settings.credits},
             "playing": lot,     # the lot's theme, through bidding and its sale
             "seats": [{"name": self.seats[player].name} for player in self.rotation
-                      if player in active and phase == "lobby"],
-            "standings": self._standings_view(key),
+                      if player in active and phase in ("lobby", "waiting")],
+            "last_turn": phase == "recap" and self._limits_reached(),
+            "standings": self._standings_view(key, {player: self._auction_points(player) for player in self.seats}),
         }

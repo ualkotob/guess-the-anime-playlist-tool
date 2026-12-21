@@ -12,21 +12,24 @@ no more answers could change the scores.
 
 Scoring: the closest bet to the final count scores, over or under (ties all do), an exact one more. A setting
 brings back the old rule, the closest bet without going over, where a bet over the count scores nothing. The
-namer scores for every bet under their count.
+namer scores for the share of submitted bets under their count, earning points for each quarter of that total
+(rounded up), with a bonus for beating them all.
 
 A round is one namer's turn. The namer passes round the table, and everyone names once before anyone names
-twice. Players who join wait for the next turn; one who leaves drops out of the order. A round nobody plays is
+twice. Players who join can bet until the betting closes; one who leaves drops out of the order. A round nobody plays is
 skipped, uncounted: the namer picking no category in time (their go this time round the table), or nobody betting.
 """
 
 from collections import Counter
 from dataclasses import dataclass
 
-from _app_scripts.queue_round.party_game import ALL_IN_SECONDS, RECAP_SECONDS, REROLL, PartyGame
+from _app_scripts.queue_round.party_game import (
+    ALL_IN_SECONDS, RECAP_SECONDS, REROLL, PartyGame, quarter_points, quarter_points_text,
+)
 
 
 TITLE = "Safe Bet"
-MIN_PLAYERS = 3
+MIN_PLAYERS = 2
 MOST_BET = 99
 NAMER_GRACE = 6.0       # seconds the namer can be gone (a dropped connection) before their turn ends
 ANSWER_GAP = 0.5        # seconds between answers (a double tap counts once)
@@ -48,7 +51,8 @@ class Settings:
     closest: int = 2        # the closest bet to the count, over or under (ties all score)
     not_over: bool = False  # ...only among bets that aren't over the count: a bet over scores nothing
     exact: int = 1          # ...more when it's exactly right
-    beat: int = 1           # the namer, for every bet under their count
+    beat: int = 1           # the namer, for each quarter of submitted bets under their count (rounded up)
+    perfect: int = 1        # bonus for the namer if every submitted bet is under their count
 
 
 def bet_value(choice):
@@ -70,10 +74,16 @@ def bet_points(bets, count, settings):
     for key, bet in bets.items():
         if eligible(bet) and abs(count - bet) == best:
             points[key] += settings.closest + (settings.exact if bet == count else 0)
-    return points, settings.beat * sum(bet < count for bet in bets.values())
+    beaten = sum(bet < count for bet in bets.values())
+    namer_points = quarter_points(beaten, len(bets), settings.beat)
+    if bets and beaten == len(bets):
+        namer_points += settings.perfect
+    return points, namer_points
 
 
 class Game(PartyGame):
+    DROP_IN_PHASES = ("pick", "bet")
+    DROP_IN_ACTION_PHASES = ("bet",)
     ACTION_PHASES = ("pick", "bet", "run")     # the host can add time to these
     MIN_PLAYERS = MIN_PLAYERS
     ROUND_PHASES = ("waiting", "pick", "bet", "ready", "run")
@@ -134,7 +144,7 @@ class Game(PartyGame):
             self.named_lap = set()
             namer = self._next_namer(eligible)
         self.namer = self._scheduled_turn_player = namer
-        self.round_players = [key for key in self.rotation if key in eligible]
+        self._deal_round_players(eligible)
         self.offers = self.pool.offer()
         self.rerolled = False
         self.category = None
@@ -425,6 +435,7 @@ class Game(PartyGame):
             "playing": playing_card,
             "best": best.id if best else None,
             "scoring": {"closest": self.settings.closest, "exact": self.settings.exact, "beat": self.settings.beat,
+                        "perfect": self.settings.perfect, "share_tiers": quarter_points_text(self.settings.beat),
                         "not_over": self.settings.not_over},
             "answer_seconds": self.settings.answer,
             "last_turn": phase == "recap" and self._limits_reached(),

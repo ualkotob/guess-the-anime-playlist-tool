@@ -12,32 +12,63 @@ from _app_scripts.ui import menu_registry
 from core.game_state import state
 
 
-def test_local_file_menu_available_without_tunnels(monkeypatch):
-    monkeypatch.setattr(web_server, "FLASK_AVAILABLE", True)
-    monkeypatch.setattr(web_server, "NGROK_AVAILABLE", False)
-    monkeypatch.setattr(web_server, "CLOUDFLARED_AVAILABLE", False)
-    menu = menu_registry.get_menu_registry()["file"]
-    visible = {
-        item["label"]()
-        for item in menu
-        if isinstance(item, dict) and callable(item.get("label"))
-        and ("condition" not in item or item["condition"]())
+SERVERS = {"Start Web Server", "Start Web Server (Quick Link)", "Start Local Server", "Stop Web Server",
+           "Stop Web Server (Quick Link)", "Stop Local Server", "Show Player Link"}
+
+
+def _server_items():
+    labels = {
+        item["label"]() if callable(item["label"]) else item["label"]
+        for item in menu_registry.get_menu_registry()["file"]
+        if isinstance(item, dict) and item.get("label") and ("condition" not in item or item["condition"]())
     }
-    assert "Start Local Server" in visible
-    assert "Start Web Server" not in visible
+    return labels & SERVERS
+
+
+def _tunnel_setup(monkeypatch, *, programs=True, token="", url="", ngrok=""):
+    monkeypatch.setattr(web_server, "FLASK_AVAILABLE", True)
+    monkeypatch.setattr(web_server, "ngrok_available", lambda: programs)
+    monkeypatch.setattr(web_server, "cloudflared_available", lambda: programs)
+    monkeypatch.setattr(state.config, "CLOUDFLARE_TUNNEL_TOKEN", token)
+    monkeypatch.setattr(state.config, "CLOUDFLARE_PUBLIC_URL", url)
+    monkeypatch.setattr(state.config, "NGROK_DOMAIN", ngrok)
+
+
+@pytest.mark.parametrize("setup, own", [
+    ({"programs": False}, False),
+    ({}, False),                                    # the program alone isn't a tunnel
+    ({"token": "t"}, False),
+    ({"token": "t", "url": "u"}, True),
+    ({"ngrok": "me.ngrok-free.app"}, True),
+    ({"programs": False, "token": "t", "url": "u", "ngrok": "me.ngrok-free.app"}, False),
+])
+def test_quick_and_local_servers_need_no_setup_and_the_own_tunnel_does(monkeypatch, setup, own):
+    _tunnel_setup(monkeypatch, **setup)
+    expected = {"Start Web Server (Quick Link)", "Start Local Server"}
+    assert _server_items() == expected | ({"Start Web Server"} if own else set())
+
+
+@pytest.mark.parametrize("mode, stop", [
+    ("own", "Stop Web Server"), ("quick", "Stop Web Server (Quick Link)"), ("local", "Stop Local Server"),
+])
+def test_only_the_running_server_is_offered(monkeypatch, mode, stop):
+    _tunnel_setup(monkeypatch, token="t", url="u")
+    monkeypatch.setattr(web_server, "_server_listener", object())
+    monkeypatch.setattr(web_server, "_server_mode", mode)
+    assert _server_items() == {stop, "Show Player Link"}
 
 
 @pytest.mark.skipif(not web_server.FLASK_AVAILABLE, reason="Web server dependencies are unavailable")
-def test_player_web_server_uses_the_local_network_without_tunnel_config(monkeypatch):
+def test_local_server_opens_to_the_network_and_releases_its_port(monkeypatch):
     def unexpected_tunnel(*args):
-        pytest.fail("The server launched a tunnel without a configured endpoint")
+        pytest.fail("The local server launched a tunnel")
 
     listener = web_server._WebListener
+    asked, opened = [], []
 
-    def bind_on_loopback(host, port, app):
-        bound = listener("127.0.0.1", port, app)
-        bound.host = host
-        return bound
+    def bind_on_loopback(host, port, app):      # so the test never triggers a firewall prompt
+        asked.append(host)
+        return listener("127.0.0.1", port, app)
 
     start = web_server.start
     monkeypatch.setattr(web_server, "start", lambda **options: start(port=0, **options))
@@ -45,57 +76,40 @@ def test_player_web_server_uses_the_local_network_without_tunnel_config(monkeypa
     monkeypatch.setattr(web_server, "_app", None)
     monkeypatch.setattr(web_server, "_socketio", None)
     monkeypatch.setattr(web_server, "_host_password", "test-host")
-    monkeypatch.setattr(web_server, "CLOUDFLARED_AVAILABLE", True)
-    monkeypatch.setattr(web_server.web_tunnels, "start_cloudflared", unexpected_tunnel)
-    monkeypatch.setattr(web_server.web_tunnels, "start_ngrok", unexpected_tunnel)
+    for name in ("start_cloudflared", "start_ngrok", "QuickTunnel"):
+        monkeypatch.setattr(web_server.web_tunnels, name, unexpected_tunnel)
+    _tunnel_setup(monkeypatch, token="t", url="u", ngrok="me.ngrok-free.app")
+    monkeypatch.setattr(state.config, "HOST_PASSWORD", "test-host")
     monkeypatch.setattr(answers, "_schedule_web_poll", lambda: None)
-    monkeypatch.setattr(state.config, "NGROK_DOMAIN", "")
-    monkeypatch.setattr(state.config, "CLOUDFLARE_TUNNEL_TOKEN", "")
-    monkeypatch.setattr(state.config, "CLOUDFLARE_PUBLIC_URL", "")
+    monkeypatch.setattr(answers.webbrowser, "open", lambda url: opened.append(url) or True)
 
     try:
-        answers.toggle_web_server()
-        link = web_server.player_link()
-        assert link.startswith("http://") and link.endswith(f":{web_server._server_listener.port}")
+        answers.toggle_web_server("local")
+        port = web_server._server_listener.port
+        assert asked == ["0.0.0.0"]
+        assert web_server.running_mode() == "local"
+        assert opened == [f"{web_server.this_pc_url()}/#host"] == [f"http://localhost:{port}/#host"]
+        link = web_server.get_url()
+        assert link.startswith("http://") and link.endswith(f":{port}")
+        assert web_server._socketio.server.eio.ping_interval == 25
         host = web_server._socketio.test_client(web_server._app)
         host.emit("claim_host", {"password": "test-host"})
         granted = next(event for event in host.get_received() if event["name"] == "host_granted")
         assert granted["args"][0]["player_link"] == link
-    finally:
-        web_server.stop()
-
-
-@pytest.mark.skipif(not web_server.FLASK_AVAILABLE, reason="Web server dependencies are unavailable")
-def test_local_listener_closes_and_releases_its_port(monkeypatch):
-    def unexpected_tunnel(*args):
-        pytest.fail("Local mode launched a tunnel")
-
-    monkeypatch.setattr(web_server.web_tunnels, "start_cloudflared", unexpected_tunnel)
-    monkeypatch.setattr(web_server.web_tunnels, "start_ngrok", unexpected_tunnel)
-    monkeypatch.setattr(web_server, "_socketio", None)
-    monkeypatch.setattr(web_server, "_app", None)
-    try:
-        assert web_server.start(
-            port=0, local_only=True, ngrok_domain="test", cloudflare_token="test", cloudflare_url="test",
-        )
-        listener = web_server._server_listener
-        port = listener.port
-        assert listener.socket.getsockname() == ("127.0.0.1", port)
-        assert web_server.get_url() == f"http://localhost:{port}"
-        assert web_server._socketio.server.eio.ping_interval == 25
-        assert not web_server.start(port=port)
         with urlopen(f"http://127.0.0.1:{port}", timeout=2) as response:
             assert response.status == 200
 
-        web_server.stop()
+        answers.toggle_web_server("own")        # another server doesn't stop or replace this one
+        assert web_server.running_mode() == "local"
+        assert not web_server.start(quick_tunnel=True)
+
+        answers.toggle_web_server("local")
         assert not web_server.is_running()
-        assert web_server.get_url() == ""
+        assert web_server.get_url() == web_server.this_pc_url() == web_server.running_mode() == ""
         with pytest.raises(OSError):
             with socket.create_connection(("127.0.0.1", port), timeout=0.5):
                 pass
-
-        assert web_server.start(port=port, local_only=True)
-        assert web_server.is_local_running()
+        assert start(port=port)
     finally:
         web_server.stop()
 
@@ -138,7 +152,7 @@ def web_app(monkeypatch):
     monkeypatch.setattr(web_server, "_current_toggles", {})
     monkeypatch.setattr(web_server, "_playback_state", {})
     monkeypatch.setattr(web_server, "_current_scores", None)
-    web_server._build_app(local_only=True)
+    web_server._build_app(same_origin=True)
     return web_server._app
 
 
@@ -165,6 +179,70 @@ def test_party_host_actions_are_scoped_to_the_host_and_current_game(web_app, mon
     assert queued_assignment == {**assignment, "game": "current", "kind": "assign_turn"}
     assert host.emit("party_assign_turn", {**assignment, "game": "current", "seat": True}, callback=True) is False
     assert web_server.next_party_action() is None
+
+
+def test_party_info_popup_reaches_players_and_late_connections(web_app, monkeypatch):
+    from types import SimpleNamespace
+    from _app_scripts.file.metadata import metadata_panel
+    from _app_scripts.information import information_popup
+    from _app_scripts.queue_round.party_session import PartySession
+
+    for name, value in {
+        "_party_game": None, "_party_public_metadata": {}, "_current_metadata": {},
+        "_info_public": False, "_vote_skip_enabled": True, "_vote_skip_open": False,
+        "_party_images": {}, "_party_ink_watchers": set(), "_party_search": None,
+    }.items():
+        monkeypatch.setattr(web_server, name, value)
+    monkeypatch.setattr(web_server, "is_running", lambda: True)
+    monkeypatch.setattr(metadata_panel, "_web_metadata_token", 0)
+    monkeypatch.setattr(metadata_panel, "build_web_metadata", lambda data, filename: {**data, "filename": filename})
+    popups = []
+    monkeypatch.setattr(information_popup, "show_entry_popup", lambda data, entry: popups.append((data, entry)))
+    monkeypatch.setattr(information_popup, "hide_entry_popup", lambda: None)
+
+    host = web_server._socketio.test_client(web_app)
+    player = web_server._socketio.test_client(web_app)
+    host.emit("claim_host", {"password": "test-host"})
+
+    def received(client, event):
+        return [item["args"][0] for item in client.get_received() if item["name"] == event]
+
+    web_server.set_party_game("current")
+    web_server.push_metadata({"title": "Unrevealed playback"})
+    assert not received(player, "info_public_update")
+    assert received(host, "metadata_update")[-1]["title"] == "Unrevealed playback"
+
+    session = PartySession.__new__(PartySession)
+    session.mode = SimpleNamespace(title="Party game")
+    session.game = SimpleNamespace(id="current", cards={"card": SimpleNamespace(metadata_entry="theme.webm")})
+    session.stage = SimpleNamespace(zoom=False)
+    session.last_card = session.info_key = session.clip_entry = None
+    session.clip_state = ""
+    session._info_card = lambda view: view.get("card")
+    session._info_data = lambda card, entry: {"title": "Revealed anime"}
+    session._show_info({"card": "card"})
+    revealed = {"title": "Revealed anime", "filename": "theme.webm"}
+    assert popups == [({"title": "Revealed anime"}, "theme.webm")]
+    assert received(player, "info_public_update") == [{"show": True, "metadata": revealed}]
+    assert received(host, "metadata_update") == [revealed]
+    assert not web_server._vote_skip_open
+
+    # The popup can close while players keep reading, and private playback updates cannot replace their reveal.
+    session._show_info({})
+    details = {**revealed, "studios": ["Studio"]}
+    web_server.push_metadata(details, party_game="current")
+    web_server.push_metadata({"title": "Next hidden anime"})
+    assert received(player, "info_public_update") == [{"show": True, "metadata": details}]
+    newcomer = web_server._socketio.test_client(web_app)
+    assert received(newcomer, "info_public_update") == [{"show": True, "metadata": details}]
+
+    # Ending the game clears its live public info; an old asynchronous worker cannot restore it.
+    web_server.set_party_game(None)
+    assert received(player, "info_public_update") == [{"show": False}]
+    web_server.push_metadata(details, party_game="current")
+    assert not received(player, "info_public_update")
+    assert web_server._current_metadata == {"title": "Next hidden anime"}
+    assert not received(web_server._socketio.test_client(web_app), "info_public_update")
 
 
 def test_witness_question_and_answer_reach_the_party_action_queue(web_app, monkeypatch):

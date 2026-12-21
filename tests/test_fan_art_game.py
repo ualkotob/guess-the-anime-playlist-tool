@@ -1,7 +1,7 @@
 import random
 
 from _app_scripts.queue_round.fan_art_game import (
-    ARTIST_GRACE, CANVAS, GUESS_GAP, HINT_BLANKS, HINT_LETTERS, MOST_INK, Card, Game, Settings, clean_ops, hint_text, stroke_points, stroke_problem,
+    ARTIST_GRACE, BUCKET_SIZE, CANVAS, FILL_SIZE, GUESS_GAP, HINT_BLANKS, HINT_LETTERS, MOST_INK, Card, Game, Settings, clean_ops, hint_text, stroke_points, stroke_problem,
 )
 from _app_scripts.queue_round.majority_search import Anime
 from _app_scripts.queue_round.party_game import ALL_IN_SECONDS, RECAP_SECONDS
@@ -201,10 +201,25 @@ def test_everyone_right_ends_the_drawing_early_and_scores():
     assert game.deadline == 13 + ALL_IN_SECONDS
     game.advance(game.deadline)
     assert game.phase == "result"
-    # First +2, the rest +1; the artist +1 for every two right guesses.
-    assert game.results == {"seat3": 2, "seat1": 1, "seat2": 1, "seat4": 1, "seat0": 2}
+    # First +3, second +2, the rest +1; the artist gets +4 for the whole room.
+    assert game.results == {"seat3": 3, "seat1": 2, "seat2": 1, "seat4": 1, "seat0": 4}
     view = game.view(20, "seat1")
     assert view["card"]["cover"] and view["playing"] == "mal:20"
+    assert view["scoring"]["first"] == 3 and view["scoring"]["second"] == 2
+    assert view["scoring"]["later"] == 1 and view["scoring"]["artist"] == 1
+    assert view["scoring"]["share_tiers"].endswith("Over 75%: +4")
+
+
+def test_placement_scoring_defaults_migrate_and_custom_scores_are_preserved():
+    from _app_scripts.queue_round import fan_art
+
+    try:
+        fan_art.load_settings({"first": 2, "later": 1, "artist": 1, "version": 2})
+        assert fan_art.settings_config()["first"] == 3 and fan_art.settings_config()["second"] == 2
+        fan_art.load_settings({"first": 2, "second": 1, "version": fan_art.SETTINGS_VERSION})
+        assert fan_art.settings_config()["first"] == 2 and fan_art.settings_config()["second"] == 1
+    finally:
+        fan_art.load_settings({})
 
 
 def test_artist_rounds_up_and_nobody_right_scores_nothing():
@@ -213,13 +228,40 @@ def test_artist_rounds_up_and_nobody_right_scores_nothing():
     pick(game, name="bleach")
     assert guess(game, "seat2", "bleach")
     game.advance(50)
-    assert game.results == {"seat2": 2, "seat0": 1}
+    assert game.results == {"seat2": 3, "seat0": 2}     # one out of three guessers
     game.advance(60)
     game.advance(61)
     pick(game, now=62)
     assert ink(game, [STROKE]) and wrong_guess(game, "seat2", now=62)
     game.advance(63)
     assert game.phase == "result" and game.results == {}
+
+
+def test_artist_share_counts_guessers_dealt_into_this_round():
+    game, names = make_game(players=5)
+    force_offer(game, "bleach")
+    pick(game, name="bleach")
+    assert guess(game, "seat1", "bleach", now=2)
+    active = {key: name for key, name in names.items() if key != "seat4"}
+    game.synchronize_players(active, 3)
+    game.synchronize_players({**active, "late": "Late"}, 4)
+    assert game.view(4)["guessing"] == 5
+    game.advance(50)
+    assert game.results == {"seat1": 3, "seat0": 1}
+    assert game.turn_record()["guessers"] == 4
+
+
+def test_artist_share_counts_late_arrivals_who_actually_guess():
+    game, names = make_game(players=4)
+    force_offer(game, "bleach")
+    pick(game, name="bleach")
+    game.synchronize_players({**names, "late": "Late", "passive": "Passive"}, 2)
+    assert guess(game, "late", "naruto", now=3)
+    for key in game.guessers()[:3]:
+        assert guess(game, key, "bleach", now=3)
+    game.advance(50)
+    assert game.results[game.artist] == 3
+    assert game.turn_record()["guessers"] == 4
 
 
 def test_hints_show_blanks_at_half_time_then_letters():
@@ -263,6 +305,85 @@ def test_strokes_undo_and_clear_and_what_a_phone_is_missing():
     assert ink(game, ["c"])
     assert game.strokes == [] and game.ink_since(seen_ink, seen_count) == (0, [])
     assert game.ink_since(0, 0) == (0, [])
+
+
+def test_redo_restores_strokes_and_new_drawing_discards_redo_history():
+    game, _ = make_game()
+    pick(game)
+    second = [1, 1, 2, 200, 200]
+    assert ink(game, [STROKE, second])
+    seen_ink, seen_count = game.ink, len(game.strokes)
+    assert ink(game, ["u", "u", "r"])
+    assert game.strokes == [STROKE] and game.redo_strokes == [second]
+    assert ink(game, ["r"])
+    assert game.strokes == [STROKE, second]
+    assert game.ink_size == len(STROKE) + len(second)
+    # A viewer who missed the undo and redo gets the replacement from the first changed stroke.
+    assert game.ink_since(seen_ink, seen_count) == (0, [STROKE, second])
+    assert ink(game, ["u", STROKE, "r"])
+    assert game.strokes == [STROKE, STROKE] and not game.redo_strokes
+    assert ink(game, ["u", "c", "r"])
+    assert not game.strokes and not game.redo_strokes and game.ink_size == 0
+
+
+def test_filled_shapes_are_closed_and_painted_inside():
+    from PIL import Image
+
+    from _app_scripts.queue_round.fan_art_stage import Sketch, COLORS
+
+    shape = [6, FILL_SIZE, 10, 200, 200, 600, 0, 0, 600, -600, 0, 0, -600]
+    assert stroke_problem(shape) is None
+    assert stroke_problem(shape[:-2]) == "range"
+    game, _ = make_game()
+    pick(game)
+    assert ink(game, [shape])
+    assert game.strokes == [shape]
+    layer = Image.new("RGB", (1000, 1000), "white")
+    Sketch._paint(layer, shape, .5)
+    assert layer.getpixel((500, 500)) == (255, 255, 255)
+    Sketch._paint(layer, shape)
+    assert layer.getpixel((500, 500)) == COLORS[6]
+    assert layer.getpixel((100, 100)) == (255, 255, 255)
+
+
+def test_bucket_regions_are_bounded_and_use_the_ordinary_undo_history():
+    from _app_scripts.queue_round.fan_art_game import bucket_rectangles
+
+    full = [6, BUCKET_SIZE, 0, 0, 0, CANVAS, CANVAS]
+    assert stroke_problem(full) is None
+    assert list(bucket_rectangles(full)) == [(0, 0, CANVAS, CANVAS)]
+    assert stroke_problem([6, BUCKET_SIZE, 0, 0, 0, 1001, 1000]) == "range"
+    assert stroke_problem([6, BUCKET_SIZE, 0, 999, 999, 2, 1]) == "range"
+    assert stroke_problem([6, BUCKET_SIZE, 0, 0, 0, 0, 1]) == "range"
+    assert stroke_problem([6, BUCKET_SIZE, 0, 0, 0]) == "shape"
+    assert stroke_problem([6, BUCKET_SIZE, 1, 0, 0, 1, 1]) == "shape"
+    # A mask can need more numbers than an ordinary brush stroke.
+    striped = [6, BUCKET_SIZE, 0] + [number for y in range(800) for number in (0, y, 5, 1)]
+    assert stroke_problem(striped) is None
+
+    game, _ = make_game()
+    pick(game)
+    assert ink(game, [full])
+    assert game.strokes == [full]
+    assert ink(game, ["u"]) and not game.strokes
+    assert game.redo_strokes == [full]
+    assert ink(game, ["r"]) and game.strokes == [full]
+    assert game.ink_size == len(full)
+
+
+def test_bucket_paints_the_same_region_at_different_display_sizes():
+    from PIL import Image
+
+    from _app_scripts.queue_round.fan_art_stage import Sketch, COLORS
+
+    region = [6, BUCKET_SIZE, 0, 200, 200, 600, 300, 300, 500, 400, 300]
+    for side in (300, 1000, 1240):
+        layer = Image.new("RGB", (side, side), "white")
+        Sketch._paint(layer, region)
+        assert layer.getpixel((round(side * .3), round(side * .3))) == COLORS[6]
+        assert layer.getpixel((round(side * .5), round(side * .7))) == COLORS[6]
+        assert layer.getpixel((round(side * .1), round(side * .1))) == (255, 255, 255)
+        assert layer.getpixel((round(side * .2), round(side * .7))) == (255, 255, 255)
 
 
 def test_the_canvas_fills_up():
@@ -310,7 +431,7 @@ def test_a_round_is_one_drawing_then_round_scores():
     game.advance(4)
     assert game.phase == "recap" and game.timer_duration == RECAP_SECONDS and game.round_number() == 1
     standings = {player["name"]: player["round_points"] for player in game.view(4, "seat0")["standings"]}
-    assert standings == {"Player 1": 2, "Player 0": 1, "Player 2": 0}
+    assert standings == {"Player 1": 3, "Player 0": 2, "Player 2": 0}
     game.advance(5)
     assert game.phase == "pick" and game.round_number() == 2
 
@@ -322,6 +443,29 @@ def test_everyone_draws_once_before_anyone_draws_again():
         artists.append(game.artist)
         now = play_turn(game, now)
     assert artists == ["seat0", "seat1", "seat2", "seat0"]
+
+
+def test_two_players_can_take_turns_drawing_and_guessing():
+    game, names = make_game(players=1)
+    assert game.phase == "lobby" and game.view(0, "seat0")["min_players"] == 2
+    game.synchronize_players({**names, "seat1": "Player 1"}, 1)
+    game.advance(1)
+    game.advance(game.deadline)
+
+    for artist, guesser in (("seat0", "seat1"), ("seat1", "seat0")):
+        assert game.phase == "pick" and game.artist == artist and game.guessers() == [guesser]
+        now = game.clock_start + 1
+        answer = pick(game, now=now)
+        assert act(game, artist, now, kind="ink", ops=[STROKE])
+        assert act(game, guesser, now + 1, card=answer)
+        assert game.deadline == now + 1 + ALL_IN_SECONDS
+        game.advance(game.deadline)
+        assert game.phase == "result" and game.results == {guesser: 3, artist: 4}
+        game.advance(game.deadline)
+        game.advance(game.deadline)
+
+    assert game.rounds == 2 and game.artist == "seat0"
+    assert [game.seats[key].score for key in ("seat0", "seat1")] == [7, 7]
 
 
 def test_game_ends_after_its_rounds():
@@ -349,11 +493,11 @@ def test_reaching_the_target_ends_the_game_after_that_answer():
     assert game.phase == "finished"
 
 
-def test_new_players_wait_for_the_next_round_then_get_their_turn_to_draw():
+def test_new_players_guess_now_then_get_their_turn_to_draw():
     game, names = make_game(players=3)
     pick(game)
     game.synchronize_players({**names, "late": "Late"}, 2)
-    assert not guess(game, "late", "naruto")
+    assert guess(game, "late", "naruto")
     assert ink(game, [STROKE]) and wrong_guess(game, "seat1", now=2)
     game.advance(3)
     game.advance(4)
@@ -381,7 +525,7 @@ def test_artist_leaving_mid_drawing_ends_it_and_scores_who_had_it():
     game.tick(4)
     assert game.phase == "draw"         # a dropped connection gets a moment to come back
     game.tick(4 + ARTIST_GRACE)
-    assert game.phase == "result" and game.results == {"seat1": 2, "seat0": 1}
+    assert game.phase == "result" and game.results == {"seat1": 3, "seat0": 2}
     assert "artist left" in game.status
 
 
@@ -460,7 +604,8 @@ def test_turn_record_for_the_session_log():
     record = game.turn_record()
     assert record["anime"]["title"] == "Bleach" and record["artist"] == "Player 0"
     assert record["right"] == ["Player 2"] and record["wrong"] == 1 and record["strokes"] == 1
-    assert record["points"] == {"Player 2": 2, "Player 0": 1} and "filename" not in record
+    assert record["points"] == {"Player 2": 3, "Player 0": 2} and "filename" not in record
+    assert record["guessers"] == 3
 
 
 def test_finishing_mid_drawing_keeps_the_right_guesses():
@@ -469,7 +614,7 @@ def test_finishing_mid_drawing_keeps_the_right_guesses():
     pick(game, name="bleach")
     guess(game, "seat1", "bleach")
     game.finish(5)
-    assert game.phase == "finished" and game.seats["seat1"].score == 2
+    assert game.phase == "finished" and game.seats["seat1"].score == 3
 
 
 def make_stage(monkeypatch, size=(1920, 1080)):
@@ -588,6 +733,21 @@ def test_relay_sends_each_phone_only_the_strokes_it_is_missing(monkeypatch):
     session.connections["new"] = ("seat3", "Player 3")      # a phone that just connected gets the lot
     session._relay_ink(5)
     assert [(sid, payload["keep"], len(payload["strokes"])) for sid, payload in sent] == [("new", 0, 1)]
+
+
+def test_reconnecting_artist_gets_redo_history_privately(monkeypatch):
+    session, game, sent = relay(monkeypatch, {"artist": ("seat0", "Player 0"),
+                                              "viewer": ("seat1", "Player 1")})
+    pick(game)
+    assert ink(game, [STROKE, "u"])
+    session._relay_ink(1)
+    payloads = dict(sent)
+    assert payloads["artist"]["redo"] == [STROKE]
+    assert "redo" not in payloads["viewer"]
+    assert ink(game, ["r"])
+    sent.clear()
+    session._relay_ink(5)
+    assert dict(sent)["viewer"]["strokes"] == [STROKE]
 
 
 def test_only_the_artist_and_pages_showing_the_drawing_get_it(monkeypatch):

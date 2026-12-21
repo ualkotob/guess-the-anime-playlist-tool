@@ -52,9 +52,9 @@ def rules_lines(view):
         "Anime from the playlist go up for auction **one at a time**, each with its theme.",
         "You have **two secret goals**: AniList tags or genres, like **Mecha** or **Time Manipulation**. "
         "Buy the anime that carry them.",
-        f"You have **{scoring['credits']} credits** for the whole game. Each bid restarts the clock; "
+        f"You have **{scoring['credits']} credits** per auction. Each bid restarts the clock; "
         "the top bid when it runs out buys the anime.",
-        "Credits left at the end are **worth nothing**.",
+        "At the end of each auction, goals and credits are revealed. The next auction deals new goals and credits.",
     )
 
 
@@ -65,10 +65,14 @@ def goal_points_text(scoring):
 
 
 def scoring_lines(scoring):
-    return (
+    lines = [
         f"**Each of your goals** on an anime you buy: {goal_points_text(scoring)}, as your page shows.",
         f"**Both on one anime:** +{points_text(scoring['easy'] + scoring['hard'])}.",
-    )
+    ]
+    if scoring["savings"]:
+        lines.append(f"**Most credits left in each auction:** +{points_text(scoring['savings'])}. Ties all score. "
+                     "If everyone spends all their credits, nobody gets the bonus.")
+    return tuple(lines)
 
 
 def header_text(view):
@@ -76,6 +80,7 @@ def header_text(view):
     if phase in ("bidding", "sold") and view.get("lot"):
         return f"LOT {view['lot']['number']} OF {view['lot']['of']}"
     return {"lobby": "BIDDING WAR", "briefing": "CHECK YOUR GOALS", "unsold": "OUT OF CREDITS",
+            "waiting": "NEXT AUCTION", "recap": "AUCTION RESULTS",
             "finished": "FINAL STANDINGS"}.get(phase, "BIDDING WAR")
 
 
@@ -93,6 +98,10 @@ def info_text(view, join_url=""):
         return "YOUR GOALS ARE ON THE PLAYER PAGE"
     if phase == "bidding":
         return "BID ON THE PLAYER PAGE"
+    if phase == "waiting":
+        return need or "NEXT AUCTION SOON"
+    if phase == "recap":
+        return "FINAL STANDINGS NEXT" if view.get("last_turn") else "NEW GOALS AND CREDITS NEXT AUCTION"
     return None     # a sale: the info popup has this space
 
 
@@ -106,7 +115,7 @@ def going(view):
 
 class Stage(PartyStage):
     HEADER, INFO, TURN = HEADER, INFO, TURN
-    CLOCKED_PHASES = ("briefing", "bidding", "sold", "unsold")
+    CLOCKED_PHASES = ("briefing", "bidding", "sold", "unsold", "recap")
     SOUNDS = ("card_up", *(f"bid_{step}" for step in range(1, BID_STEPS + 1)), "gavel", "tick_3", "tick_2", "tick_1", "right", "nobody", "tada")
 
     def header_text(self, view):
@@ -114,6 +123,12 @@ class Stage(PartyStage):
 
     def info_text(self, view):
         return info_text(view, self.join_url)
+
+    def turn_text(self, view):
+        if not view["round"]:
+            return None
+        limit = view["ends"]["rounds"]
+        return f"AUCTION {view['round']}/{limit}" if limit else f"AUCTION {view['round']}"
 
     def _scene(self, view):
         return view["turn"], view["phase"], view.get("bids")
@@ -136,7 +151,7 @@ class Stage(PartyStage):
             return (since >= POINTS_AT) + (since >= TAGS_AT), int(since * 20) if popping else -1
         if phase == "unsold":
             return self._stamped(view, since)
-        if phase == "finished" and view.get("everyone"):
+        if self._show_details(view):
             flips = self._flips(view)
             flipping = any(0 <= since - at < FLIP_TIME for at in flips)
             return sum(since >= at for at in flips), int(since * 20) if flipping else -1
@@ -148,6 +163,11 @@ class Stage(PartyStage):
         """When each row's goals flip over (in standings order): last place first, the winner last."""
         count = len(view["everyone"])
         return [FLIP_AT + (count - 1 - index) * FLIP_EACH for index in range(count)]
+
+    @staticmethod
+    def _show_details(view):
+        return bool(view.get("everyone")) and (view["phase"] == "recap" or
+                                              (view["phase"] == "finished" and view["auction_index"] <= 1))
 
     @staticmethod
     def _stamped(view, since):
@@ -162,11 +182,11 @@ class Stage(PartyStage):
     def _draw(self, canvas, view, area, since):
         phase = view["phase"]
         self.frame_sound = self._sound(view, since)
-        if phase == "lobby":
+        if phase in ("lobby", "waiting"):
             self.RULES, self.SCORING = rules_lines(view), scoring_lines(view["scoring"])
             self._draw_lobby(canvas, view, area)
-        elif phase == "finished":
-            if view.get("everyone"):
+        elif phase in ("recap", "finished"):
+            if self._show_details(view):
                 self._draw_final(canvas, view, area, since)
             else:
                 self._draw_table(canvas, view, area, RECAP_DONE)
@@ -200,7 +220,7 @@ class Stage(PartyStage):
             return ("tada", 1) if sale["points"] >= scoring["easy"] + scoring["hard"] else ("right", 1)
         if phase == "unsold":
             return "gavel", self._stamped(view, since)
-        if phase == "finished" and view.get("everyone"):
+        if self._show_details(view):
             flipped = sum(since >= at for at in self._flips(view))
             return ("card_up", flipped) if flipped else None
         return None
@@ -483,6 +503,9 @@ class Stage(PartyStage):
                  (f"{view['lot_count']} anime · {scoring['credits']} credits each", self.fs(36), _mid_ink()),
                  (f"Each goal {goal_points_text(scoring)} · both on one anime "
                   f"+{points_text(scoring['easy'] + scoring['hard'])}", self.fs(36), _mid_ink())]
+        if scoring["savings"]:
+            lines.append((f"Most credits left: +{points_text(scoring['savings'])} · ties all score",
+                          self.fs(36), _mid_ink()))
         y = top + pad
         for text, px, fill in lines:
             for line in self._wrap(text, px, text_w, 2):
@@ -534,11 +557,15 @@ class Stage(PartyStage):
         ink = self._panel(draw, (left, top, left + panel_w, top + panel_h))
         ranks = [1 + sum(other["score"] > player["score"] for other in players) for player in players]
         flips = self._flips(view)
+        goals_header, goals_label = _fit("GOALS", small.size, 9, layout["goal_w"])
+        bought_header, bought_label = _fit("BOUGHT", small.size, 9, layout["covers_w"])
+        score_header, score_label = _fit("SCORE", small.size, 9, layout["score_w"] + layout["gap"])
         for column in range(columns):
             x = left + pad + column * (column_w + col_gap)
-            draw.text((x + layout["goals"], top + pad), "GOALS", font=small, fill=_mid_ink())
-            draw.text((x + layout["covers"], top + pad), "BOUGHT", font=small, fill=_mid_ink())
-            draw.text((x + column_w - layout["inset"], top + pad), "SCORE", font=small, fill=_mid_ink(), anchor="ra")
+            draw.text((x + layout["goals"], top + pad), goals_label, font=goals_header, fill=_mid_ink(), anchor="lt")
+            draw.text((x + layout["covers"], top + pad), bought_label, font=bought_header, fill=_mid_ink(), anchor="lt")
+            draw.text((x + column_w - layout["inset"], top + pad), score_label, font=score_header,
+                      fill=_mid_ink(), anchor="rt")
         for index, (player, rank) in enumerate(zip(players, ranks)):
             column, row = divmod(index, per_column)
             x = left + pad + column * (column_w + col_gap)
@@ -550,12 +577,18 @@ class Stage(PartyStage):
         """Where a row's columns start (from its left), its width (room at most) and its fonts: the same for every
         row. The covers are as tall as the row, narrower when the most anyone bought won't fit."""
         inset = round(row_h * .1)
-        name = _font(min(round(row_h * .34), self.fs(60)))
-        gap = round(name.size * .7)
+        name = _font(max(10, min(round(row_h * .34), self.fs(60), round(room * .05))))
+        gap = round(name.size * .55)
         rank_w = round(_width(name, "10"))
         chip_pad = 2 * round(name.size * .45)
-        name_w = min(round(max(_width(name, player["name"]) for player in players)) + chip_pad, round(room * .2))
-        score_w = round(_width(name, "00"))
+        balance_font = _font(max(9, min(round(row_h * .15), self.fs(28))))
+        name_w = round(max(_width(name, player["name"]) for player in players)) + chip_pad
+        for player in players:
+            name_w = max(name_w, round(_width(balance_font, f"{player['credits_left']} credits")))
+            if player["savings_bonus"]:
+                name_w = max(name_w, round(_width(balance_font, f"+{player['savings_bonus']} SAVINGS")))
+        name_w = min(name_w, round(room * .2))
+        score_w = round(max(_width(name, "00"), max(_width(name, str(player["score"])) for player in players)))
         goal_font = _font(min(round(row_h * .2), self.fs(40)))
         texts = [f"{goal['goal']}  +{goal['points']}" for player in players for goal in player["goals"]]
         goal_w = min(round(max(_width(goal_font, text) for text in texts)) + 2 * round(goal_font.size * .45),
@@ -566,10 +599,11 @@ class Stage(PartyStage):
         most = max(1, max(len(player["bought"]) for player in players))
         cover_w = round((row_h - 2 * inset) * IMAGE_ASPECT)
         covers_w = max(most * cover_w + (most - 1) * cover_gap, round(_width(_font(self.fs(36)), "BOUGHT NOTHING")))
-        covers_w = min(covers_w, room - covers - 2 * gap - score_w - inset)
+        covers_w = max(1, min(covers_w, room - covers - 2 * gap - score_w - inset))
         return {"inset": inset, "name": name, "rank_w": rank_w, "name_w": name_w, "goal_w": goal_w, "gap": gap,
                 "goals": goals, "covers": covers, "covers_w": covers_w, "cover_gap": cover_gap,
-                "width": covers + covers_w + 2 * gap + score_w + inset, "goal_font": goal_font}
+                "width": covers + covers_w + 2 * gap + score_w + inset, "goal_font": goal_font,
+                "balance_font": balance_font, "score_w": score_w}
 
     def _final_row(self, canvas, player, rank, box, layout, ink, flip):
         """One player's row; flip runs 0 to 1 as their goals turn over (under 0: still face down)."""
@@ -579,15 +613,26 @@ class Stage(PartyStage):
             ink = self._panel(draw, box, inverse=True)
         mid = (y0 + y1) / 2
         inset, font = layout["inset"], layout["name"]
+        row_h = y1 - y0
+        shown = flip >= .5
         draw.text((x0 + inset, mid), str(rank), font=font, fill=ink, anchor="lm")
-        self._name_chip(draw, x0 + inset + layout["rank_w"] + layout["gap"], mid, player["name"], font,
+        name_x = x0 + inset + layout["rank_w"] + layout["gap"]
+        chip_font = font
+        while chip_font.size > 9 and _width(chip_font, player["name"]) + 2 * round(chip_font.size * .45) > layout["name_w"]:
+            chip_font = _font(chip_font.size - 1)
+        self._name_chip(draw, name_x, y0 + row_h * .3, player["name"], chip_font,
                         width=layout["name_w"])
         draw.text((x1 - inset, mid), str(player["score"]).replace("-", "−"), font=font, fill=ink, anchor="rm")
+        if shown:
+            balance_font = layout["balance_font"]
+            small, text = _fit(f"{player['credits_left']} credits", balance_font.size, 9, layout["name_w"])
+            draw.text((name_x, y0 + row_h * .64), text, font=small, fill=ink, anchor="lm")
+            if player["savings_bonus"]:
+                small, text = _fit(f"+{player['savings_bonus']} SAVINGS", balance_font.size, 9, layout["name_w"])
+                draw.text((name_x, y0 + row_h * .84), text, font=small, fill=ink if rank == 1 else GOLD, anchor="lm")
         # The goals: face down, then turning over like cards (the face down side narrows away, the goal widens in).
-        shown = flip >= .5
         squeeze = 1.0 if flip < 0 or flip >= 1 else abs(1 - 2 * flip)
         goal_font = layout["goal_font"]
-        row_h = y1 - y0
         for slot, goal in enumerate(player["goals"]):
             text, fill, text_ink = (f"{goal['goal']}  +{goal['points']}", WHITE, BLACK) if shown \
                 else ("SECRET GOAL", UNSOLD_GREY, WHITE)
@@ -608,13 +653,14 @@ class Stage(PartyStage):
         bought = player["bought"]
         left = x0 + layout["covers"]
         if not bought:
-            draw.text((left, mid), "BOUGHT NOTHING", font=_font(min(self.fs(36), round(row_h * .2))),
+            empty_font, text = _fit("BOUGHT NOTHING", min(self.fs(36), round(row_h * .2)), 9, layout["covers_w"])
+            draw.text((left, mid), text, font=empty_font,
                       fill=_mid_ink() if rank != 1 else ink, anchor="lm")
             return
-        cover_gap = layout["cover_gap"]
+        cover_gap = min(layout["cover_gap"], max(0, (layout["covers_w"] - len(bought)) // max(1, len(bought) - 1)))
         cover_h = row_h - 2 * inset
-        cover_w = min(round(cover_h * IMAGE_ASPECT), (layout["covers_w"] - cover_gap * (len(bought) - 1)) // len(bought))
-        cover_h = min(cover_h, round(cover_w / IMAGE_ASPECT))
+        cover_w = max(1, min(round(cover_h * IMAGE_ASPECT), (layout["covers_w"] - cover_gap * (len(bought) - 1)) // len(bought)))
+        cover_h = max(1, min(cover_h, round(cover_w / IMAGE_ASPECT)))
         cy = round(mid - cover_h / 2)
         for index, card in enumerate(bought):
             cx = left + index * (cover_w + cover_gap)

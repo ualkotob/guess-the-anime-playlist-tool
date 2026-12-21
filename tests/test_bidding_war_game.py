@@ -63,7 +63,7 @@ def test_goals_come_from_genres_and_strong_unspoilt_tags_on_the_list():
 
 
 # ── the deal ──────────────────────────────────────────────────────────────
-@pytest.mark.parametrize("players", [3, 5, 8, 12])
+@pytest.mark.parametrize("players", [2, 3, 5, 8, 12])
 def test_the_deal_is_fair_for_every_room_size(players):
     deck = [card(index) for index in range(200)]
     by_id = {c.id: c for c in deck}
@@ -116,9 +116,9 @@ def test_the_lot_count_setting_and_the_default():
 def test_players_arriving_after_the_deal_watch():
     game, names = make_game()
     game.synchronize_players({**names, "late": "Late"}, 1)
-    assert "late" not in game.seats
+    assert "late" in game.seats and "late" not in game.goals
     view = game.view(1, "late")
-    assert not view["seated"] and view["own"] is None
+    assert view["watching"] and view["own"] is None and not view["can_bid"]
 
 
 # ── bidding ───────────────────────────────────────────────────────────────
@@ -193,14 +193,14 @@ def test_an_unbid_lot_goes_unsold_and_nobody_pays():
     now = open_first_lot(game)
     game.advance(now + 15)
     assert game.phase == "sold" and game.sales[-1].buyer is None
-    assert all(game.credits[key] == 12 for key in names)
+    assert all(game.credits[key] == 16 for key in names)
     game.advance(now + 20)
     assert game.phase == "bidding" and game.lot == 1
 
 
 # ── the end ───────────────────────────────────────────────────────────────
 def test_out_of_credits_the_rest_go_unsold_then_the_final_standings_reveal_the_goals():
-    game, names = make_game(players=3, credits=1)
+    game, names = make_game(players=3, credits=1, rounds=1)
     now = open_first_lot(game)
     for key in names:           # each buys a lot for their only credit
         assert bid(game, key, 1, now)
@@ -214,6 +214,7 @@ def test_out_of_credits_the_rest_go_unsold_then_the_final_standings_reveal_the_g
     assert game.phase == "finished"
     everyone = game.view(now)["everyone"]
     assert len(everyone) == 3 and all(len(player["goals"]) == 2 and len(player["bought"]) == 1 for player in everyone)
+    assert all(player["credits_left"] == 0 and player["savings_bonus"] == 0 for player in everyone)
     scores = [player["score"] for player in everyone]
     assert scores == sorted(scores, reverse=True)       # in the order of the standings
 
@@ -224,7 +225,7 @@ def test_ending_after_the_current_lot_sells_it_then_ends():
     assert bid(game, "seat0", 3, now)
     game.request_end_after_round(now)
     game.advance(now)
-    assert game.phase == "sold" and game.credits["seat0"] == 9
+    assert game.phase == "sold" and game.credits["seat0"] == 13
     game.advance(now)
     assert game.phase == "finished" and game.view(now)["everyone"]
 
@@ -234,16 +235,113 @@ def test_ending_now_calls_off_the_open_lot():
     now = open_first_lot(game)
     assert bid(game, "seat0", 3, now)
     game.finish(now)
-    assert game.phase == "finished" and game.credits["seat0"] == 12 and not game.sales
+    assert game.phase == "finished" and game.credits["seat0"] == 16 and not game.sales
+    assert not game.savings_awards and not game.awards
+
+
+def test_most_remaining_credits_earns_a_bonus_once_even_without_a_purchase():
+    game, _ = make_game()
+    now = open_first_lot(game)
+    assert bid(game, "seat0", 3, now)
+    game.advance(now)
+    game.advance(now)
+    assert bid(game, "seat1", 2, now)
+    game.advance(now)
+    assert not game.savings_awards and not game.view(now)["everyone"]
+    game.finish(now)
+    assert game.savings_awards == {"seat2": 1, "seat3": 1}
+    assert game.seats["seat2"].score == game.seats["seat3"].score == 1
+    everyone = {player["name"]: player for player in game.view(now)["everyone"]}
+    assert everyone["Player 2"]["credits_left"] == 16 and not everyone["Player 2"]["bought"]
+    assert everyone["Player 2"]["total"] == everyone["Player 2"]["savings_bonus"] == 1
+    assert everyone["Player 0"]["credits_left"] == 13 and everyone["Player 0"]["savings_bonus"] == 0
+    assert any(row["savings_bonus"] == 1 and row["points"] == 1 for row in game.goals_record())
+    awards = list(game.awards)
+    game.finish(now)
+    assert game.awards == awards and game.seats["seat2"].score == 1
+
+
+def test_default_bankroll_migrates_to_sixteen_and_custom_values_are_preserved():
+    from _app_scripts.queue_round import bidding_war
+
+    try:
+        bidding_war.load_settings({"credits": 12, "version": 1})
+        assert bidding_war.settings_config()["credits"] == 16
+        bidding_war.load_settings({"credits": 20, "version": 1})
+        assert bidding_war.settings_config()["credits"] == 20
+        bidding_war.load_settings({"credits": 12, "version": bidding_war.SETTINGS_VERSION})
+        assert bidding_war.settings_config()["credits"] == 12
+    finally:
+        bidding_war.load_settings({})
 
 
 def test_the_last_lot_leads_to_the_final_standings():
-    game, _ = make_game(lots=12)
+    game, _ = make_game(lots=12, rounds=1)
     now = open_first_lot(game)
     for _ in range(12):
         game.advance(now)       # unsold
         game.advance(now)
     assert game.phase == "finished" and len(game.sales) == 12
+    assert all(player["savings_bonus"] == 1 and player["total"] == 1 for player in game.view(now)["everyone"])
+
+
+def close_auction(game, now):
+    while game.phase in ("bidding", "sold", "unsold"):
+        now += 1
+        game.advance(now)
+    return now
+
+
+def test_auctions_repeat_by_default_and_deal_fresh_goals_and_credits_to_new_players():
+    game, names = make_game(players=3, cards=180)
+    assert game.settings.rounds == 0 and game.view(5)["ends"]["rounds"] == 0
+    first_lots = set(game.lots)
+    now = open_first_lot(game)
+    assert bid(game, "seat0", 3, now)
+    game.advance(now + 1)
+    assert game.rounds == 0 and game.credits["seat0"] == 13
+    previous_turn = game.turn
+    names["late"] = "Late"
+    game.synchronize_players(names, now + 2)
+    assert game.view(now + 2, "late")["watching"]
+    now = close_auction(game, now + 2)
+    assert game.phase == "recap" and game.rounds == 1 and game.view(now)["everyone"]
+    first_scores = {key: seat.score for key, seat in game.seats.items()}
+    assert game.change_settings(now, credits=20)
+    game.advance(now + 1)
+    assert game.phase == "briefing" and game.round_number() == 2
+    assert not first_lots.intersection(game.lots)
+    assert game.lot == -1 and not game.sales and not game.savings_awards
+    assert set(game.goals) == set(names) and all(value == 20 for value in game.credits.values())
+    assert {key: seat.score for key, seat in game.seats.items()} == first_scores
+    assert game.view(now + 1, "late")["own"] and not game.view(now + 1)["everyone"]
+    now = open_first_lot(game, now + 2)
+    assert game.turn > previous_turn and game.view(now, "late")["can_bid"]
+    game.request_end_after_round(now)
+    now = close_auction(game, now)
+    assert game.rounds == 2 and game.phase == "recap"
+    game.advance(now + 1)
+    assert game.phase == "finished" and not game.view(now + 1)["everyone"]
+
+
+def test_two_auction_limit_counts_completed_auctions_and_accumulates_points():
+    game, names = make_game(players=3, rounds=2, cards=180)
+    now = open_first_lot(game)
+    now = close_auction(game, now)
+    assert game.phase == "recap" and not game.view(now)["last_turn"]
+    assert all(seat.score == 1 for seat in game.seats.values())
+    game.advance(now + 1)
+    now = open_first_lot(game, now + 2)
+    now = close_auction(game, now)
+    view = game.view(now)
+    assert game.phase == "recap" and view["last_turn"] and game.rounds == 2
+    assert all(player["total"] == 1 for player in view["everyone"])
+    assert all(player["score"] == 2 and player["round_points"] == 1 for player in view["standings"])
+    assert game.goals_record()[0]["points"] == 1
+    awards = list(game.awards)
+    game.advance(now + 1)
+    assert game.phase == "finished" and game.awards == awards
+    assert all(player["score"] == 2 for player in game.view(now + 1)["standings"])
 
 
 # ── what each player sees ─────────────────────────────────────────────────
@@ -271,7 +369,7 @@ def test_credits_stay_secret_and_the_players_show_their_last_bid_on_the_lot():
         assert {player["name"]: player["bid"] for player in view["players"]} == {
             "Player 0": 5, "Player 1": 3, "Player 2": None, "Player 3": None}
         assert all("credits" not in player for player in view["players"])
-    assert game.view(now, "seat2")["own"]["credits"] == 12          # your own, on your page
+    assert game.view(now, "seat2")["own"]["credits"] == 16          # your own, on your page
     game.advance(now + 20)          # sold: the next lot starts with nobody's bid
     game.advance(now + 30)
     assert game.phase == "bidding" and all(player["bid"] is None for player in game.view(now + 30)["players"])

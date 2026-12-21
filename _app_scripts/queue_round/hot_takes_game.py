@@ -8,12 +8,12 @@ it on as a bonus prompt, first come first served, for a matchup more. If nobody 
 Set to two prompts each, the players sit in a ring and each prompt goes to two neighbours: everyone writes two answers
 and every prompt gets two, whatever the number of players. Each player gets the prompt types they've had least this
 game, and not last round's, as far as the round allows: variety, rather than reviews round after round.
-Writing has no clock until enough writers are done (or it's gone on a while); then the rest get a countdown. Nobody's
-in two matchups in a row (with four players on two prompts each it can't be helped once). A matchup's winner scores,
+Writing has no clock until enough writers are done (or it's gone on a while); then the rest get a countdown. Matchups
+are ordered to avoid consecutive appearances where possible. A matchup's winner scores,
 more for a clean sweep (every vote), and the loser scores a little if anyone voted for them; a tie scores both, less if
 nobody voted; an answer left blank loses without a vote. After the last matchup, the round scores.
 
-Players who join mid-round vote from the next matchup and write from the next round. A round nobody writes an
+Players who join mid-round can vote immediately, and can claim an unpaired prompt while writing is open. A round nobody writes an
 answer in is skipped, uncounted.
 """
 
@@ -22,11 +22,11 @@ from dataclasses import dataclass
 import math
 
 from _app_scripts.queue_round import party_history
-from _app_scripts.queue_round.party_game import ALL_IN_SECONDS, RECAP_SECONDS, PartyGame
+from _app_scripts.queue_round.party_game import ALL_IN_SECONDS, DROP_IN_SECONDS, RECAP_SECONDS, PartyGame
 
 
 TITLE = "Hot Takes"
-MIN_PLAYERS = 4         # with three, each matchup would have one voter
+MIN_PLAYERS = 3         # two writers and at least one voter
 DECK_MINIMUM = 8        # anime a playlist needs
 ANSWER_LENGTH = 100     # characters in an answer
 STARS = 5               # the most stars a review can give
@@ -78,8 +78,8 @@ class Settings:
     rounds: int = 0         # the game ends after this many rounds; 0 for no limit
     target: int = 0         # ...or once someone reaches this score; 0 for none
     tiebreak: bool = False  # a tie for the lead at the end plays on, a round at a time, until someone's ahead
-    win: int = 2            # winning a matchup
-    sweep: int = 3          # ...with every vote (at least two of them): a clean sweep, in place of win
+    win: int = 3            # winning a matchup
+    sweep: int = 4          # ...with every vote (at least two of them): a clean sweep, in place of win
     loser: int = 1          # losing a matchup, but with at least one vote
     tie: int = 2            # each writer in a tied matchup (half that, rounded down, when nobody voted)
     review: bool = True     # the prompt types (PROMPTS) in play; with none on, all of them are
@@ -125,6 +125,7 @@ def matchup_order(count):
 
 
 class Game(PartyGame):
+    DROP_IN_ACTION_PHASES = ("vote",)
     ACTION_PHASES = ("write", "vote")     # the host can add time to these
     MIN_PLAYERS = MIN_PLAYERS
     ROUND_PHASES = ("waiting", "write", "vote", "result")
@@ -300,7 +301,10 @@ class Game(PartyGame):
         self.rng.shuffle(order)
         bonus = next((index for index, prompt in enumerate(self.prompts) if prompt["bonus"]), None)
         if bonus is not None and len(order) > 2:
-            own = next(index for index in self.prompts_of(self.prompts[bonus]["bonus"]) if index != bonus)
+            own = next((index for index in self.prompts_of(self.prompts[bonus]["bonus"]) if index != bonus), None)
+        else:
+            own = None
+        if own is not None:
             rest = iter([index for index in order if index not in (own, bonus)])
             first, second = self.rng.choice([(a, b) for a in range(len(order)) for b in range(len(order))
                                              if abs(a - b) > 1])
@@ -316,11 +320,11 @@ class Game(PartyGame):
     def can_take(self, key):
         """A writer can take on the open prompt once their own answers are in (but not their own prompt)."""
         index = self._open_prompt()
-        return (index is not None and self.phase == "write" and key in self.ring and key in self._active()
+        return (index is not None and self.phase == "write" and key in self._active()
                 and key not in self.prompts[index]["writers"] and self._done(key))
 
-    def _take(self, key):
-        """A writer who's done takes on the open prompt: they're its second writer, for a matchup more."""
+    def _take(self, key, now):
+        """A finished writer or newcomer takes on the open prompt as its second writer."""
         if not self.can_take(key):
             return False
         index = self._open_prompt()
@@ -329,6 +333,13 @@ class Game(PartyGame):
         prompt["writers"].append(key)
         self.assigned.setdefault(key, []).append(index)
         self.type_log.setdefault(key, []).append((self.turn, prompt["type"]))
+        if key not in self.ring:
+            self._restore_drop_in_time(now)
+            if (not self.drop_in_grace_used and self.deadline is not None
+                    and self.clock_setting is None and self.timer_duration <= ALL_IN_SECONDS):
+                self.deadline = self.clock_end = self._clock(now) + DROP_IN_SECONDS
+                self.timer_duration = self.clock_end - self.clock_start
+                self.drop_in_grace_used = True
         self._touch()
         return True
 
@@ -455,7 +466,7 @@ class Game(PartyGame):
             prompts = self.prompts_of(key)
             choice = event.get("choice")
             if choice == TAKE:
-                return self._take(key)
+                return self._take(key, now)
             if choice == GIVE_BACK:
                 return self._give_back(key, now)
             text = clean_answer(event.get("clue"))
@@ -676,7 +687,7 @@ class Game(PartyGame):
             finished = done if phase == "write" else [player for player in voters if player in self.votes]
             view["players"] = [{"name": name[player], "done": player in finished} for player in asked]
         else:               # a phone: its own prompts while writing, and nothing of anyone else's
-            view["dealt"] = key in self.ring and phase in ("write", "vote", "result")
+            view["dealt"] = (key in self.ring or bool(self.prompts_of(key))) and phase in ("write", "vote", "result")
             view["prompts"] = ([{**self.prompt_view(index), "answer": self.answers.get((index, key)),
                                  "stars": self.ratings.get((index, key)),
                                  "bonus": self.prompts[index]["bonus"] == key}

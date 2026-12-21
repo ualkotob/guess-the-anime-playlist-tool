@@ -4,7 +4,8 @@ from collections import Counter
 import pytest
 
 from _app_scripts.queue_round.casting_game import (
-    CREDITS_PAGE, DONE, MAX_PLAYERS, OFFERS, PICK_HOLD, Character, Game, Settings, Show, choose_roles, settle, step_times,
+    DONE, MAX_PLAYERS, OFFERS, PICK_HOLD, CastCredit, Character, Game, Settings, Show, choose_roles,
+    credits_duration, settle, step_times,
 )
 from _app_scripts.queue_round.party_game import ALL_IN_SECONDS, RECAP_SECONDS, START_SECONDS
 
@@ -295,12 +296,36 @@ def test_the_last_round_ends_with_the_credits_then_the_final_standings():
     now = reveal_all(game, now + 200)
     game.advance(now + 10)
     game.advance(now + 30)                  # the round scores are over: the last round
-    assert game.phase == "credits" and game.deadline == now + 30 + CREDITS_PAGE
+    assert game.phase == "credits" and game.deadline == now + 30 + credits_duration([1, 1, 1])
     view = game.view(now + 30, "seat0")
     assert sorted(row["name"] for row in view["credits"]) == ["Player 0", "Player 1", "Player 2"]
     assert all(len(row["roles"]) == 1 and row["roles"][0]["show"] for row in view["credits"])
+    assert all(row["roles"][0]["votes"] == row["roles"][0]["voters"] == 0 for row in view["credits"])
     game.advance(now + 60)
     assert game.phase == "finished"
+
+
+def test_credits_keep_every_role_sorted_by_votes_and_count_only_submitted_votes():
+    game, names = make_game(players=3)
+    now = vote_and_pick(game)
+    cast(game, "seat0", [0, 1, 2], now)
+    cast(game, "seat1", [0, 1, 2], now)
+    # The third player only voted on role 0. A late guest also voted on role 0.
+    game.synchronize_players({**names, "guest": "Guest"}, now)
+    assert act(game, "seat2", now, card="r0", choice="0")
+    assert act(game, "guest", now, card="r0", choice="0")
+    game.advance(now + 200)
+    now = reveal_all(game, now + 200)
+    credit = game.landed["seat0"][0]
+    assert (credit.votes, credit.voters) == (4, 4)
+    record = game.turn_record()["cast_votes"]
+    assert sorted((v["votes"], v["voters"]) for v in record.values()) == [(2, 2), (2, 2), (4, 4)]
+    game.landed["seat0"].extend(CastCredit(2 + i, credit.show, credit.character, votes, voters)
+                               for i, (votes, voters) in enumerate([(1, 3), (3, 3), (4, 5), (0, 0), (2, 2)]))
+    game._end(now)
+    roles = game.view(now)["credits"][0]["roles"]
+    assert [(r["votes"], r["voters"]) for r in roles] == [(4, 4), (4, 5), (3, 3), (2, 2), (1, 3), (0, 0)]
+    assert game.timer_duration == credits_duration([6, 1, 1])
 
 
 def test_ending_between_rounds_shows_the_credits_but_ending_at_once_does_not():
@@ -333,12 +358,13 @@ def test_up_to_25_players_get_seats():
     assert len(game.seats) == MAX_PLAYERS
 
 
-def test_a_late_joiner_waits_for_the_next_show():
+def test_a_late_joiner_can_vote_and_get_a_role_when_there_is_room():
     game, names = make_game(players=3)
     game.synchronize_players({**names, "late": "Late"}, 5)
-    assert "late" not in game.round_players
-    assert game.view(5, "late")["joined_late"]
-    assert not act(game, "late", choice="0")
+    assert "late" in game.round_players
+    assert all(len(roles) == 4 and len(set(roles)) == 4 for roles in game.offer_roles.values())
+    assert game.view(5, "late")["can_vote"]
+    assert act(game, "late", choice="0", now=6)
 
 
 # ── the theme ─────────────────────────────────────────────────────────────
@@ -427,3 +453,54 @@ def test_a_show_with_one_theme_loops_it_faded_down_and_back_up(quiet_audio):
     assert clip.volume == 0 and len(clip.loaded) == 1
     session._audio(6, view)
     assert clip.volume == 100           # back up
+
+
+def test_credits_cue_an_ending_from_the_final_show_once(quiet_audio):
+    from _app_scripts.queue_round.party_session import CLIP_FADE_OUT
+
+    session, game = session_for(show(0, tracks=("OP1", "ED1", "ED2")))
+    game.phase = "cast"
+    view = {"phase": "cast", "playing": game.playing, "remaining": 60}
+    session._audio(1, view)
+    session._audio(1.1, view)
+    session._audio(3, view)
+    assert session.clip_entry == "OP1"
+    game.phase = "credits"
+    view["phase"] = "credits"
+    session._audio(4, view)
+    session._audio(4 + CLIP_FADE_OUT + .1, view)
+    session._audio(4 + CLIP_FADE_OUT + .2, view)
+    assert session.clip_entry in ("ED1", "ED2")
+    assert len(session.clip.loaded) == 2
+    game.phase = "finished"
+    session._audio(6, {"phase": "finished", "playing": None, "remaining": None})
+    assert len(session.clip.loaded) == 2
+
+
+def test_credits_show_the_current_song_in_the_tv_and_web_info_panels(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from _app_scripts.file.metadata import metadata_panel
+    from _app_scripts.information import information_popup
+    from _app_scripts.queue_round.casting import Session
+    from _app_scripts.queue_round.casting_stage import Stage, STRIP_SHARE
+
+    session = Session.__new__(Session)
+    card = show(0)
+    session.game = SimpleNamespace(id="casting", cards={card.id: card})
+    session.stage = SimpleNamespace(zoom=None)
+    session.last_card, session.clip_state, session.clips = card.id, "playing", {}
+    session.info_key = None
+    session._info_data = lambda _card, entry: {"song": entry}
+    popup, web = Mock(), Mock()
+    monkeypatch.setattr(information_popup, "show_entry_popup", popup)
+    monkeypatch.setattr(metadata_panel, "show_web_info", web)
+    view = {"phase": "credits", "playing": card.id}
+    for entry in ("anime0-ED1.webm", "anime0-ED2.webm"):
+        session.clip_entry = entry
+        session._show_info(view)
+        popup.assert_called_with({"song": entry}, entry)
+        web.assert_called_with({"song": entry}, entry, "casting")
+    assert popup.call_count == 2 and web.call_count == 2
+    assert Stage.__new__(Stage)._reserved_bottom(view, 1080) == round(1080 * STRIP_SHARE)

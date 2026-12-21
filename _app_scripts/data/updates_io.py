@@ -53,8 +53,32 @@ LOCAL_METADATA_PACKAGE = "metadata/metadata_package.zip"
 import_data_from_package = metadata_import.import_data_from_package
 
 
+def _offer_first_metadata():
+    """A new user has no anime data, and next to nothing works without it."""
+    if messagebox.askyesno(
+        "Download Anime Data",
+        "Welcome! The app needs its anime data before you can play: the titles, songs, covers, characters and "
+        "scores, and the list of themes it can stream.\n\n"
+        "Without it, playlists have no themes to stream, and the lightning rounds and party games have nothing to use.\n\n"
+        "Download it now? (about 60 MB)"
+    ):
+        import_data_from_source(prompt=False)
+        return
+    messagebox.showinfo(
+        "Anime Data Not Downloaded",
+        "Most of the app won't work until you download the anime data.\n\n"
+        "To get it later:\n"
+        "1. Open the FILE menu.\n"
+        "2. Choose Import → Import Data (from GitHub).\n\n"
+        "The app also asks again the next time it starts."
+    )
+
+
 def check_for_metadata_updates():
     """Check if newer metadata is available on GitHub and prompt user to download."""
+    if not state.metadata.anime_metadata:
+        _offer_first_metadata()
+        return
     try:
         # Do a HEAD request to get Last-Modified header without downloading
         response = requests.head(IMPORT_PACKAGE_URL, timeout=5, allow_redirects=True)
@@ -141,6 +165,12 @@ def check_for_censor_updates():
                 f"New censors are available (updated {date_str}).\n\n"
                 f"Would you like to download and import them now?\n\n"
                 f"This will save as 'ramuns_censors.json' (and Ramun's cover censors) in your censors folder."
+            ) if os.path.exists(ramuns_censors_file) else messagebox.askyesno(
+                "Download Censors",
+                "Many openings and endings show the anime's title, which gives the answer away. Censors cover those "
+                "parts of the video, along with NSFW moments. Some anime covers have them too, and the party game "
+                "Fake Title needs those.\n\n"
+                "Download Ramun's censors now? (recommended)"
             )
             if result:
                 import_censors(prompt=False)
@@ -148,6 +178,15 @@ def check_for_censor_updates():
                 # User declined - update timestamp so they don't get asked again until next update
                 state.update_timestamps.censors_last_updated = remote_timestamp
                 config_io.save_config()
+                if not os.path.exists(ramuns_censors_file):
+                    messagebox.showinfo(
+                        "Censors Not Downloaded",
+                        "Titles and NSFW moments won't be covered, unless you make your own censors.\n\n"
+                        "To get Ramun's censors later:\n"
+                        "1. Open the FILE menu.\n"
+                        "2. Choose Import → Import Censors (Ramun's).\n\n"
+                        "The app won't ask about them again."
+                    )
     except Exception as e:
         # Silently fail - don't bother user if check fails
         print(f"Could not check for censor updates: {e}")
@@ -184,7 +223,8 @@ def _persist_metadata_for_export():
     from _app_scripts.data import metadata_io
     from _app_scripts.theme import anisongdb
 
-    if anisongdb.has_catalog() and anisongdb.registered_projection_version() < anisongdb.PROJECTION_VERSION:
+    # Match the catalog once here, with the latest reviewed matches, so nobody who imports the package has to.
+    if anisongdb.has_catalog():
         anisongdb.sync_catalog_to_metadata()
         utils.deep_merge(state.metadata.anime_metadata, state.metadata.anime_metadata_overrides)
         utils.deep_merge(state.metadata.file_metadata, state.metadata.file_metadata_overrides)

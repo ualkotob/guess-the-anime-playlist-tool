@@ -113,7 +113,9 @@ HTML = r"""
       item('The two words then make way for ', bold('two new ones'), ', and the next player gives the clue.'));
     panel.querySelector('.pt-scoring').replaceChildren(
       item(bold('Each word you find:'), ' +' + pointsText(scoring.word) + '.'),
-      item(bold('Clue Giver:'), ' +' + pointsText(scoring.giver) + ' for every two words found between the guessers, rounded up.'));
+      item(bold('Find both words:'), ' +' + pointsText(2 * scoring.word + scoring.both) + ' total.'),
+      item(bold('Clue Giver:'), ' Points depend on the share of possible word matches (two per guesser). Late arrivals count only if they pick.'),
+      item(scoring.share_tiers + ' points.'));
   }
 
   // ── the Clue Giver's choice ──
@@ -229,7 +231,8 @@ HTML = r"""
   function renderResult() {
     result.hidden = !(view.phase === 'answer' && view.pair);
     if (result.hidden) return;
-    const key = JSON.stringify([view.turn, view.pair, view.own_found, view.found_both, view.awards, view.colors, view.role]);
+    const key = JSON.stringify([view.turn, view.pair, view.own_found, view.found_both, view.awards, view.colors,
+      view.role, view.words_found, view.possible_words]);
     if (result.dataset.key === key) return;
     result.dataset.key = key;
     const [first, second] = view.pair.map(wordAt);
@@ -240,7 +243,7 @@ HTML = r"""
       parts.push(!(view.own_picks || []).length ? 'You didn’t pick.'
         : found === 2 ? 'You found both!' : found === 1 ? 'You found one.' : 'Not this time.');
     } else if (view.role === 'giver') {
-      parts.push(both.length ? 'Your clue landed.' : (view.players || []).some(player => player.found) ? 'They found one of them.' : 'Nobody found them.');
+      parts.push(view.words_found + ' of ' + view.possible_words + ' possible word matches found.');
     }
     if (both.length) parts.push(document.createElement('br'), 'Both found by ', ...both.map(name => chip(name)));
     if ((view.awards || []).length) {

@@ -1,74 +1,88 @@
-# Guess The Anime - Playlist Tool
+# Guess the Anime! Playlist Tool
 
-## Description
+A free Windows app for hosting anime guessing games. Play openings and endings for a group to guess, run lightning rounds, or play party games that everyone joins from their own browser.
 
-Guess The Anime - Playlist Tool is a comprehensive Python-based application designed for hosting anime trivia sessions. It features deep integration with AnimeThemes and Jikan APIs, VLC-powered video playback, and an extensive suite of lightning round modes. Perfect for anime clubs, stream entertainment, or personal anime knowledge testing.
+You don't need any video files of your own. The app streams themes from [AnimeThemes](https://animethemes.moe) and [AniSongDB](https://anisongdb.com).
 
-## Core Features
+## Host a party game
 
-### Video Playback & Sources
-- **Local Files**: Play anime openings, endings, and video files from your computer
-- **AnimeThemes Integration**: Stream directly from AnimeThemes.moe or download themes on-demand
-- **YouTube Integration**: Add YouTube videos via a manager
+1. **Download** `guess_the_anime.exe` from the [latest release](https://github.com/ualkotob/guess-the-anime-playlist-tool/releases/latest), and put it in a folder of its own. It keeps its files next to itself.
+2. **Open it, and say Yes to the downloads it offers:** the video player, the anime data and the censors. The app makes a playlist for you once the anime data is in.
+3. **Pick a game** from **QUEUE ROUND → Party Games**. The app asks how your players are joining. For players online, choose **Start Web Server (Quick Link)**. It needs no account or setup. If it asks for a host password, make one up: it unlocks the controls you run the game with.
+4. **Send your players the link** that appears, and share your screen with sound, for example in a Discord call. Players open the link in a browser and enter a name. They don't need to install anything.
+5. **Open the host page** from **FILE → Open Host Page**, and enter a name and your host password. This is the easiest way to run the game. You can also use it on another device: open the player link there and choose **🔒 Host**.
+6. **Press Next** to open the game on the screen, and **Next** again to start once everyone has joined.
 
-### Lightning Round Modes
+Windows may warn you the first time, because the app isn't signed. To open it, choose **More info**, then **Run anyway**.
 
-**20+ Unique Lightning Round Types:**
+The app has a tutorial, which opens the first time you start it. You can find it later in **FILE → Help & Tutorial**.
 
-- **🗲 Regular**: Random 12-second clip from opening/ending
-- **👁 Blind**: Audio-only mode (screen hidden)
-- **👀 Peek**: Small viewport that grows or moves across the screen
-- **📷 Frame**: Show 4 still frames from the video, revealed one at a time
-- **📚 Cover**: Anime cover art revealed gradually
-- **🌐 Image**: Random Google image search result revealed over time
-- **👤 Character**: 4 character images revealed gradually
-- **🔍 Clues**: Display anime statistics (year, score, rank, members)
-- **𝕋 Title**: Letters randomly fill in to spell the anime title
-- **📰 Synopsis**: Synopsis revealed word-by-word
-- **❓ Trivia**: AI-generated trivia question about the anime (requires OpenAI API)
-- **😄 Emoji**: 6 emojis representing the anime (requires OpenAI API)
-- **🎵 Song**: Show song metadata with audio in final seconds
-- **💿 OST**: Play a clip from the anime's soundtrack (requires YouTube API)
-- **🔖 Tags**: Detailed genre tags revealed over time
-- **📺 Episodes**: Display 6 episode titles revealed gradually
-- **🎭 Names**: Show 6 character names revealed over time
-- **🎬 Clip**: Play a random YouTube clip or trailer (requires YouTube API)
-- **✨ Character Reveal**: Single character image revealed gradually
-- **📝 Character Profile**: Character description and gender, image in final seconds
-- **🔤 Character Name**: Letters fill in to spell character name
-- **🎲 Variety**: Dynamic mix of all modes based on popularity
+## Party games
 
-Each lightning round is fully customizable with adjustable timing, reveal patterns, and round length.
+| Game | Players | What you do |
+|---|---|---|
+| Bidding War | 2+ | Bid on anime that fit your two secret goals. |
+| Casting | 2+ | Cast each other as an anime's characters, and score for casting like the group. |
+| Fake Title | 2+ | Make up a title for an obscure anime's cover, then pick out the real one. |
+| Fan Art | 2+ | One player draws an anime while everyone else guesses it. |
+| Higher or Lower | 1+ | Guess whether the next anime's score or member count is higher or lower. |
+| Hot Takes | 3+ | Write funny answers to anime prompts, then vote on them head to head. |
+| Imposter | 3+ | Give one-word clues, and spot who doesn't know the anime. |
+| Majority | 2+ | Name an anime for a prompt. The biggest group scores. |
+| Plot Points | 2+ | Pick the two words that fit your anime, and find the words others picked. |
+| Safe Bet | 2+ | One player names anime in a category while everyone else bets on how many they'll get. |
+| Storyteller | 3+ | Give a clue for one of your anime cards, and find the storyteller's card among the others. |
+| Timeline | 1+ | Place anime on a timeline by the year they aired. |
+| Who'd Win? | 3+ | Pick characters for a secret prompt, argue who'd win, and vote. |
+| Witness | 2+ | A witness answers yes or no about a secret character while everyone else narrows down the lineup. |
 
-## Installation
+## Guess the theme
 
-### Windows Executable (Recommended)
+- **Infinite playlists** keep picking new themes, balanced by popularity and year. You can set the difficulty.
+- **Other playlists** can come from an AniList user's list, an AnimeThemes playlist, a filter or your own picks.
+- **Blind and reveal rounds** hide the video, or show it bit by bit.
+- **Bonus questions** let players answer or buzz in on the web page.
+- **Censors** cover titles and NSFW moments in the videos.
 
-Download the latest `.exe` from the [Releases](https://github.com/ualkotob/guess-the-anime-playlist-tool/releases) page. The executable is standalone and doesn't require Python installation.
+## Lightning rounds
 
-**Requirements:**
+Short, timed rounds that each give you a different kind of hint:
+
+- **From the theme:** Regular, Blind, Reveal, Frame, Song
+- **Pictures:** Cover, Characters, Image
+- **Words and facts:** Title, Clues, Tags, Synopsis, Episodes, Names
+- **With your own API key:** Clip and OST (YouTube), Trivia and Emoji (OpenAI)
+- **Variety:** a mix of them all
+
+You can change the timing and other settings of each one.
+
+## Requirements
+
 - Windows 10 or later
-- [VLC Media Player](https://www.videolan.org/vlc/) (required for video playback)
-- (OPTIONAL) [FFmpeg](https://www.ffmpeg.org/) installed in system path for downloading YouTube videos and editing video files 
+- An internet connection
 
-## Folder Edxplanation
-- **files**: Configuration and data files
-  - `config.txt` - Current playlist, index, and directory settings
-  - `censors.json` - Censors for titles, and NSFW things
-  - `settings.json` - Application settings and API keys
-  
-- **playlists**: Saved playlist files (`.json` format)
-  - Includes system playlists: Tagged Themes, Favorite Themes, etc.
-  
-- **filters**: Saved filter configurations (`.json` format)
+These are optional:
 
-- **metadata**: Cached API responses for faster loading
-  - Separate caches for AnimeThemes, Jikan, and YouTube data
+- [FFmpeg](https://www.ffmpeg.org/) on your PATH, to download YouTube videos and edit video files
+- [Universal Scoreboard](https://github.com/ualkotob/universal-scoreboard), to keep score on the screen. Get it from **FILE → Download Scoreboard**.
+- Your own Cloudflare tunnel or ngrok domain, for a player link that never changes
 
-- **banners**: Lightning round banner images (grab from repository or use custom)
-  
-- **music**: Background music for lightning rounds
-  - Place any audio files here for background music to play during lightning rounds
-  
-- **youtube**: Auto-downloaded YouTube videos
-  - Downloaded YouTube videos are stored here
+## Your files
+
+The app keeps these folders next to itself:
+
+| Folder | What's in it |
+|---|---|
+| `config` | Your settings, including your host password and any API keys, so don't share it |
+| `playlists`, `filters` | Playlists and filters you've saved |
+| `metadata` | The anime data |
+| `censors` | Ramun's censors and your own |
+| `themes` | Put your own theme videos here, or choose another folder in **FILE → Choose Theme Directory** |
+| `music` | Put music here to play in the background of lightning rounds and party games |
+| `banners` | Your own banner images, which replace the built-in ones |
+| `rules` | The rules shown on the scoreboard |
+| `youtube` | YouTube videos you've added |
+
+## Questions
+
+Open an [issue](https://github.com/ualkotob/guess-the-anime-playlist-tool/issues), or message me (Ramun_Flame) on Discord.

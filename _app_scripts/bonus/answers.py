@@ -13,13 +13,17 @@ The scoreboard senders are thin pass-throughs to `scoreboard_control`;
 
 import os
 import json
+import sys
+import threading
 import webbrowser
 from datetime import datetime
 from tkinter import messagebox
 
+from core.app_logging import log_exception
 from core.game_state import state
 import _app_scripts.bonus.bonus as bonus
 import _app_scripts.file.web_server.web_server as web_server
+import _app_scripts.file.web_server.web_tunnels as web_tunnels
 import _app_scripts.file.session_stats as session_stats
 import _app_scripts.file.scoreboard_control as scoreboard_control
 import _app_scripts.file.session_end as session_end
@@ -509,9 +513,9 @@ def _push_web_scores(*, to_sid=None):
 
 def _push_web_toggles():
     """Push current toggle states to all web host clients."""
-    from _app_scripts.queue_round import (bidding_war, casting, crossover, fake_title, fan_art, higher_lower,
-                                          hot_takes, imposter, majority, plot_points, safe_bet, storyteller, timeline,
-                                          vibe_check, whod_win, witness)
+    from _app_scripts.queue_round import (bidding_war, cash_out, casting, crossover, fake_title, fan_art,
+                                          getting_warmer, higher_lower, hot_takes, imposter, majority, party, plot_points, safe_bet,
+                                          storyteller, timeline, vibe_check, whod_win, witness)
 
     # Kept in sync even while stopped so preset changes reach the buzz gate.
     web_server.set_multi_buzz(bool(state.playback.bonus_settings.get(
@@ -566,6 +570,8 @@ def _push_web_toggles():
         "fl_queued":     bool(state.lightning.fixed_lightning_queue),
         "fl_active":     bool(state.lightning.fixed_lightning_round_playlist_data),
         "search_queued": bool(search_ops.search_queue),
+        "party_game_options": party.game_options(),
+        "show_retired_party_games": state.config.show_retired_party_games,
         "storyteller_queued": storyteller.queued(),
         "storyteller_active": storyteller.active(),
         "timeline_queued": timeline.queued(),
@@ -598,6 +604,10 @@ def _push_web_toggles():
         "witness_active": witness.active(),
         "casting_queued": casting.queued(),
         "casting_active": casting.active(),
+        "cash_out_queued": cash_out.queued(),
+        "cash_out_active": cash_out.active(),
+        "getting_warmer_queued": getting_warmer.queued(),
+        "getting_warmer_active": getting_warmer.active(),
         "difficulty":    state.metadata.playlist.get("difficulty", 2),
         "auto_bonus_start": state.controls.auto_bonus_start,
         "auto_reveal_start": state.controls.auto_reveal_start or "",
@@ -641,6 +651,11 @@ def _poll_web_answers():
     """Accumulate web answers while a bonus question is active; print all submissions."""
     global _scoreboard_colors_mtime, _scoreboard_scores_version, _scoreboard_teams_mtime, _web_poll_job
     _web_poll_job = None
+    try:
+        _check_player_link()
+    except Exception as error:
+        log_exception("Web server player link check failed")
+        print(f"[Web Server] Player link check failed: {error}")
     new_answers = False
     for entry in web_server.get_answers():
         print(f"[WEB ANSWER] {entry['name']}: {entry['answer']}")
@@ -696,59 +711,302 @@ def _schedule_web_poll():
         _web_poll_job = state.widgets.root.after(1000, _poll_web_answers)
 
 
-def _start_player_web_server():
-    return web_server.start(
-        ngrok_domain=state.config.NGROK_DOMAIN or None,
-        cloudflare_token=state.config.CLOUDFLARE_TUNNEL_TOKEN or None,
-        cloudflare_url=state.config.CLOUDFLARE_PUBLIC_URL or None,
-    )
+def _own_tunnel_options():
+    """web_server.start() arguments for the host's own tunnel, or {} unless one is set up in the settings and
+    its program is on this PC. Cloudflare comes before ngrok."""
+    config = state.config
+    if config.CLOUDFLARE_TUNNEL_TOKEN and config.CLOUDFLARE_PUBLIC_URL and web_server.cloudflared_available():
+        return {"cloudflare_token": config.CLOUDFLARE_TUNNEL_TOKEN, "cloudflare_url": config.CLOUDFLARE_PUBLIC_URL}
+    if config.NGROK_DOMAIN and web_server.ngrok_available():
+        return {"ngrok_domain": config.NGROK_DOMAIN}
+    return {}
 
 
 def _start_web_server():
-    """Start the web answer server at startup if enabled and a tunnel is available."""
+    """Start the web server at startup if that's enabled and the host's own tunnel is set up."""
     if not state.config.WEB_SERVER_ENABLED:
         return
-    if not web_server.NGROK_AVAILABLE and not web_server.CLOUDFLARED_AVAILABLE:
-        print("[Web Server] Player web server auto-start requires ngrok or cloudflared.")
+    options = _own_tunnel_options()
+    if not options:
+        print("[Web Server] Auto-start skipped: it needs your own Cloudflare tunnel or ngrok domain in "
+              "Configuration Settings. You can start a Quick Link or Local server from the File menu.")
         return
-    if _start_player_web_server():
+    if web_server.start(**options):
         _schedule_web_poll()
 
 
-def toggle_web_server(*, local_only=False):
-    """Start or stop the selected web server from the File menu."""
+def web_server_offered(mode):
+    """Whether the File menu shows this server ("own", "quick" or "local"): the one that's running, or while
+    none is, each one that can start."""
+    if not web_server.FLASK_AVAILABLE:
+        return False
     if web_server.is_running():
-        if web_server.is_local_running() == local_only:
+        return web_server.running_mode() == mode
+    return mode != "own" or bool(_own_tunnel_options())
+
+
+def toggle_web_server(mode, then=None):
+    """Start or stop a web server from the File menu: "own", "quick" or "local". Calls then() once it has started."""
+    if web_server.is_running():
+        if web_server.running_mode() == mode:
             web_server.stop()
             _close_player_link()
             print("[Web Server] Stopped.")
         return
 
-    started = web_server.start(local_only=True) if local_only else _start_player_web_server()
-    if not started:
+    options = {}
+    if mode == "own":
+        options = _own_tunnel_options()
+        if not options:
+            return
+    elif mode == "quick":
+        if not web_server.cloudflared_available():
+            _offer_cloudflared_download(lambda: toggle_web_server("quick", then))
+            return
+        options = {"quick_tunnel": True}
+    if not state.config.HOST_PASSWORD.strip():
+        _ask_host_password()
+    if not web_server.start(**options):
         messagebox.showerror("Web Server", "Could not start the web server on port 8080. Check the console for details.")
         return
     _schedule_web_poll()
-    if local_only:
-        url = web_server.get_url()
-        if not state.config.HOST_PASSWORD.strip():
-            messagebox.showinfo("Local Server", "Set Host Password in File → Configuration Settings to unlock browser controls.")
-        if not webbrowser.open(url):
-            messagebox.showinfo("Local Server", f"Open {url} in your browser.")
+    if mode == "quick":
+        show_player_link()
+    elif mode == "local":
+        _open_on_this_pc()
+    if then is not None:
+        then()
+
+
+def _open_on_this_pc():
+    url = web_server.this_pc_url()
+    if state.config.HOST_PASSWORD.strip():
+        url += "/#host"                     # the page opens at its host sign-in
+    if not webbrowser.open(url):
+        messagebox.showinfo("Web Server", f"Open {url} in your browser.")
+
+
+def open_host_page():
+    """File menu: the web page on this PC, at its host sign-in."""
+    if not web_server.is_running():
+        return
+    if not state.config.HOST_PASSWORD.strip():
+        _ask_host_password()
+    if state.config.HOST_PASSWORD.strip():
+        _open_on_this_pc()
+
+
+def _ask_host_password():
+    """Ask for the password that unlocks the host controls on the web page. It can be left for later."""
+    import tkinter as tk
+    import _app_scripts.data.config_io as config_io
+    import _app_scripts.file.modal_guard as modal_guard
+
+    window = tk.Toplevel(state.widgets.root)
+    window.title("Host Password")
+    window.configure(bg="black")
+    window.resizable(False, False)
+    window.transient(state.widgets.root)
+    password = tk.StringVar(window)
+    hidden = tk.BooleanVar(window, value=True)
+
+    def text(message, **options):
+        tk.Label(window, text=message, bg="black", fg="white", justify="left", wraplength=460,
+                 **options).pack(padx=20, pady=(0, 8), anchor="w")
+
+    def save(_event=None):
+        value = password.get().strip()
+        if not value:
+            return
+        state.config.HOST_PASSWORD = value
+        web_server.set_host_password(value)
+        config_io.save_config()
+        window.destroy()
+
+    tk.Frame(window, bg="black", height=16).pack()
+    text("Set a host password", font=("Arial", 13, "bold"))
+    text("The easiest way to run the game is from the web page, on this PC or any other device. "
+         "This password unlocks the host controls there.", font=("Arial", 11))
+    row = tk.Frame(window, bg="black")
+    row.pack(fill="x", padx=20, pady=(4, 10))
+    entry = tk.Entry(row, textvariable=password, show="•", font=("Arial", 12), width=30)
+    entry.pack(side="left")
+    tk.Checkbutton(row, text="Hide", variable=hidden, bg="black", fg="white", selectcolor="black",
+                   activebackground="black", activeforeground="white",
+                   command=lambda: entry.configure(show="•" if hidden.get() else "")).pack(side="left", padx=(10, 0))
+    text("Anyone who knows it can control the game, so keep it to yourself, and don't use an easy one or "
+         "one you use elsewhere.", font=("Arial", 11))
+    text("You can change it in File → Configuration Settings.", font=("Arial", 11))
+    buttons = tk.Frame(window, bg="black")
+    buttons.pack(pady=(4, 16))
+    save_button = tk.Button(buttons, text="Save", bg="black", fg="white", width=10, command=save, state="disabled")
+    save_button.pack(side="left", padx=4)
+    tk.Button(buttons, text="Not Now", bg="black", fg="white", width=10,
+              command=window.destroy).pack(side="left", padx=4)
+    password.trace_add("write", lambda *_: save_button.configure(
+        state="normal" if password.get().strip() else "disabled"))
+    entry.bind("<Return>", save)
+    window.bind("<Escape>", lambda _event: window.destroy())
+    with modal_guard.blocking_shortcuts():
+        windowing.get_window_position_and_setup(window, offset_x=100, offset_y=100)
+        window.grab_set()
+        entry.focus_force()
+        window.wait_window()
+
+
+_web_server_offer = None
+
+
+def offer_web_server(title, then):
+    """Explain that a party game needs a web server, with the File menu's ways to start one; then() queues the game."""
+    global _web_server_offer
+    import tkinter as tk
+
+    if _web_server_offer is not None and _web_server_offer.winfo_exists():
+        _web_server_offer.destroy()
+    window = _web_server_offer = tk.Toplevel(state.widgets.root)
+    window.title(title)
+    window.configure(bg="black")
+    window.resizable(False, False)
+    window.transient(state.widgets.root)
+    window.bind("<Escape>", lambda _event: window.destroy())
+    windowing.get_window_position_and_setup(window, offset_x=100, offset_y=100)
+
+    def text(message, **options):
+        tk.Label(window, text=message, bg="black", fg="white", justify="left", wraplength=460,
+                 **options).pack(padx=20, pady=(0, 8), anchor="w")
+
+    def start(mode):
+        window.destroy()
+        toggle_web_server(mode, then)
+
+    tk.Frame(window, bg="black", height=16).pack()
+    text(f"{title} needs a web server", font=("Arial", 13, "bold"))
+    text("Everyone plays party games on a web page, from their own device. The web server is what lets them join. "
+         "How are your players joining?", font=("Arial", 11))
+    for mode, label, about in (
+        ("own", "Start Web Server", "Online, through the tunnel in your Configuration Settings."),
+        ("quick", "Start Web Server (Quick Link)", "Online. No setup: you get a link to share."),
+        ("local", "Start Local Server", "Only from devices on the same network as this PC."),
+    ):
+        if web_server_offered(mode):
+            row = tk.Frame(window, bg="black")
+            row.pack(fill="x", padx=20, pady=3)
+            tk.Button(row, text=label, bg="black", fg="white", width=28,
+                      command=lambda mode=mode: start(mode)).pack(side="left")
+            tk.Label(row, text=about, bg="black", fg="white", font=("Arial", 10), justify="left",
+                     wraplength=250).pack(side="left", padx=(10, 0))
+    tk.Frame(window, bg="black", height=8).pack()
+    text(f"{title} is queued once the server starts. Press Next to open it on the screen, then share the link "
+         "(File → Show Player Link) so players can join.", font=("Arial", 11))
+    tk.Button(window, text="Cancel", bg="black", fg="white", width=10, command=window.destroy).pack(pady=(4, 16))
+
+
+def _offer_cloudflared_download(then):
+    """Offer to download cloudflared (Cloudflare's tunnel program); call then() once it's here."""
+    if sys.platform != "win32":
+        messagebox.showinfo(
+            "Web Server (Quick Link)",
+            "The quick link needs Cloudflare's program, cloudflared. Install it from\n"
+            f"{web_tunnels.CLOUDFLARED_DOWNLOAD_PAGE}\nthen restart this program.")
+        return
+    if not messagebox.askyesno(
+            "Web Server (Quick Link)",
+            "The quick link needs cloudflared, Cloudflare's free program that connects players to this PC.\n\n"
+            "Download it now? (about 55 MB from Cloudflare's GitHub page, saved next to this program)"):
+        return
+    import tkinter as tk
+
+    root = state.widgets.root
+    window = tk.Toplevel(root)
+    window.title("Downloading cloudflared…")
+    window.configure(bg="black")
+    window.resizable(False, False)
+    window.transient(root)
+    window.grab_set()
+    window.protocol("WM_DELETE_WINDOW", lambda: None)     # it closes itself when the download ends
+    windowing.get_window_position_and_setup(window, offset_x=100, offset_y=100)
+    tk.Label(window, text="Downloading cloudflared.exe…", bg="black", fg="white",
+             font=("Arial", 11)).pack(padx=20, pady=(16, 6))
+    percent = tk.StringVar(value="0%")
+    tk.Label(window, textvariable=percent, bg="black", fg="white",
+             font=("Arial", 13, "bold")).pack(pady=(0, 16))
+    shown = [0]
+
+    def progress(fraction):         # on the download thread: only hand whole new percents to Tk
+        whole = int(fraction * 100)
+        if whole != shown[0]:
+            shown[0] = whole
+            root.after(0, percent.set, f"{whole}%")
+
+    def finish(error):
+        try:
+            window.grab_release()
+            window.destroy()
+        except tk.TclError:
+            pass
+        if error:
+            messagebox.showerror(
+                "Download Failed",
+                f"Couldn't download cloudflared:\n{error}\n\nYou can download it yourself from\n"
+                f"{web_tunnels.CLOUDFLARED_DOWNLOAD_PAGE}\n"
+                "(cloudflared-windows-amd64.exe). Rename it to cloudflared.exe, put it next to this program, "
+                "then restart this program.")
+        else:
+            then()
+
+    def download():
+        try:
+            web_tunnels.download_cloudflared(progress)
+        except Exception as error:
+            root.after(0, finish, str(error) or type(error).__name__)
+        else:
+            root.after(0, finish, "")
+
+    threading.Thread(target=download, name="cloudflared-download", daemon=True).start()
 
 
 # ── Player link ──────────────────────────────────────────────────────────────
 _player_link_window = None
+_player_link_label = None
+_player_link_seen = ("", "")      # (link, quick tunnel failure) the web poll last saw
 
 
 def show_player_link():
-    """File menu: the link players open to join, with a Copy button."""
-    global _player_link_window
+    """File menu: the link players open to join, with a Copy button, or how the quick tunnel is getting on."""
+    if web_server.is_running():
+        _show_player_link(_player_link_message(), web_server.get_url())
+
+
+def _player_link_message():
+    link, failure = web_server.get_url(), web_server.quick_tunnel_failure()
+    mode = web_server.running_mode()
+    if failure:
+        return (f"The quick link couldn't start.\n{failure}\n\n"
+                "Devices on the same network can still join at the link below. "
+                "To try again, stop the web server in the File menu and start it again.")
+    elif not link:
+        return web_server.quick_tunnel_status() or "Starting the quick tunnel."
+    elif mode == "quick":
+        confirmed = web_server.quick_tunnel_confirmed()
+        check = ("The app checked the link, and it works." if confirmed
+                 else "You can share it now. The app is still checking that it works, which can take a minute." if confirmed is None
+                 else "The app couldn't check that it works.")
+        if not confirmed:
+            check += " If it doesn't open, wait a minute and try again."
+        return f"Players join the web server at this link. It changes every time you start the web server.\n\n{check}"
+    elif mode == "local":
+        return ("Players on the same network join the web server at this link. "
+                "If it doesn't open for them, allow this program through Windows Firewall.")
+    return "Players join the web server at this link."
+
+
+def _show_player_link(message, link):
+    """A small window with the players' link and a Copy button. It doesn't block, so a game carries on
+    behind it."""
+    global _player_link_window, _player_link_label
     import tkinter as tk
 
-    link = web_server.player_link()
-    if not link:
-        return
     _close_player_link()
     root = state.widgets.root
     window = _player_link_window = tk.Toplevel(root)
@@ -758,28 +1016,51 @@ def show_player_link():
     window.transient(root)
     window.protocol("WM_DELETE_WINDOW", _close_player_link)
     windowing.get_window_position_and_setup(window, offset_x=100, offset_y=100)
-    tk.Label(window, text="Players join the web server at this link.", bg="black", fg="white",
-             font=("Arial", 11)).pack(padx=20, pady=(16, 8), anchor="w")
-    entry = tk.Entry(window, font=("Arial", 12, "bold"), width=len(link) + 2, justify="center",
-                     relief="flat", readonlybackground="black", fg=state.colors.HIGHLIGHT_COLOR)
-    entry.insert(0, link)
-    entry.configure(state="readonly")
-    entry.pack(padx=20, pady=(0, 10))
+    _player_link_label = tk.Label(window, text=message, bg="black", fg="white", font=("Arial", 11),
+                                  justify="left", wraplength=460)
+    _player_link_label.pack(padx=20, pady=(16, 8), anchor="w")
+    if link:
+        entry = tk.Entry(window, font=("Arial", 12, "bold"), width=len(link) + 2, justify="center",
+                         relief="flat", readonlybackground="black", fg="white")
+        entry.insert(0, link)
+        entry.configure(state="readonly")
+        entry.pack(padx=20, pady=(0, 10))
+    tk.Label(window, text="To run the game yourself, open the host page on this PC. It has all the controls you need.",
+             bg="black", fg="white", font=("Arial", 11), justify="left", wraplength=460).pack(
+                 padx=20, pady=(0, 10), anchor="w")
     buttons = tk.Frame(window, bg="black")
     buttons.pack(pady=(0, 16))
-    copy = tk.Button(buttons, text="Copy", bg="black", fg="white", width=10)
-    copy.configure(command=lambda: (root.clipboard_clear(), root.clipboard_append(link),
-                                    copy.configure(text="Copied")))
-    copy.pack(side="left", padx=4)
+    if link:
+        copy = tk.Button(buttons, text="Copy", bg="black", fg="white", width=10)
+        copy.configure(command=lambda: (root.clipboard_clear(), root.clipboard_append(link),
+                                        copy.configure(text="Copied")))
+        copy.pack(side="left", padx=4)
+    tk.Button(buttons, text="Open Host Page", bg="black", fg="white", width=16,
+              command=open_host_page).pack(side="left", padx=4)
     tk.Button(buttons, text="Close", bg="black", fg="white", width=10,
               command=_close_player_link).pack(side="left", padx=4)
 
 
 def _close_player_link():
-    global _player_link_window
+    global _player_link_window, _player_link_label
     window, _player_link_window = _player_link_window, None
+    _player_link_label = None
     if window is not None:
         try:
             window.destroy()
         except Exception:
             pass
+
+
+def _check_player_link():
+    """Show the quick tunnel's progress, its link and how checking it went, and put the link in the rules."""
+    global _player_link_seen
+    link, failure = seen = (web_server.get_url(), web_server.quick_tunnel_failure())
+    if web_server.running_mode() == "quick":
+        if seen != _player_link_seen and (link or failure or _player_link_label is not None):
+            show_player_link()
+        elif _player_link_label is not None:
+            _player_link_label.configure(text=_player_link_message())
+    if seen != _player_link_seen:
+        _player_link_seen = seen
+        scoreboard_control.resend_rules()

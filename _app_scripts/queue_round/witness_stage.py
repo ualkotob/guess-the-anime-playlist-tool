@@ -16,7 +16,7 @@ from PIL import Image, ImageDraw
 from _app_scripts.queue_round.party_stage import (
     CARD_ASPECT, LABEL_INK, MUTED, RECAP_DONE, WHITE, PartyStage, _fit, _font, _mid_ink, _smooth, _width,
 )
-from _app_scripts.queue_round.witness_game import QUESTION_SECONDS
+from _app_scripts.queue_round.witness_game import CUTS, QUESTION_SECONDS
 
 
 HEADER = "Witness"
@@ -47,18 +47,21 @@ def rules_lines(view):
         "the **target**.",
         f"The witness picks **{view['questions']} questions** about personality, one at a time, and answers **yes or "
         "no**.",
-        f"After each of the first {len(cuts)} answers, everyone else secretly **cuts** "
-        f"{', '.join(map(str, cuts[:-1]))} and then {cuts[-1]} portraits they think are innocent. Then **name the "
-        "target**, including portraits they cut themselves unless confirmed innocent.",
-        "A portrait **everyone** has cut steps into the spotlight. If it's the target, the case is over.",
+        f"After each of the first {len(cuts)} answers, **select the suspects to keep** on your own shortlist: "
+        "8, then 5, then 3. Unselected suspects are ruled out. An unfinished selection keeps your previous shortlist.",
+        "For example, if the witness says yes to keeping a secret, keep characters who seem trustworthy.",
+        "A portrait **everyone** rules out is checked. If it's the target, the case ends early.",
+        "After the final answer, **name the target** from any unconfirmed suspect. You can reconsider your own exclusions.",
     )
 
 
 def scoring_lines(scoring):
     return (
-        f"**Each cut that misses the target:** +{points_text(scoring['safe'])}, until you cut it.",
+        f"**Keep the target:** +{points_text(scoring['safe'])} per completed selection while the target stays in your shortlist "
+        f"(up to {points_text(len(CUTS) * scoring['safe'])}).",
         f"**Naming the target:** +{points_text(scoring['named'])}.",
-        f"**The witness:** +{points_text(scoring['witness'])} for each player who names the target.",
+        "**The witness:** Points depend on the share of guessers who name the target. Late arrivals count only if they make a final guess.",
+        scoring["share_tiers"] + " points.",
     )
 
 
@@ -69,9 +72,9 @@ def header_text(view):
     if phase == "question":
         return f"QUESTION {len(view['asked'])} OF {view['questions']}"
     if phase == "cut":
-        return f"CUT {view['need']}"
+        return "SELECT SUSPECTS TO KEEP"
     if phase in ("spotlight", "verdict"):
-        return "FINAL GUESS" if view.get("revealing_guesses") else "EVERYONE CUT…"
+        return "FINAL GUESS" if view.get("revealing_guesses") else "EVERYONE RULED OUT…"
     if phase == "return":
         return "INNOCENT"
     if phase == "guess":
@@ -98,7 +101,7 @@ def info_text(view, join_url=""):
     if phase == "ask":
         return f"{(view.get('witness') or 'THE WITNESS').upper()} IS CHOOSING A QUESTION"
     if phase == "cut":
-        return f"CUT {view['need']} ON THE PLAYER PAGE · {view['ready']}/{view['guessing']} LOCKED IN"
+        return f"KEEP YOUR MOST LIKELY SUSPECTS · {view['ready']}/{view['guessing']} LOCKED IN"
     if phase == "guess":
         return f"NAME THE TARGET ON THE PLAYER PAGE · {view['ready']}/{view['guessing']} LOCKED IN"
     return None     # the info popup has this space during spotlights and the reveal
@@ -403,7 +406,7 @@ class Stage(PartyStage):
         px = min(self.fs(60), round((y1 - y0) * .1))
         small = _font(max(10, round(px * .45)))
         top = y0 + pad
-        heading = "THE TARGET" if reveal else "FINAL GUESS" if view.get("revealing_guesses") else "EVERYONE CUT"
+        heading = "THE TARGET" if reveal else "FINAL GUESS" if view.get("revealing_guesses") else "EVERYONE RULED OUT"
         draw.text((left, top), heading, font=small, fill=_mid_ink())
         top += round(small.size * 1.7)
         size, rows = self._title_rows(current["name"], px, text_w, 2)
@@ -450,10 +453,10 @@ class Stage(PartyStage):
         small = _font(max(10, round(px * .4)))
         groups = []
         if reveal["caught"]:
-            groups.append(("EVERYONE CUT THEM: CASE OVER", []))
-        cut_by = [(entry["name"], f"{entry['name']} · CUT {entry['round']}") for entry in reveal["cut_by"]]
+            groups.append(("TARGET RULED OUT: CASE OVER", []))
+        cut_by = [(entry["name"], f"{entry['name']} · Q{entry['round']}") for entry in reveal["cut_by"]]
         if cut_by and not reveal["caught"]:
-            groups.append(("CUT BY", cut_by))
+            groups.append(("RULED OUT BY", cut_by))
         named = [(name, name) for name in reveal["named_by"]]
         if not reveal["caught"]:        # (a case over in the spotlight never got to the naming)
             groups.append(("NAMED BY", named) if named else ("NOBODY NAMED THEM", []))

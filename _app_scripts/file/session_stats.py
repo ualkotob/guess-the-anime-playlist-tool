@@ -32,7 +32,7 @@ PARTY_GAMES = {"storyteller": "Storyteller", "timeline": "Timeline", "imposter":
                "fan_art": "Fan Art", "hot_takes": "Hot Takes",
                "whod_win": "Who'd Win?", "safe_bet": "Safe Bet", "plot_points": "Plot Points",
                "vibe_check": "Vibe Check", "bidding_war": "Bidding War", "witness": "Witness",
-               "casting": "Casting"}
+               "casting": "Casting", "cash_out": "Cash Out", "getting_warmer": "Getting Warmer"}
 
 
 # ---------------------------------------------------------------------------
@@ -600,14 +600,30 @@ def generate_text_from_session_data(data=None):
         elif entry_type == "fan_art_turn":
             right = ", ".join(entry.get("right", [])) or "nobody"
             points = ", ".join(f"{name} +{pts}" for name, pts in entry.get("points", {}).items() if pts) or "none"
+            guessers = f" | Guessers: {entry['guessers']}" if "guessers" in entry else ""
             session_string = (
                 f"{session_string} [FAN ART #{entry.get('turn')}] {entry.get('artist')} drew "
-                f"{entry.get('anime', {}).get('title')} | Got it: {right} | Wrong guesses: {entry.get('wrong', 0)} | "
+                f"{entry.get('anime', {}).get('title')} | Got it: {right} | Wrong guesses: {entry.get('wrong', 0)}{guessers} | "
                 f"Points: {points}"
             )
         elif entry_type == "fan_art_end":
             standings = ", ".join(f"{row.get('name')} {row.get('score')}" for row in entry.get("standings", []))
             session_string = f"{session_string} [FAN ART END] {standings or 'no players'}"
+        elif entry_type == "getting_warmer_start":
+            players = entry.get("players", [])
+            session_string = f"{session_string} [GETTING WARMER START] {len(players)} players: {', '.join(players)}"
+        elif entry_type == "getting_warmer_turn":
+            solved = (f"{entry['winner']} got it in {entry.get('seconds')}s" if entry.get("winner") else "nobody got it")
+            points = ", ".join(f"{name} +{pts}" for name, pts in entry.get("points", {}).items() if pts) or "none"
+            session_string = (
+                f"{session_string} [GETTING WARMER #{entry.get('turn')}] {entry.get('giver')}: "
+                f"{entry.get('anime', {}).get('title')} ({entry.get('difficulty')}), {solved} | "
+                f"Clues: {len(entry.get('clues', []))} | Wrong guesses: {entry.get('guesses')} | "
+                f"Guessers: {entry.get('guessers')} | Points: {points}"
+            )
+        elif entry_type == "getting_warmer_end":
+            standings = ", ".join(f"{row.get('name')} {row.get('score')}" for row in entry.get("standings", []))
+            session_string = f"{session_string} [GETTING WARMER END] {standings or 'no players'}"
         elif entry_type == "hot_takes_start":
             players = entry.get("players", [])
             session_string = f"{session_string} [HOT TAKES START] {len(players)} players: {', '.join(players)}"
@@ -669,9 +685,10 @@ def generate_text_from_session_data(data=None):
         elif entry_type == "plot_points_turn":
             picks = "; ".join(f"{name}: {' + '.join(words)}" for name, words in entry.get("picks", {}).items()) or "none"
             points = ", ".join(f"{name} +{pts}" for name, pts in entry.get("points", {}).items() if pts) or "none"
+            guessers = f" | Guessers: {entry['guessers']}" if "guessers" in entry else ""
             session_string = (
                 f"{session_string} [PLOT POINTS #{entry.get('turn')}] {entry.get('giver')}: "
-                f"{entry.get('anime', {}).get('title')} → {' + '.join(entry.get('words', []))} | Picks: {picks} | "
+                f"{entry.get('anime', {}).get('title')} → {' + '.join(entry.get('words', []))} | Picks: {picks}{guessers} | "
                 f"Points: {points}"
             )
         elif entry_type == "plot_points_end":
@@ -699,15 +716,19 @@ def generate_text_from_session_data(data=None):
                 sale = f"{entry.get('buyer')} for {entry.get('price')} (+{entry.get('points')}, {matched})"
             else:
                 sale = "unsold"
+            auction = f"AUCTION {entry['auction']} " if entry.get("auction") else ""
             session_string = (
-                f"{session_string} [BIDDING WAR LOT {entry.get('turn')}] {entry.get('lot')} | {sale} | "
+                f"{session_string} [BIDDING WAR {auction}LOT {entry.get('lot_number', entry.get('turn'))}] {entry.get('lot')} | {sale} | "
                 f"Bids: {entry.get('bids')} | Goals in play on it: {', '.join(entry.get('tags', [])) or 'none'}"
             )
         elif entry_type == "bidding_war_goals":
             rows = "; ".join(
                 f"{row.get('name')}: {row.get('easy')} + {row.get('hard')} → {len(row.get('bought', []))} bought, "
-                f"+{row.get('points')}, {row.get('credits_left')} left" for row in entry.get("players", []))
-            session_string = f"{session_string} [BIDDING WAR GOALS] {rows or 'no players'}"
+                f"+{row.get('points')}, {row.get('credits_left')} left"
+                + (f" (+{row['savings_bonus']} savings)" if row.get("savings_bonus") else "")
+                for row in entry.get("players", []))
+            auction = f" AUCTION {entry['auction']}" if entry.get("auction") else ""
+            session_string = f"{session_string} [BIDDING WAR{auction} GOALS] {rows or 'no players'}"
         elif entry_type == "witness_start":
             players = entry.get("players", [])
             session_string = f"{session_string} [WITNESS START] {len(players)} players: {', '.join(players)}"
@@ -718,10 +739,13 @@ def generate_text_from_session_data(data=None):
             guesses = ", ".join(f"{name}: {guess}" for name, guess in (entry.get("guesses") or {}).items())
             points = ", ".join(f"{name} +{value}" for name, value in (entry.get("points") or {}).items()) or "none"
             ending = "everyone cut the target" if entry.get("caught") else f"Guesses: {guesses or 'none'}"
+            guesser_count = f" | Guessers: {entry['guessers']}" if "guessers" in entry else ""
+            safe_cuts = ", ".join(f"{name}: {count}" for name, count in entry.get("safe_cuts", {}).items())
+            kept = f" | Safe selections: {safe_cuts}" if safe_cuts else ""
             session_string = (
                 f"{session_string} [WITNESS #{entry.get('turn')}] {entry.get('witness')} | Target: "
                 f"{target.get('name')} ({target.get('anime')}) | {questions} | "
-                f"Cleared: {', '.join(entry.get('cleared', [])) or 'none'} | {ending} | Points: {points}"
+                f"Cleared: {', '.join(entry.get('cleared', [])) or 'none'} | {ending}{guesser_count}{kept} | Points: {points}"
             )
         elif entry_type == "casting_start":
             players = entry.get("players", [])
@@ -735,6 +759,21 @@ def generate_text_from_session_data(data=None):
         elif entry_type == "casting_end":
             standings = ", ".join(f"{row.get('name')} {row.get('score')}" for row in entry.get("standings", []))
             session_string = f"{session_string} [CASTING END] {standings or 'no players'}"
+        elif entry_type == "cash_out_start":
+            players = entry.get("players", [])
+            session_string = f"{session_string} [CASH OUT START] {len(players)} players: {', '.join(players)}"
+        elif entry_type == "cash_out_turn":
+            covers = entry.get("covers") or []
+            misfits = sum(not cover.get("fits") for cover in covers)
+            ending = {"bust": "bust", "out": "everyone cashed out", "deck": "the deck ran out"}.get(entry.get("outcome"),
+                                                                                                  "over")
+            coins = ", ".join(f"{name} {value}" for name, value in (entry.get("coins") or {}).items()) or "none"
+            points = ", ".join(f"{name} +{value}" for name, value in (entry.get("points") or {}).items()) or "none"
+            session_string = (f"{session_string} [CASH OUT #{entry.get('turn')}] {entry.get('category')} | "
+                              f"{len(covers)} anime, {misfits} didn't fit, {ending} | Coins: {coins} | Points: {points}")
+        elif entry_type == "cash_out_end":
+            standings = ", ".join(f"{row.get('name')} {row.get('score')}" for row in entry.get("standings", []))
+            session_string = f"{session_string} [CASH OUT END] {standings or 'no players'}"
         elif entry_type == "witness_end":
             standings = ", ".join(f"{row.get('name')} {row.get('score')}" for row in entry.get("standings", []))
             session_string = f"{session_string} [WITNESS END] {standings or 'no players'}"

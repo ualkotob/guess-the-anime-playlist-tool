@@ -58,6 +58,8 @@ class Reveal:
 
 
 class Game(PartyGame):
+    DROP_IN_PHASES = ("clue", "decoy", "vote")
+    DROP_IN_ACTION_PHASES = ("decoy", "vote")
     ACTION_PHASES = ("clue", "decoy", "vote")     # the host can add time to these
     MIN_PLAYERS = MIN_PLAYERS
     ROUND_PHASES = ("waiting", "clue", "decoy", "vote")
@@ -70,6 +72,7 @@ class Game(PartyGame):
         self.discard = []
         self.rng.shuffle(self.available)
         self.passed = set()
+        self.round_players = []
         self.storyteller = None
         self.answer = None
         self.clue = ""
@@ -106,7 +109,7 @@ class Game(PartyGame):
             pending = [key for key in self._active() if key != self.storyteller and key not in self.decoys]
             ready = len(self.decoys) >= 2
         elif self.phase == "vote":
-            pending = [key for key in self._active() if key in self.decoys and key not in self.votes]
+            pending = [key for key in self._active() if self._can_vote(key) and key not in self.votes]
             ready = len(self.votes) >= 2
         else:
             return
@@ -164,6 +167,7 @@ class Game(PartyGame):
         if storyteller is None:
             return
         self.storyteller = self._scheduled_turn_player = storyteller
+        self._deal_round_players(eligible)
         self.turn += 1
         self._mark_played(eligible)
         self._set_phase("clue", now, setting="clue")
@@ -198,7 +202,7 @@ class Game(PartyGame):
             if len(self.decoys) >= 2 and self.deadline is None:
                 self._start_clock(now, setting="decoy")
         elif self.phase == "vote":
-            if key not in self.decoys or card not in self.board or card == self.decoys[key]:
+            if not self._can_vote(key) or card not in self.board or card == self.decoys.get(key):
                 return False
             self.votes[key] = card
             if len(self.votes) >= 2 and self.deadline is None:
@@ -209,6 +213,9 @@ class Game(PartyGame):
         self._hurry(now)
         self._touch()
         return True
+
+    def _can_vote(self, key):
+        return key != self.storyteller and (key in self.decoys or key in self.late_round_players)
 
     def advance(self, now):
         if self.paused:
@@ -308,7 +315,7 @@ class Game(PartyGame):
             asked = [key for key in self.rotation if key in active and key != self.storyteller]
             done = self.decoys
         elif self.phase == "vote":
-            asked = [key for key in self.rotation if key in active and key in self.decoys]
+            asked = [key for key in self.rotation if key in active and self._can_vote(key)]
             done = self.votes
         else:
             return set(), set()
@@ -363,12 +370,12 @@ class Game(PartyGame):
                            and player != self.storyteller and player not in self.decoys]
         elif self.phase == "vote":
             waiting_for = [self.seats[player].name for player in self.rotation if player in active
-                           and player in self.decoys and player not in self.votes]
+                           and self._can_vote(player) and player not in self.votes]
         ballots = []
         if self.phase == "vote" or (self.phase == "reveal" and self.reveal_stage == "tokens"):
             # Like Dixit's coloured tokens: everyone sees who has voted, not what for.
             ballots = [{"name": self.seats[player].name, "voted": player in self.votes} for player in self.rotation
-                       if player in self.decoys and (player in active or player in self.votes)]
+                       if self._can_vote(player) and (player in active or player in self.votes)]
         seats = []
         if self.phase in ("lobby", "waiting", "clue", "decoy"):
             for player in self.rotation:
@@ -420,7 +427,7 @@ class Game(PartyGame):
             "own_card": self.decoys.get(key), "own_vote": self.votes.get(key),
             "can_clue": playing_now and key == self.storyteller and self.phase == "clue",
             "can_decoy": playing_now and key != self.storyteller and self.phase == "decoy",
-            "can_vote": playing_now and key in self.decoys and self.phase == "vote",
+            "can_vote": playing_now and self._can_vote(key) and self.phase == "vote",
             "standings": [{"name": player.name, "score": player.score, "you": player is seat,
                            "round_points": turn_points[player_key]} for player_key, player in self._ranked()],
         }

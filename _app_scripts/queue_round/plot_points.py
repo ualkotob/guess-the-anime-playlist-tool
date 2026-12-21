@@ -25,7 +25,9 @@ def _coming_up():
 
     return ("A board of 16 words. Each round, one player secretly chooses an anime and the two words it fits best,\n"
             "and everyone else sees the anime and picks the two words. Used words make way for new ones.\n\n"
-            f"Each word found: {points(settings.word)} · Clue Giver: {points(settings.giver)} for every two words found")
+            f"Each word found: {points(settings.word)} · Both words: {points(PICKS * settings.word + settings.both)} total\n"
+            f"Clue Giver: {points(settings.giver)} per 25% of possible word matches, rounded up "
+            f"(max {points(4 * settings.giver)})")
 
 
 def _names(data):
@@ -94,10 +96,11 @@ MODE = PartyMode(
             "target": "Target score (0 for none)",
             "tiebreak": "Tie for the lead: play on until someone's ahead",
             "word": f"{POINTS} each of the two words a guesser finds",
-            "giver": f"{POINTS} the Clue Giver, for every two words the guessers find (rounded up)"},
+            "both": f"{POINTS} extra for finding both words",
+            "giver": f"{POINTS} the Clue Giver, per 25% of possible word matches (rounded up)"},
     limits={"clue": (10, 600), "reroll": (0, 1), "guess": (10, 300), "answer": (2, 60), "stale": (0, 99),
             "rounds": (0, 999), "target": (0, 999), "tiebreak": (0, 1),
-            "word": (0, 10), "giver": (0, 10)},
+            "word": (0, 10), "both": (0, 10), "giver": (0, 10)},
     build_deck=_build_deck, deck_args=lambda: (party_session.difficulty_ranges(),),
     minimum=lambda _settings: DECK_MINIMUM, requirement="anime with cover art (one per franchise)",
     count_noun="anime",

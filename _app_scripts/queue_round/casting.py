@@ -7,8 +7,8 @@ least as many characters as there are players. The game keeps the shows it offer
 next game on it starts with fresh ones.
 
 The usual background music plays during the vote. The chosen show's theme starts as it's picked, from the beginning,
-and plays on through the casting, the reveal, the round scores and, after the last round, the credits; when it runs
-out another of the show's themes takes over (party_session).
+and plays on through the casting, the reveal and the round scores. The credits cue an ending theme from the last
+show when it has one; when a theme runs out another of the show's themes takes over (party_session).
 """
 
 from core.game_state import state
@@ -61,6 +61,23 @@ def characters_of(details):
     return tuple(sorted(cast, key=lambda person: (not person.main, -(person.favourites or 0))))
 
 
+def ending_tracks(show):
+    """The show's ending themes, using its catalog if the playlist has none."""
+    from _app_scripts.file.metadata.metadata_fetch import _filename_theme_slug
+    from _app_scripts.playlists.entry_paths import get_clean_filename, parse_theme_reference
+    from _app_scripts.queue_round.majority_search import theme_entries
+
+    def is_ending(entry):
+        reference = parse_theme_reference(entry)
+        slug = reference["slug"] if reference else _filename_theme_slug(get_clean_filename(entry))
+        return bool(slug and slug.upper().startswith("ED"))
+
+    tracks = tuple(entry for entry in show.tracks if is_ending(entry))
+    if not tracks and show.group.startswith("mal:"):
+        tracks = tuple(entry for entry in theme_entries(show.group.removeprefix("mal:")) if is_ending(entry))
+    return tracks
+
+
 def _build_deck(source, ranges):
     """The playlist's anime with enough pictured characters, one per franchise, each in its popularity group (on
     the deck worker)."""
@@ -86,9 +103,24 @@ class Session(party_session.PartySession):
     LOG_PREFIX = "casting"
     LOG_PHASES = ("photo", "recap", "finished")
     HISTORY = "casting"     # the shows offered: the next game on this playlist starts with fresh ones
+    credits_tracks = None
+
+    def _clip_cue(self, card):
+        if self.game.phase == "credits" and card:
+            if self.credits_tracks is None:
+                self.credits_tracks = ending_tracks(self.game.cards[card])
+            if self.credits_tracks:
+                return self.game.turn, card, "credits"
+        return super()._clip_cue(card)
+
+    def _prepare_clip(self, card):
+        if self.game.phase == "credits" and card and self.credits_tracks:
+            self.clips[card] = self.clip_worker.submit(party_session.clip_sources, self.credits_tracks)
+        else:
+            super()._prepare_clip(card)
 
     def _info_card(self, view):
-        return view.get("playing") if view["phase"] == "photo" else None
+        return view.get("playing") if view["phase"] in ("photo", "credits") else None
 
     def _clip_span(self, view):
         # The theme plays from the start: the casting alone usually outlasts it (another takes over then).

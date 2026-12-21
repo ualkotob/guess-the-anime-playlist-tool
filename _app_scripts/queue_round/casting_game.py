@@ -14,7 +14,7 @@ next (on a tie, the one with fewer leaders, then the earlier role). Tied leaders
 nobody left has a vote for goes to a random uncast player, or the last one, by elimination. The reveal follows that
 order, and each role scores when its player is revealed.
 
-A round is one show. At the end of the game the credits show every player's roles, round by round, then the final
+A round is one show. At the end of the game the credits scroll through every player's roles in vote order, then the final
 standings; a game the host ends at once skips the credits.
 """
 
@@ -29,7 +29,7 @@ from _app_scripts.queue_round.party_game import (
 
 
 TITLE = "Casting"
-MIN_PLAYERS = 3
+MIN_PLAYERS = 2
 MAX_PLAYERS = 25        # AniList gives us at most 25 characters a show
 OFFERS = (3, 2, 1)      # shows offered from each popularity group: popular, middling, obscure
 DONE = "done"           # the choice that locks a cast in
@@ -37,10 +37,12 @@ CLEAR = "none"          # the choice that empties a role
 PICK_HOLD = 3.0         # the chosen show on screen before casting starts
 SPIN = 2.5              # a tied vote spinning between the tied shows
 FLIP = 2.5              # a tie for a role: the coin flip (a spinner for three or more)
-STAMP_HOLD = 2.4        # a role's result on screen before it returns to the lineup
-RETURN_SECONDS = 1.2    # the portrait shrinks back and the group sees the cast so far
-CREDITS_ROWS = 5        # players on a page of the credits
-CREDITS_PAGE = 7.0      # seconds a page of the credits stays up
+VOTE_READ_HOLD = 1.0   # let the audience read the votes before the result or tie animation
+STAMP_HOLD = 3.6       # time to read the casting result and the points
+RETURN_SECONDS = 1.4   # the portrait shrinks back and the group sees the cast so far
+CREDITS_COLUMNS = 5    # roles per scrolling row
+CREDITS_ROW_SECONDS = 5.45
+CREDITS_TRAVEL_SECONDS = 9.0  # time for a row to enter and leave the viewport
 ROUND_PHASES = ("vote", "pick", "cast", "reveal")
 
 
@@ -76,6 +78,15 @@ class Show:
     tracks: tuple = ()
     metadata_entry: str | None = None
     tier: int = 0           # popularity group: 0 well known, 1 middling, 2 obscure
+
+
+@dataclass(frozen=True)
+class CastCredit:
+    round: int
+    show: str
+    character: int
+    votes: int
+    voters: int
 
 
 def choose_roles(show, count, rng, wildcard=True):
@@ -129,7 +140,7 @@ def step_times(step):
     """(when the tokens have landed, when the coin flip is over, how long the step lasts) from its start."""
     count = sum(len(voters) for voters in step["votes"].values())
     landed = (TOKEN_WAIT + TOKEN_MOVE_TIME if unanimous(step) else token_flight(count)) if count else 0.6
-    flipped = landed + (FLIP if step["method"] in ("flip", "draw") else 0.0)
+    flipped = landed + VOTE_READ_HOLD + (FLIP if step["method"] in ("flip", "draw") else 0.0)
     return landed, flipped, flipped + STAMP_HOLD + RETURN_SECONDS
 
 
@@ -137,11 +148,16 @@ def vote_landed(count):
     return token_flight(count) if count else 0.4
 
 
-def credits_pages(players):
-    return max(1, math.ceil(players / CREDITS_ROWS))
+def credit_rows(role_counts):
+    return sum(math.ceil(count / CREDITS_COLUMNS) for count in role_counts)
+
+
+def credits_duration(role_counts):
+    return CREDITS_TRAVEL_SECONDS + CREDITS_ROW_SECONDS * credit_rows(role_counts)
 
 
 class Game(PartyGame):
+    DROP_IN_ACTION_PHASES = ("vote", "cast")
     ACTION_PHASES = ("vote", "cast")     # the host can add time to these
     MIN_PLAYERS = MIN_PLAYERS
     ROUND_PHASES = ("waiting", *ROUND_PHASES)
@@ -170,7 +186,7 @@ class Game(PartyGame):
         self.scored_steps = 0       # steps whose points are in
         self.results = Counter()    # player -> points this round
         self.playing = None         # the show whose theme plays
-        self.landed = {}            # player -> [(round, show id, character index)]: the credits
+        self.landed = {}            # player -> [CastCredit]
 
     @property
     def capacity(self):
@@ -250,8 +266,36 @@ class Game(PartyGame):
             super().request_end_after_round(now)
 
     def _playing(self):
+        """All active players may vote and cast, including guest casters with no role of their own."""
         active = self._active()
-        return [key for key in self.round_players if key in active]
+        return [key for key in self.rotation if key in active]
+
+    def _admit_round_players(self, now):
+        """Before casting begins, add a role for an arrival if the offered or selected shows have room."""
+        if self.phase not in ("vote", "pick") or self.remaining(now) == 0:
+            return []
+        shows = self.offers if self.phase == "vote" else [self.show]
+        arrivals = []
+        for key in self._playing():
+            if key in self.round_players:
+                continue
+            if any(len(self.cards[show].characters) <= len(self.round_players) for show in shows):
+                break
+            for show in shows:
+                roles = self.offer_roles[show]
+                extra = next(index for index in range(len(self.cards[show].characters)) if index not in roles)
+                if self.settings.wildcard and len(roles) < len(self.cards[show].characters) - 1:
+                    roles.insert(len(roles) - 1, extra)  # keep the existing wildcard in its last slot
+                else:
+                    roles.append(extra)
+                if show == self.show:
+                    self.roles = list(roles)
+            self.round_players.append(key)
+            arrivals.append(key)
+        if arrivals:
+            self._mark_played(arrivals)
+            self._touch()
+        return arrivals
 
     def _hurry(self, now):
         """Cut the clock short once everyone playing has voted, or locked their cast in."""
@@ -266,7 +310,7 @@ class Game(PartyGame):
 
     # ── actions ───────────────────────────────────────────────────────────
     def submit(self, key, event, now):
-        if (key not in self.round_players or key not in self._active() or event.get("game") != self.id
+        if (key not in self._active() or event.get("game") != self.id
                 or event.get("turn") != self.turn or event.get("phase") != self.phase):
             return False
         if self.deadline is not None and self._clock(now) >= self.deadline:
@@ -372,8 +416,7 @@ class Game(PartyGame):
 
     def _close_cast(self, now):
         """The casts go in as they stand, locked in or not, and the cast is settled."""
-        self.steps = settle(len(self.roles), {voter: cast for voter, cast in self.casts.items()
-                                             if voter in self.round_players}, self.rng)
+        self.steps = settle(len(self.roles), self.casts, self.rng)
         self.step_index = -1
         self.scored_steps = 0
         self._next_step(now)
@@ -411,14 +454,17 @@ class Game(PartyGame):
             if value and key in self.seats:
                 self._give(key, value)
                 self.results[key] += value
-        self.landed.setdefault(player, []).append((self.rounds + 1, self.show, self.roles[step["role"]]))
+        votes = len(step["votes"].get(step["winner"], ()))
+        voters = sum(len(voters) for voters in step["votes"].values())
+        self.landed.setdefault(player, []).append(
+            CastCredit(self.rounds + 1, self.show, self.roles[step["role"]], votes, voters))
         self.scored_steps = self.step_index + 1
 
     def _end(self, now):
         """The credits, if anyone has landed a role; then the final standings."""
         if self.landed and self.phase not in ("credits", "finished"):
             self.paused, self.pause_time = False, None
-            self._set_phase("credits", now, CREDITS_PAGE * credits_pages(len(self._credit_players())))
+            self._set_phase("credits", now, self._credits_duration())
         else:
             self.finish(now)
 
@@ -463,21 +509,28 @@ class Game(PartyGame):
     def _credit_players(self):
         return [key for key in self.rotation if key in self.landed and key in self.seats]
 
+    def _credits_duration(self):
+        return credits_duration(len(self.landed[player]) for player in self._credit_players())
+
     def turn_record(self):
         """The round for the session log, once it's been revealed."""
         if not (self.show and self.steps and self.scored_steps == len(self.steps)):
             return None
         name = {key: seat.name for key, seat in self.seats.items()}
         show = self.cards[self.show]
-        cast = {}
+        cast, cast_votes = {}, {}
         for step in self.steps:
             player = self.round_players[step["winner"]]
-            cast[show.characters[self.roles[step["role"]]].name] = name.get(player)
+            character = show.characters[self.roles[step["role"]]].name
+            cast[character] = name.get(player)
+            cast_votes[character] = {"votes": len(step["votes"].get(step["winner"], ())),
+                                     "voters": sum(len(voters) for voters in step["votes"].values())}
         return {
             "turn": self.rounds,
             # Nested on purpose: a top-level "filename" would count the round as a played theme.
             "show": {"title": show.title, "entry": show.metadata_entry},
             "cast": cast,
+            "cast_votes": cast_votes,
             "points": {name[key]: points for key, points in self.results.items() if key in name},
         }
 
@@ -504,7 +557,7 @@ class Game(PartyGame):
                     "cast": [self.role_view(index, card_id, character)
                              for index, character in enumerate(self.offer_roles.get(card_id, ()))],
                     # Who voted for what stays hidden until the vote closes.
-                    "voters": [name[voter] for voter in self.round_players
+                    "voters": [name[voter] for voter in self.rotation
                                if self.votes.get(voter) == place and voter in name] if phase == "pick" else [],
                     "votes": counts[place] if phase == "pick" else 0,
                     "chosen": phase == "pick" and card_id == self.show,
@@ -542,21 +595,27 @@ class Game(PartyGame):
                 "candidates": [{"name": cast_names[player], "voters": [name[voter] for voter in step["votes"].get(player, ())
                                                                        if voter in name],
                                 "taken": taken.get(player)} for player in candidates],
-                "unanimous": unanimous(step), "landed": landed, "flipped": flipped, "duration": total,
+                "unanimous": unanimous(step), "landed": landed, "decision_at": landed + VOTE_READ_HOLD,
+                "flipped": flipped, "duration": total,
+                "votes": len(step["votes"].get(step["winner"], ())),
+                "voters": sum(len(voters) for voters in step["votes"].values()),
                 "return_at": total - RETURN_SECONDS, "decided": self.scored_steps > self.step_index,
                 "awards": [{"name": name[voter], "points": value} for voter, value in points.items()
                            if voter in name and value],
                 "agreed": [name[voter] for voter in step["votes"].get(step["winner"], ()) if voter in name],
                 "yourself": own_role, "self_bonus": step.get("self_bonus", self.settings.yourself if own_role else 0),
             }
-        own_cast = self.casts.get(key) if dealt and in_show else None
+        own_cast = self.casts.get(key) if in_show else None
         index = self.round_players.index(key) if dealt else None
         credits = []
         if phase in ("credits", "finished"):
             for player in self._credit_players():
+                ranked = sorted(self.landed[player],
+                                key=lambda credit: (-credit.votes, -credit.votes / max(1, credit.voters), credit.round))
                 credits.append({"name": name[player], "roles": [
-                    {**self.role_view(0, show_id, character), "round": number, "show": self.cards[show_id].title}
-                    for number, show_id, character in self.landed[player]]})
+                    {**self.role_view(0, credit.show, credit.character), "round": credit.round,
+                     "show": self.cards[credit.show].title, "votes": credit.votes, "voters": credit.voters}
+                    for credit in ranked]})
         return {
             **self._base_view(now, key),
             "offers": offers,
@@ -565,7 +624,10 @@ class Game(PartyGame):
             "show": {**self.card_view(self.show)} if self.show and (in_show or phase == "pick") else None,
             "roles": roles,
             "cast_players": [{"index": place, "name": player} for place, player in enumerate(cast_names)],
-            "own_cast": list(own_cast) if own_cast is not None else ([None] * len(self.roles) if dealt and in_show else None),
+            "casters": [{"name": name[player]} for player in self.rotation
+                        if in_show and (player in self.round_players or player in self.casts)],
+            "own_cast": list(own_cast) if own_cast is not None else ([None] * len(self.roles)
+                         if in_show and (dealt or (phase == "cast" and key in active)) else None),
             "own_index": index,
             "step": step_view,
             "players": [{"name": name[player], "done": (player in self.votes) if phase == "vote" else player in self.done}
@@ -574,11 +636,12 @@ class Game(PartyGame):
             if phase in ("vote", "cast") else 0,
             "casting": len(playing) if phase in ("vote", "cast") else 0,
             "locked": key in self.done,
-            "can_vote": dealt and key in active and phase == "vote",
-            "can_cast": dealt and key in active and phase == "cast",
-            "joined_late": key in self.seats and not dealt and phase in ROUND_PHASES,
+            "can_vote": key in active and phase == "vote",
+            "can_cast": key in active and phase == "cast",
+            "guest_caster": key in active and not dealt and phase in ("vote", "pick", "cast"),
+            "joined_late": key in self.seats and not dealt and key not in self.casts and phase == "reveal",
             "credits": credits,
-            "credits_page": CREDITS_PAGE, "credits_rows": CREDITS_ROWS,
+            "credits_duration": self._credits_duration() if credits else 0,
             "awards": [{"name": name[player], "points": points} for player, points in self.results.items()
                        if player in name and points] if phase in ("photo", "recap") else [],
             "own_points": self.results.get(key, 0) if phase in ("reveal", "photo", "recap") else None,

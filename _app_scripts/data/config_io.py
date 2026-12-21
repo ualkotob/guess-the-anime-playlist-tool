@@ -27,9 +27,9 @@ import _app_scripts.playlists.infinite as infinite
 import _app_scripts.bonus.bonus as bonus
 import _app_scripts.queue_round.lightning_rounds.lightning_settings as lightning_settings
 import _app_scripts.queue_round.lightning_rounds.trivia_round as trivia_round
-from _app_scripts.queue_round import (bidding_war, casting, crossover, fake_title, fan_art, higher_lower, hot_takes,
-                                      imposter, majority, plot_points, safe_bet, storyteller, timeline, vibe_check,
-                                      whod_win, witness)
+from _app_scripts.queue_round import (bidding_war, cash_out, casting, crossover, fake_title, fan_art, getting_warmer,
+                                      higher_lower, hot_takes, imposter, majority, plot_points, safe_bet, storyteller, timeline,
+                                      vibe_check, whod_win, witness)
 from core.app_logging import log_exception
 from core.game_state import state
 from core.paths import (
@@ -115,7 +115,7 @@ SETTINGS_SCHEMA = [
     {"key": "AUTO_EXIT_SCOREBOARD",         "config_key": "auto_exit_scoreboard",         "label": "Auto-exit Scoreboard:",  "type": "bool", "default": False, "requires_scoreboard": True, "state": "config", "tooltip": "Automatically close the scoreboard when this app exits."},
     {"key": "SYNC_SCOREBOARD_COLORS", "config_key": "sync_scoreboard_colors", "label": "Sync Scoreboard Colors:", "type": "bool", "default": True, "requires_scoreboard": True, "state": "config", "tooltip": "Keep the scoreboard's background and text colors synchronized with the app. When disabled, the app never sends colors to the scoreboard."},
     # Web server
-    {"key": "WEB_SERVER_ENABLED", "config_key": "web_server_enabled", "label": "Auto-start Web Server:", "type": "bool", "default": False, "requires_tunnel": True, "state": "config", "tooltip": "Automatically start the player web server when the app launches. The File menu also lets you start or stop it manually."},
+    {"key": "WEB_SERVER_ENABLED", "config_key": "web_server_enabled", "label": "Auto-start Web Server:", "type": "bool", "default": False, "requires_tunnel": True, "state": "config", "tooltip": "Start the web server when the app launches, using your own tunnel below. It needs a Cloudflare tunnel or an ngrok domain; the Quick Link and Local servers only start from the File menu."},
     {"key": "NGROK_DOMAIN",       "config_key": "ngrok_domain",       "label": "Ngrok Domain:",          "type": "str",      "default": "", "width": 30, "requires_ngrok": True, "state": "config", "tooltip": "Your ngrok static domain (e.g. your-name.ngrok-free.app). Exposes the web server publicly. Requires ngrok.exe on PATH."},
     {"key": "CLOUDFLARE_TUNNEL_TOKEN", "config_key": "cloudflare_tunnel_token", "label": "Cloudflare Tunnel Token:", "type": "password", "default": "", "width": 30, "requires_cloudflared": True, "state": "config", "tooltip": "Token from the Cloudflare Zero Trust dashboard (Networks → Tunnels). Takes priority over ngrok when set."},
     {"key": "CLOUDFLARE_PUBLIC_URL",   "config_key": "cloudflare_public_url",   "label": "Cloudflare Public URL:",   "type": "str",      "default": "", "width": 30, "requires_cloudflared": True, "state": "config", "tooltip": "The public HTTPS URL for your Cloudflare tunnel (e.g. https://gta.yourdomain.com). Must match the hostname configured in the Cloudflare dashboard."},
@@ -290,6 +290,7 @@ def save_config():
         "color_options": state.colors.OVERLAY_COLOR_OPTIONS,
         "directory": state.config.directory,
         "show_anilist_row": state.config.show_anilist_row,
+        "show_retired_party_games": state.config.show_retired_party_games,
         "lightning_mode_settings": lightning_diff,
         "selected_light_mode_settings": presets.selected_light_mode_settings,
         "selected_infinite_settings": presets.selected_infinite_settings,
@@ -311,6 +312,8 @@ def save_config():
         "bidding_war_settings": bidding_war.settings_config(),
         "witness_settings": witness.settings_config(),
         "casting_settings": casting.settings_config(),
+        "cash_out_settings": cash_out.settings_config(),
+        "getting_warmer_settings": getting_warmer.settings_config(),
         "popout_layout": state.popout.layout if state.popout.layout is not None else [],
         "metadata_last_updated": state.update_timestamps.metadata_last_updated,
         "censors_last_updated": state.update_timestamps.censors_last_updated,
@@ -319,6 +322,7 @@ def save_config():
         "playlist": state.metadata.playlist,
         "directory_files": state.metadata.directory_files,
         "tutorial_shown": state.controls.tutorial_shown,
+        "starter_playlist_made": state.controls.starter_playlist_made,
         "set_toggles": {
             "censors_enabled": censors.censors_enabled,
             "censors_nsfw_enabled": censors.censors_nsfw_enabled,
@@ -390,6 +394,8 @@ def load_config():
             bidding_war.load_settings(config.get("bidding_war_settings"))
             witness.load_settings(config.get("witness_settings"))
             casting.load_settings(config.get("casting_settings"))
+            cash_out.load_settings(config.get("cash_out_settings"))
+            getting_warmer.load_settings(config.get("getting_warmer_settings"))
             _loaded_playlist = copy.deepcopy(playlist_ops.BLANK_PLAYLIST)
             _saved_playlist = config.get("playlist")
             if isinstance(_saved_playlist, dict):
@@ -412,6 +418,7 @@ def load_config():
             state.metadata.directory_files.update(_loaded_directory_files)
             state.config.directory = config.get("directory", "themes")
             state.config.show_anilist_row = bool(config.get("show_anilist_row", True))
+            state.config.show_retired_party_games = bool(config.get("show_retired_party_games", False))
             state.config.scoreboard_rules = scoreboard_control.load_rules(state.config.selected_rules_file)
             transport.set_rules()
             state.playback.lightning_mode_settings.clear()
@@ -481,6 +488,7 @@ def load_config():
             state.shortcuts.config.clear()
             state.shortcuts.config.update(config.get("shortcuts", {}))
             state.controls.tutorial_shown = config.get("tutorial_shown", False)
+            state.controls.starter_playlist_made = bool(config.get("starter_playlist_made", False))
             web_server.set_host_password(state.config.HOST_PASSWORD)
             if state.config.keep_set_toggles:
                 _t = config.get("set_toggles", {})

@@ -19,7 +19,7 @@ from _app_scripts.queue_round.party_game import ALL_IN_SECONDS, RECAP_SECONDS, P
 
 
 TITLE = "Fake Title"
-MIN_PLAYERS = 3
+MIN_PLAYERS = 2
 DECK_MINIMUM = 5        # covers a game needs
 HOUSE_MINIMUM = 3       # fewer fakes than this, and real titles of other obscure anime fill in
 TITLE_LENGTH = 80       # characters in a fake title
@@ -124,6 +124,8 @@ def reveal_time(counts):
 
 
 class Game(PartyGame):
+    DROP_IN_PHASES = ("write", "vote")
+    DROP_IN_ACTION_PHASES = ("write", "vote")
     ACTION_PHASES = ("write", "vote")     # the host can add time to these
     MIN_PLAYERS = MIN_PLAYERS
     ROUND_PHASES = ("waiting", "write", "vote")
@@ -175,7 +177,7 @@ class Game(PartyGame):
         if self._limits_reached():
             self.finish(now)
             return
-        self.round_players = [key for key in self.rotation if key in eligible]
+        self._deal_round_players(eligible)
         self.skipped, self.status = 0, ""
         self._mark_played(eligible)
         self._deal(now)

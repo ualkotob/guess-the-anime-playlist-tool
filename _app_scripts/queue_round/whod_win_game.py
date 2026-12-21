@@ -159,6 +159,7 @@ def prompt_rest(text):
 
 
 class Game(PartyGame):
+    DROP_IN_ACTION_PHASES = ("vote",)
     ACTION_PHASES = ("pick", "counter", "vote")     # the host can add time to these
     MIN_PLAYERS = MIN_PLAYERS
     ROUND_PHASES = ("waiting", "pick", "counter", "reveal", "vote", "result")

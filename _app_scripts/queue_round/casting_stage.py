@@ -12,18 +12,16 @@ fly to whoever they cast in it (a player already cast shows dimmed, with their r
 player's name, after a coin flip or a spin for a tie. Revealed roles keep their player's name across the top of the
 portrait. Then the cast photo: every role with its player.
 
-The credits, at the end: a row for each player with every role they landed, a page at a time.
+The credits, at the end: a rolling list of every player's roles, most votes first.
 """
 
-import math
+from PIL import Image, ImageChops, ImageDraw, ImageOps
 
-from PIL import Image, ImageDraw
-
-from _app_scripts.queue_round.casting_game import SPIN, vote_landed
+from _app_scripts.queue_round.casting_game import CREDITS_COLUMNS, SPIN, vote_landed
 from _app_scripts.queue_round.party_game import TOKEN_MOVE_TIME, TOKEN_WAIT, token_step
 from _app_scripts.queue_round.party_stage import (
-    CARD_ASPECT, LABEL_INK, MUTED, RECAP_DONE, PartyStage, _fit, _font, _grid, _mid_ink, _need_more, _smooth,
-    _width,
+    CARD_ASPECT, LABEL_INK, MUTED, RECAP_DONE, TILE_EDGE, TILE_FILL, PartyStage, _fit, _font, _grid, _mid_ink,
+    _need_more, _smooth, _width,
 )
 
 
@@ -33,7 +31,6 @@ TURN = "Casting Turn"
 RISE = 0.5              # a role rising into the reveal panel
 RETURN_MOVE = .65       # the assigned role returning to its original position
 STAMP_POP = 0.4         # the result stamp and points popping in
-PAGE_SLIDE = 0.45       # a page of the credits sliding in
 PORTRAIT = 2 / 3        # AniList character pictures, width to height
 DIM = 0.6               # the board behind the reveal panel; shows not chosen
 TAKEN_DIM = 0.55        # a player already cast, in a role's votes
@@ -50,6 +47,7 @@ def rules_lines(view):
     lines = [
         "Everyone votes on **one of six anime**: three popular, two less so, one obscure.",
         "Then everyone secretly **casts the players** as its characters, one role each, **yourself included**.",
+        "Players who join after the cast is set can cast the existing players and earn agreement points.",
         "Each role goes to whoever **most people** cast in it, clearest first; a tie is a **coin flip**.",
     ]
     if view.get("wildcard"):
@@ -96,15 +94,6 @@ def info_text(view, join_url=""):
     if phase == "reveal" and view.get("step"):
         return f"ROLE {view['step']['number']} OF {view['step']['of']}"
     return None     # the info popup has this space on the cast photo
-
-
-def credit_pages(view):
-    rows = max(1, view.get("credits_rows") or 1)
-    return max(1, math.ceil(len(view.get("credits") or ()) / rows))
-
-
-def credit_page(view, since):
-    return min(credit_pages(view) - 1, int(max(0.0, since) // max(.1, view.get("credits_page") or 1)))
 
 
 def pick_times(view):
@@ -158,14 +147,13 @@ class Stage(PartyStage):
             step = view["step"]
             if since < step["flipped"] + STAMP_POP or step["return_at"] <= since < step["return_at"] + RETURN_MOVE:
                 moving = int(since * 20)
-        page = credit_page(view, since) if phase == "credits" else -1
-        sliding = phase == "credits" and (since - page * view["credits_page"]) < PAGE_SLIDE
         recap = since if phase == "recap" else RECAP_DONE
-        return (moving, page, int(since * 20) if sliding else -1, int(recap * 15) if recap < RECAP_DONE else -1)
+        return (moving, int(since * 30) if phase == "credits" else -1,
+                int(recap * 15) if recap < RECAP_DONE else -1)
 
     def _reserved_bottom(self, view, h):
         # Kept the whole round, so the board never moves under the players or the info popup.
-        return round(h * STRIP_SHARE) if view["phase"] in ("vote", "pick", "cast", "reveal", "photo") else 0
+        return round(h * STRIP_SHARE) if view["phase"] in ("vote", "pick", "cast", "reveal", "photo", "credits") else 0
 
     def _draw(self, canvas, view, area, since):
         phase = view["phase"]
@@ -196,7 +184,7 @@ class Stage(PartyStage):
         if phase == "reveal" and step:
             if since >= step["flipped"]:
                 return "stamp", 2
-            if step["method"] in ("flip", "draw") and since >= step["landed"]:
+            if step["method"] in ("flip", "draw") and since >= step["decision_at"]:
                 return "accuse", 1
             return "card_up", 0
         if phase == "photo":
@@ -317,7 +305,7 @@ class Stage(PartyStage):
         """While a role rises, the players' tokens wait in the strip for the votes to fly."""
         draw = ImageDraw.Draw(canvas)
         for name, _voted, rect in self._ballot_layout([{"name": player["name"], "voted": True}
-                                                       for player in view["cast_players"]]):
+                                                       for player in view.get("casters", view["cast_players"])]):
             self._draw_waiting_token(draw, rect, name)
 
     def _panel_layout(self, area):
@@ -352,9 +340,10 @@ class Stage(PartyStage):
             draw.text((left, top), row, font=_font(size, row), fill=ink)
             top += round(size * 1.16)
         anime_px = max(10, round(px * .46))
-        draw.text((left, top), _fit(role["anime"], anime_px, 10, text_w)[1], font=_font(anime_px), fill=_mid_ink())
+        anime_font, anime_text = _fit(role["anime"], anime_px, 10, text_w)
+        draw.text((left, top), anime_text, font=anime_font, fill=_mid_ink())
         top += round(anime_px * 1.6)
-        stamp_h = round(px * 2.0)
+        stamp_h = round(px * 2.4)
         rows_bottom = y1 - pad - stamp_h - round(px * .95)
         decided = since >= step["flipped"]
         pop = 1 - _smooth((since - step["flipped"]) / STAMP_POP) if decided else 0
@@ -362,38 +351,46 @@ class Stage(PartyStage):
                                                  since >= step["landed"])
         # The tokens fly in from the strip (together when everyone agreed), then sit in their rows.
         names = list(targets)
-        ballots = [{"name": player["name"], "voted": True} for player in view["cast_players"]]
+        ballots = [{"name": player["name"], "voted": True} for player in view.get("casters", view["cast_players"])]
         slots = [slot for slot in self._ballot_layout(ballots)]
         start = {name: rect for name, _voted, rect in slots}
         flights = [(name, start[name]) for name in names if name in start]
         self._fly(canvas, since, slots, flights, targets, 0.0 if step["unanimous"] else token_step(len(flights)))
-        # The result: the tie's flip first, if any.
-        if since < step["landed"]:
-            return
+        # Keep the purpose of the votes and the scoring visible through the decision.
         stamp_top = y1 - pad - stamp_h
         label_font = _font(max(10, round(px * .5)))
+        scoring = view["scoring"]
+        if since < step["decision_at"]:
+            label = "WHO DID THE GROUP CAST?" if since < step["landed"] else "THE VOTES ARE IN"
+            draw.text((left, stamp_top), label, font=label_font, fill=LABEL_INK)
+            rule_font, rule = _fit(f"+{points_text(scoring['agree'])} FOR MATCHING THE CAST", label_font.size, 9, text_w)
+            draw.text((left, stamp_top + round(label_font.size * 1.5)), rule, font=rule_font, fill=ink)
+            return
         if decided:
-            label_text = "LAST ONE LEFT" if step["method"] == "left" else "CAST"
+            reason = {"left": "LAST ONE LEFT", "draw": "CAST BY DRAW", "flip": "CAST BY TIE BREAK"}.get(step["method"], "CAST")
+            label_text = f"{reason} · {step['votes']} OF {step['voters']} VOTES"
         elif step["method"] == "draw":
             label_text = "NOBODY LEFT HAS A VOTE · A SPIN"
         else:
             label_text = "A TIE · COIN FLIP" if len(step["tied"]) == 2 else "A TIE · A SPIN"
+        label_font, label_text = _fit(label_text, label_font.size, 9, text_w)
         draw.text((left, stamp_top - round(label_font.size * 1.5)), label_text, font=label_font, fill=LABEL_INK)
         if decided:
             name = step["winner"]
-            scale = 1 + .3 * pop
+            scale = 1 + .18 * pop
             self._gold_frame(draw, x, y, w, h)
         else:       # the flip: the tied names in turn, slowing, landing on the winner
-            name = spin_index(step["tied"], step["winner"], (since - step["landed"]) / max(.1, step["flipped"] - step["landed"]))
+            name = spin_index(step["tied"], step["winner"],
+                              (since - step["decision_at"]) / max(.1, step["flipped"] - step["decision_at"]))
             scale = 1.0
-        font = _font(round(stamp_h * .62 * scale))
-        self_bonus = step["self_bonus"] if decided else 0
-        stamp_width = round(text_w * .65) if self_bonus else text_w
-        chip_w = self._name_chip(draw, left, stamp_top + stamp_h / 2, name, font, width=stamp_width)
-        if self_bonus:
-            note_x = left + chip_w + round(px * .4)
-            note, text = _fit(f"+{self_bonus} SELF-CAST", max(10, round(px * .48)), 8, right - note_x)
-            draw.text((note_x, stamp_top + stamp_h / 2), text, font=note, fill=GOLD, anchor="lm")
+        font = _font(round(stamp_h * .46 * scale))
+        self._name_chip(draw, left, stamp_top + stamp_h * .37, name, font, width=text_w)
+        if decided:
+            note = f"+{points_text(scoring['agree'])} FOR EACH MATCH"
+            if step["self_bonus"]:
+                note += f" · +{points_text(step['self_bonus'])} SELF-CAST BONUS"
+            note_font, note = _fit(note, max(10, round(px * .46)), 9, text_w)
+            draw.text((left, stamp_top + stamp_h * .85), note, font=note_font, fill=GOLD, anchor="lm")
 
     def _candidate_rows(self, canvas, step, left, top, width, bottom, decided, pop=0, landed=False):
         """A row for each player who got votes (and the one who got the role): their name, then a token for each
@@ -402,12 +399,17 @@ class Stage(PartyStage):
         candidates = step["candidates"]
         if not candidates:
             return {}, {}
+        heading = _font(max(10, min(self.fs(19), round((bottom - top) * .09))))
+        heading_y = top
+        top += round(heading.size * 1.5)
         available = max(len(candidates), bottom - top)
         gap = max(1, min(round(available * .03), available // (len(candidates) * 5)))
         row_h = max(1, min(round(self.fs(108)), (available - gap * (len(candidates) - 1)) // len(candidates)))
         chip_font = _font(max(9, round(row_h * .52)))
         name_w = min(round(width * .3), max(round(_width(chip_font, c["name"])) + 2 * round(chip_font.size * .45)
                                             for c in candidates))
+        draw.text((left, heading_y), "PLAYER", font=heading, fill=LABEL_INK)
+        draw.text((left + name_w + round(row_h * .6), heading_y), "VOTED FOR BY", font=heading, fill=LABEL_INK)
         targets, boxes = {}, {}
         shade = Image.new("RGBA", canvas.size)
         shade_draw = ImageDraw.Draw(shade)
@@ -504,70 +506,112 @@ class Stage(PartyStage):
 
     # ── the credits ───────────────────────────────────────────────────────
     def _draw_credits(self, canvas, view, area, since):
-        rows_per_page = max(1, view["credits_rows"])
-        page = credit_page(view, since)
-        rows = view["credits"][page * rows_per_page:(page + 1) * rows_per_page]
+        """Scroll full-size credit cards through the board's usual safe area."""
+        x0, y0, x1, y1 = area
+        width, height = x1 - x0, y1 - y0
+        scale = min(width / 1344, height / 742)
+        card_w, card_h = round(246 * scale), round(514 * scale)
+        gap, pad = max(2, round(20 * scale)), max(2, round(17 * scale))
+        card_top = round(94 * scale)
+        panel_h = card_top + card_h + pad
+        row_gap = max(2, round(28 * scale))
+        stride = panel_h + row_gap
+        rows = []
+        for player in view["credits"]:
+            roles = player["roles"]
+            best = max((role["votes"] for role in roles), default=0)
+            for start in range(0, len(roles), CREDITS_COLUMNS):
+                rows.append((player["name"], roles[start:start + CREDITS_COLUMNS], best))
         if not rows:
             return
-        x0, y0, x1, y1 = area
-        slide = 1 - _smooth((since - page * view["credits_page"]) / PAGE_SLIDE) if page or since < PAGE_SLIDE else 0
-        offset = round((x1 - x0) * .08 * slide)
-        gap = max(6, round((y1 - y0) * .025))
-        row_h = (y1 - y0 - gap * (rows_per_page - 1)) // rows_per_page
-        draw = ImageDraw.Draw(canvas)
-        chip_font = _font(max(10, min(self.fs(48), round(row_h * .34))))
-        name_w = min(round((x1 - x0) * .22), max(round(_width(chip_font, row["name"])) + 2 * round(chip_font.size * .45)
-                                                for row in rows))
-        top = y0 + (y1 - y0 - len(rows) * row_h - gap * (len(rows) - 1)) // 2
-        for index, row in enumerate(rows):
-            y = top + index * (row_h + gap)
-            ink = self._panel(draw, (x0 + offset, y, x1 + offset, y + row_h))
-            pad = round(row_h * .06)
-            self._name_chip(draw, x0 + offset + pad * 2, y + row_h / 2, row["name"], chip_font, width=name_w)
-            tiles_x = x0 + offset + pad * 3 + name_w + pad * 2
-            tiles_w = x1 + offset - pad - tiles_x
-            tile_h = row_h - 2 * pad
-            roles = row["roles"]
-            # Few roles: each a portrait with the character and the show beside it, like a film's credits.
-            portrait_w = round(tile_h * PORTRAIT)
-            entry_w = min(portrait_w * 6, (tiles_w + pad * 2) // max(1, len(roles)) - pad * 2)
-            if entry_w >= portrait_w * 3:
-                for number, role in enumerate(roles):
-                    tx = tiles_x + number * (entry_w + pad * 2)
-                    self._card(canvas, tx, y + pad, portrait_w, tile_h, card=role)
-                    self.hitboxes.append(((tx, y + pad, tx + portrait_w, y + pad + tile_h), role))
-                    self._credit_text(draw, role, tx + portrait_w + pad * 2, y + row_h / 2,
-                                      entry_w - portrait_w - pad * 2, row_h, ink)
+        progress = min(1.0, max(0.0, since / max(.1, view["credits_duration"])))
+        # Begin below the screen, and finish only when every card has scrolled past the top.
+        margin = round(100 * scale)
+        total = len(rows) * stride - row_gap
+        first_y = height + margin - round(progress * (height + total + 2 * margin))
+        board = Image.new("RGBA", (width, height))
+        for i, (name, roles, best) in enumerate(rows):
+            y = first_y + i * stride
+            if y >= height or y + panel_h <= 0:
                 continue
-            # Many: a wall of portraits (their names would be too small to read), the latest when they overflow.
-            tile_w = portrait_w
-            fits = max(1, (tiles_w + pad) // (tile_w + pad))
-            if len(roles) > fits:
-                tile_w = max(round(tile_w * .6), (tiles_w - pad * (len(roles) - 1)) // len(roles))
-                tile_h = round(tile_w / PORTRAIT)
-                fits = max(1, (tiles_w + pad) // (tile_w + pad))
-            shown = roles[-fits:]
-            ty = y + (row_h - tile_h) // 2
-            for number, role in enumerate(shown):
-                tx = tiles_x + number * (tile_w + pad)
-                self._card(canvas, tx, ty, tile_w, tile_h, card=role)
-                self.hitboxes.append(((tx, ty, tx + tile_w, ty + tile_h), role))
-            if len(roles) > len(shown):
-                more = _font(max(9, round(row_h * .16)))
-                draw.text((tiles_x - pad, y + row_h - pad), f"+{len(roles) - len(shown)} EARLIER", font=more,
-                          fill=MUTED, anchor="rd")
+            namesize = max(8, round(49 * scale))
+            name_font, _ = _fit(name, namesize, 8, width - 2 * pad - namesize)
+            chip_w = round(_width(name_font, name)) + 2 * round(name_font.size * .45)
+            cards_w = len(roles) * card_w + (len(roles) - 1) * gap
+            panel_w = min(width, max(cards_w + 2 * pad, chip_w + 2 * pad))
+            panel_x = (width - panel_w) // 2
+            panel = Image.new("RGBA", (panel_w, panel_h))
+            draw = ImageDraw.Draw(panel)
+            ink = self._panel(draw, (0, 0, panel_w - 1, panel_h - 1))
+            self._name_chip(draw, (panel_w - chip_w) // 2, card_top * .47, name, name_font)
+            for index, role in enumerate(roles):
+                x = (panel_w - cards_w) // 2 + index * (card_w + gap)
+                self._credit_card(panel, role, x, card_top, card_w, card_h, scale, ink,
+                                  best > 0 and role["votes"] == best)
+                card_y = y + card_top
+                if card_y < height and card_y + card_h > 0:
+                    self.hitboxes.append(((x0 + panel_x + x, y0 + max(0, card_y),
+                                           x0 + panel_x + x + card_w, y0 + min(height, card_y + card_h)), role))
+            board.alpha_composite(panel, (panel_x, y))
+        # Fade cards into the edge of the board without obscuring the header or round counter.
+        fade = max(1, round(38 * scale))
+        mask = Image.new("L", (1, height))
+        mask.putdata([round(255 * min(1, row / fade, (height - 1 - row) / fade)) for row in range(height)])
+        board.putalpha(ImageChops.multiply(board.getchannel("A"), mask.resize(board.size)))
+        canvas.alpha_composite(board, (x0, y0))
 
-    def _credit_text(self, draw, role, left, mid, width, row_h, ink):
-        """A credit beside its portrait: the character (up to two lines), the show under it."""
-        size, rows = self._title_rows(role["name"], max(11, round(row_h * .22)), width, 2)
-        show_px = max(9, round(row_h * .14))
-        line_h = round(size * 1.15)
-        top = mid - (line_h * len(rows) + round(show_px * 1.4)) / 2
-        for row in rows:
-            draw.text((left, top), row, font=_font(size, row), fill=ink)
-            top += line_h
-        draw.text((left, top + round(show_px * .25)), _fit(role["anime"], show_px, 9, width)[1],
-                  font=_font(show_px), fill=_mid_ink())
+    def _credit_card(self, canvas, role, x, y, w, h, scale, ink, best):
+        draw = ImageDraw.Draw(canvas)
+        draw.rectangle((x, y, x + w - 1, y + h - 1), fill=TILE_FILL)
+        pad = max(2, round(12 * scale))
+        portrait_w = max(1, w - 2 * pad)
+        portrait_h = round(portrait_w / PORTRAIT)
+        art = self._art(role)
+        if art is not None:
+            key = ("credit", id(art), portrait_w, portrait_h)
+            portrait = self.tiles.get(key)
+            if portrait is None:
+                portrait = ImageOps.fit(art.image, (portrait_w, portrait_h), Image.Resampling.LANCZOS)
+                self.tiles[key] = portrait
+                if len(self.tiles) > 120:
+                    self.tiles.popitem(last=False)
+            canvas.alpha_composite(portrait, (x + pad, y + pad))
+        else:
+            self._credit_caption(canvas, role["name"], x + w / 2, y + pad, portrait_h, portrait_w,
+                                 round(26 * scale), ink)
+        self._credit_caption(canvas, role["name"], x + w / 2, y + round(351 * scale), round(56 * scale),
+                             w - 2 * pad, round(26 * scale), ink)
+        self._credit_caption(canvas, role["show"], x + w / 2, y + round(413 * scale), round(47 * scale),
+                             w - 2 * pad, round(21 * scale), _mid_ink())
+        votes = f"{role['votes']} of {role['voters']} votes" if role["voters"] else "No votes"
+        self._credit_caption(canvas, votes, x + w / 2, y + round(469 * scale), round(31 * scale),
+                             w - 2 * pad, round(23 * scale), GOLD if best else ink, most=1)
+        draw.rectangle((x, y, x + w - 1, y + h - 1), outline=GOLD if best else TILE_EDGE, width=self.border)
+
+    @staticmethod
+    def _credit_caption(canvas, text, cx, y, height, width, px, ink, most=2):
+        """Center complete text in its band, shrinking or wrapping rather than cutting it off."""
+        draw = ImageDraw.Draw(canvas)
+        size, rows = Stage._title_rows(text, max(11, px), width, most)
+        if " ".join(rows) != " ".join(text.split()):
+            # Very long names still get their full text, even on a narrow board.
+            size, rows = max(8, px // 2), text.split()
+            if most == 1:
+                rows = [text]
+        font = _font(size, text)
+        spacing = max(1, round(size * .12))
+        lines = "\n".join(rows)
+        bounds = draw.multiline_textbbox((0, 0), lines, font=font, spacing=spacing, align="center")
+        text_w, text_h = max(1, bounds[2] - bounds[0]), max(1, bounds[3] - bounds[1])
+        if text_w <= width and text_h <= height:
+            draw.multiline_text((cx - (bounds[2] + bounds[0]) / 2, y + (height - bounds[3] - bounds[1]) / 2),
+                                lines, font=font, spacing=spacing, align="center", fill=ink)
+            return
+        label = Image.new("RGBA", (text_w, text_h))
+        ImageDraw.Draw(label).multiline_text((-bounds[0], -bounds[1]), lines, font=font, spacing=spacing,
+                                             align="center", fill=ink)
+        label.thumbnail((max(1, width), max(1, height)), Image.Resampling.LANCZOS)
+        canvas.alpha_composite(label, (round(cx - label.width / 2), round(y + (height - label.height) / 2)))
 
     # ── text ──────────────────────────────────────────────────────────────
     @staticmethod

@@ -344,6 +344,19 @@ def _artist_record(artist_id, line_up_id=-1) -> dict:
     return result
 
 
+def _credit_records(values) -> list[dict]:
+    """The credited artists' rows, for reading only: their aliases are the catalog's own lists."""
+    artists = _catalog().get("artists", {})
+    records = []
+    for value in values or []:
+        if isinstance(value, (list, tuple)) and value:
+            raw = artists.get(str(value[0]), {})
+            records.append({**(raw if isinstance(raw, dict) else {}), "id": value[0]})
+        elif isinstance(value, dict):
+            records.append(value)
+    return records
+
+
 def _expand_credits(values) -> list[dict]:
     result = []
     for value in values or []:
@@ -413,7 +426,12 @@ def file_identity(song: dict) -> dict:
 
 
 def _match_key(value) -> str:
-    value = unicodedata.normalize("NFKC", str(value or "")).casefold()
+    return _text_match_key(str(value or ""))
+
+
+@lru_cache(maxsize=131072)
+def _text_match_key(value: str) -> str:
+    value = unicodedata.normalize("NFKC", value).casefold()
     return re.sub(r"[\W_]+", "", value)
 
 
@@ -1402,17 +1420,16 @@ def _primary_names(
 
 
 def song_metadata(song: dict) -> dict:
-    full = normalize_song(song)
     kind, _number = _song_type(song)
     return {
         "type": kind,
         "slug": theme_slug(song),
         "title": song.get("songName") or "",
         "artist": _primary_names(
-            full["artists"], song.get("songArtist"), canonicalize=True
+            _credit_records(song.get("artists")), song.get("songArtist"), canonicalize=True
         ),
-        "composer": _primary_names(full["composers"], song.get("songComposer")),
-        "arranger": _primary_names(full["arrangers"], song.get("songArranger")),
+        "composer": _primary_names(_credit_records(song.get("composers")), song.get("songComposer")),
+        "arranger": _primary_names(_credit_records(song.get("arrangers")), song.get("songArranger")),
         "anisongdb_ann_id": song.get("annId"),
         "anisongdb_ann_song_id": song.get("annSongId"),
         "anisongdb_amq_song_id": song.get("amqSongId"),
@@ -1673,10 +1690,12 @@ def registered_alternate_count() -> int:
     return count
 
 
-def registered_projection_version() -> int:
-    """Return the oldest projection version across both saved stores."""
+def registered_projection_version(file_metadata=None, anime_metadata=None) -> int:
+    """Return the oldest projection version across both saved stores (or an imported package's)."""
+    if file_metadata is None:
+        file_metadata, anime_metadata = state.metadata.file_metadata, state.metadata.anime_metadata
     versions = []
-    for mal_id, entry in state.metadata.file_metadata.items():
+    for mal_id, entry in file_metadata.items():
         if not isinstance(entry, dict) or not (
             "anisongdb_projection_version" in entry or "anisongdb_ann_id" in entry
         ):
@@ -1685,7 +1704,7 @@ def registered_projection_version() -> int:
         if version >= 6:
             # From v6 onward, both stores must agree. A newer file index paired
             # with old song rows can otherwise retain false OP/ED duplicates.
-            anime = state.metadata.anime_metadata.get(mal_id, {})
+            anime = anime_metadata.get(mal_id, {})
             song_version = anime.get("anisongdb_projection_version", 0) if isinstance(anime, dict) else 0
             version = min(version, song_version)
         versions.append(version)

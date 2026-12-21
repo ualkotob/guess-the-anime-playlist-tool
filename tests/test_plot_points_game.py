@@ -109,6 +109,18 @@ def test_the_word_list_reads_with_every_form_and_no_word_twice():
     assert next(word for word in words if word.text == "Café").forms[0] == ("cafe",)     # accents dropped
 
 
+@pytest.mark.parametrize("width,height", [(240, 145), (160, 100), (95, 55), (25, 12), (480, 280)])
+def test_every_tv_word_fits_without_truncation(width, height):
+    from _app_scripts.queue_round.party_stage import _width
+    from _app_scripts.queue_round.plot_points_stage import Stage
+
+    stage = Stage.__new__(Stage)
+    for word in load_words():
+        font, lines = stage._word_lines(word.text, width, height)
+        assert " ".join(lines) == word.text.upper()
+        assert max(_width(font, line) for line in lines) <= width * .86
+
+
 def test_a_bad_line_says_where():
     with pytest.raises(ValueError, match="line 3"):
         load_words("[A]\nCat\nCat | cats\n")
@@ -175,17 +187,18 @@ def test_guessers_pick_two_words_change_them_until_time_and_the_clock_cuts_once_
     assert game.deadline == 5 + ALL_IN_SECONDS
 
 
-def test_each_word_found_scores_and_the_giver_scores_for_every_two_found():
+def test_each_word_and_both_word_bonus_score_and_the_giver_scores_by_share_found():
     game, _ = make_game(players=5)
     play_round(game, {"seat1": ("Snow", "Funeral"), "seat2": ("Snow", "Cat"), "seat3": ("Cat", "Ghost")})
     assert game.found == {"seat1": 2, "seat2": 1, "seat3": 0}
-    assert game.results == {"seat1": 2, "seat2": 1, "seat0": 2}     # three words found: two, rounded up
+    assert game.results == {"seat1": 3, "seat2": 1, "seat0": 2}     # three of eight possible word matches
     view = game.view(5, "seat1")
     assert view["pair"] == list(game.pair) and view["own_found"] == 2 and view["found_both"] == ["Player 1"]
+    assert view["words_found"] == 3 and view["possible_words"] == 8
     assert view["playing"] == game.anime                             # its theme plays at the answer
     game, _ = make_game(players=3)
     play_round(game, {"seat1": ("Snow", "Funeral"), "seat2": ("Funeral", "Snow")})
-    assert game.results == {"seat1": 2, "seat2": 2, "seat0": 2}     # four words found
+    assert game.results == {"seat1": 3, "seat2": 3, "seat0": 4}     # all four possible word matches
     game, _ = make_game(players=4)
     play_round(game, {"seat1": ("Snow", "Cat")})        # one word found in all: it still counts
     assert game.results == {"seat1": 1, "seat0": 1}
@@ -292,6 +305,7 @@ def test_finishing_mid_reveal_still_scores_and_the_log_has_the_round():
     assert game.phase == "finished" and game.rounds == 1 and game.results == {"seat1": 1, "seat0": 1}
     record = game.turn_record()
     assert record["words"] == ["Snow", "Funeral"] and record["picks"] == {"Player 1": ["Snow"]}
+    assert record["guessers"] == 3
     assert record["anime"]["title"] == game.cards[game.anime].title and "filename" not in record
 
 

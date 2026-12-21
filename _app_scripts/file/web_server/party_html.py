@@ -59,6 +59,10 @@ HTML = r"""
   .party-panel .pp-lobby-host { margin: 12px 0 0; padding: 12px 0 0; border-top: 1px solid #2a2a2a }
   .party-panel .pp-lobby-host h4 { margin: 0 0 8px; font-size: .82em; color: #889; text-transform: uppercase; letter-spacing: .07em }
   .party-panel .pp-settings { display: grid; gap: 8px; margin: 0 0 12px }
+  .party-panel .pp-end-settings { min-width: 0; margin: 0 0 4px; padding: 8px 10px 10px; display: grid; gap: 8px;
+    border: 1px solid #677f9e; border-radius: 7px; background: #202a36 }
+  .party-panel .pp-end-settings legend { padding: 0 5px; color: #b8d8ff; font-size: .85em; font-weight: 700 }
+  .party-panel .pp-end-settings .pp-setting { color: #eee }
   .party-panel .pp-setting { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: #ccc; font-size: .9em }
   .party-panel .pp-setting input { flex: none; width: 5.5em; padding: 6px 8px; background: #222; border: 1px solid #444; border-radius: 6px;
     color: #fff; font: inherit; text-align: right }
@@ -380,9 +384,11 @@ HTML = r"""
     if (control.hidden) return;
     const button = control.querySelector('button');
     const status = control.querySelector('[role="status"]');
+    const noun = view.end_after_noun || 'round';
     button.disabled = !socket.connected;
     endAfterRound.disabled = Boolean(view.ending_after_round);
-    setText(status, view.ending_after_round ? 'Ending after this round' : '');
+    setText(endAfterRound, 'End Game After This ' + noun[0].toUpperCase() + noun.slice(1));
+    setText(status, view.ending_after_round ? 'Ending after this ' + noun : '');
     status.hidden = !view.ending_after_round;
     button.onclick = () => {
       endGame = view.game;
@@ -451,17 +457,27 @@ HTML = r"""
     }
     const label = document.createElement('span');
     label.textContent = field.label;
-    if (field.next_game) {
-      label.append(Object.assign(document.createElement('em'), { className: 'pp-setting-later', textContent: 'Next game' }));
+    if (field.next_game || field.next_auction) {
+      label.append(Object.assign(document.createElement('em'), { className: 'pp-setting-later', textContent: field.next_auction ? 'Next auction' : 'Next game' }));
     }
     row.append(label, input);
     return row;
   }
   function fillSettings(form, fields) {
-    const key = JSON.stringify(fields.map(field => [field.key, field.label, field.min, field.max, Boolean(field.next_game)]));
+    const key = JSON.stringify(fields.map(field => [field.key, field.label, field.min, field.max,
+      Boolean(field.next_game), Boolean(field.next_auction), Boolean(field.end_condition)]));
     if (form.dataset.key !== key) {
       form.dataset.key = key;
-      form.replaceChildren(...fields.map(settingRow));
+      const limits = fields.filter(field => field.end_condition);
+      const others = fields.filter(field => !field.end_condition);
+      form.replaceChildren();
+      if (limits.length) {
+        const group = document.createElement('fieldset');
+        group.className = 'pp-end-settings';
+        group.append(Object.assign(document.createElement('legend'), { textContent: 'Game end' }), ...limits.map(settingRow));
+        form.append(group);
+      }
+      form.append(...others.map(settingRow));
     }
     for (const field of fields) {
       const input = form.querySelector('input[data-key="' + field.key + '"]');
@@ -491,7 +507,8 @@ HTML = r"""
     if (!settingsDialog.open || form?.game !== settingsGame || form.game !== view?.game) return;
     settingsStatus.hidden = true;
     setText(settingsStatus, '');
-    const later = form.fields.some(field => field.next_game) ? ' Settings marked Next game wait for the next game.' : '';
+    const later = (form.fields.some(field => field.next_game) ? ' Settings marked Next game wait for the next game.' : '')
+      + (form.fields.some(field => field.next_auction) ? ' Settings marked Next auction apply when the next auction is dealt.' : '');
     setText(settingsNote, (form.lobby ? 'Changes apply to this game, and the next game keeps them.'
       : 'Changes apply straight away, and the next game keeps them. Changing the time of a clock that’s running moves that clock.') + later);
     settingsNote.hidden = false;

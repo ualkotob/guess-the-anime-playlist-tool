@@ -17,7 +17,7 @@ from _app_scripts.queue_round.party_game import ALL_IN_SECONDS, REROLL, PartyGam
 
 
 TITLE = "Majority"
-MIN_PLAYERS = 3
+MIN_PLAYERS = 2
 BAN_MINIMUM = 5         # players a round needs for the banned answer: the banner sits out, so 4 still answer
 OFFERS = 3              # prompts the picker chooses from
 PROMPT_LENGTH = 90      # characters in a prompt someone writes
@@ -71,6 +71,8 @@ def clean_prompt(text):
 
 
 class Game(PartyGame):
+    DROP_IN_PHASES = ("pick", "answer")
+    DROP_IN_ACTION_PHASES = ("answer",)
     ACTION_PHASES = ("pick", "answer")     # the host can add time to these
     MIN_PLAYERS = MIN_PLAYERS
     ROUND_PHASES = ("waiting", "pick", "answer")
@@ -127,7 +129,7 @@ class Game(PartyGame):
         if self._limits_reached():
             self.finish(now)
             return
-        self.round_players = [key for key in self.rotation if key in eligible]
+        self._deal_round_players(eligible)
         if self.settings.host_picks:
             self.picker = None
             self.banner = (self._next_after(self.banner, eligible, skip=self.hosts)

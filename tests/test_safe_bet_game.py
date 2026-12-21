@@ -378,10 +378,10 @@ def test_an_answer_that_does_not_fit_ends_the_turn_and_the_bets_are_scored():
     assert name(game, "naruto", 7)            # no pirates there
     assert game.phase == "result" and game.ending == "mistake" and game.mistake.title == "Naruto"
     # Two named: Player 2's 2 is exact; Player 1's 1 and Player 3's 4 are further off.
-    assert game.results == {"seat2": 3, "seat0": 1}
+    assert game.results == {"seat2": 3, "seat0": 2}
     view = game.view(8)
     assert {bettor["name"]: bettor["bet"] for bettor in view["bettors"]} == {"Player 1": 1, "Player 2": 2, "Player 3": 4}
-    assert view["mistake"]["title"] == "Naruto" and view["namer_points"] == 1
+    assert view["mistake"]["title"] == "Naruto" and view["namer_points"] == 2
     assert [example["title"] for example in view["examples"]] == ["Space Pirates"]     # One Piece was named
     assert view["playing"] == ANIME["op"].id          # the best-known answer's theme
 
@@ -389,11 +389,20 @@ def test_an_answer_that_does_not_fit_ends_the_turn_and_the_bets_are_scored():
 def test_the_closest_bet_scores_over_or_under():
     settings = Settings()
     assert bet_points({"a": 3, "b": 3, "c": 1, "d": 9}, 5, settings) == ({"a": 2, "b": 2}, 3)
-    assert bet_points({"a": 5, "b": 2}, 5, settings) == ({"a": 3}, 1)
+    assert bet_points({"a": 5, "b": 2}, 5, settings) == ({"a": 3}, 2)
     assert bet_points({"a": 6, "b": 7}, 5, settings) == ({"a": 2}, 0)        # over is fine: 6 is closest
-    assert bet_points({"a": 4, "b": 6}, 5, settings) == ({"a": 2, "b": 2}, 1)    # one under, one over: a tie
-    assert bet_points({"a": 2, "b": 7}, 5, settings) == ({"b": 2}, 1)
+    assert bet_points({"a": 4, "b": 6}, 5, settings) == ({"a": 2, "b": 2}, 2)    # one under, one over: a tie
+    assert bet_points({"a": 2, "b": 7}, 5, settings) == ({"b": 2}, 2)
     assert bet_points({"a": 0}, 0, settings) == ({"a": 3}, 0)
+
+
+def test_the_namer_scores_by_share_of_submitted_bets_and_gets_a_perfect_bonus():
+    for total, expected in [(2, [0, 2, 5]), (8, [0, 1, 1, 2, 2, 3, 3, 4, 5])]:
+        for beaten, namer_points in enumerate(expected):
+            bets = {str(index): 0 if index < beaten else 1 for index in range(total)}
+            assert bet_points(bets, 1, Settings())[1] == namer_points
+    assert bet_points({}, 5, Settings()) == ({}, 0)
+    assert bet_points({"a": 1, "b": 2}, 3, Settings(beat=2, perfect=0))[1] == 8
 
 
 def test_only_accepted_answers_supply_music_until_examples_are_revealed(monkeypatch):
@@ -426,10 +435,10 @@ def test_only_accepted_answers_supply_music_until_examples_are_revealed(monkeypa
 def test_the_old_rule_closest_without_going_over_is_a_setting():
     settings = Settings(not_over=True)
     assert bet_points({"a": 3, "b": 3, "c": 1, "d": 9}, 5, settings) == ({"a": 2, "b": 2}, 3)
-    assert bet_points({"a": 5, "b": 2}, 5, settings) == ({"a": 3}, 1)
+    assert bet_points({"a": 5, "b": 2}, 5, settings) == ({"a": 3}, 2)
     assert bet_points({"a": 6, "b": 7}, 5, settings) == ({}, 0)      # everyone over: nobody scores
-    assert bet_points({"a": 2, "b": 7}, 5, settings) == ({"a": 2}, 1)
-    assert bet_points({"a": 4, "b": 6}, 5, settings) == ({"a": 2}, 1)
+    assert bet_points({"a": 2, "b": 7}, 5, settings) == ({"a": 2}, 2)
+    assert bet_points({"a": 4, "b": 6}, 5, settings) == ({"a": 2}, 2)
     assert bet_value("07") == 7 and bet_value("x") is None and bet_value("100") is None and bet_value(3) is None
 
 
@@ -441,7 +450,7 @@ def test_a_count_past_every_bet_ends_the_turn_as_nothing_more_could_change():
     assert name(game, "lagoon", 6) and game.phase == "run"     # level with the highest bet: an exact one still counts
     assert name(game, "pirates", 7)
     assert game.phase == "result" and game.ending == "beat" and len(game.answers) == 3 and game.mistake is None
-    assert game.results == {"seat2": 2, "seat0": 3}           # the highest bet is closest; every bet was under
+    assert game.results == {"seat2": 2, "seat0": 5}           # the highest bet is closest; the namer beat all of them
     assert game.view(8)["ending"] == "beat"
 
 
@@ -480,7 +489,7 @@ def test_the_clock_running_out_ends_the_turn_and_the_count_stands():
     name(game, "op", 5)
     game.tick(5 + 15)
     assert game.phase == "result" and game.ending == "time" and len(game.answers) == 1
-    assert game.results == {"seat2": 3, "seat0": 1}   # Player 2's 1 is exact; the namer beat the 0
+    assert game.results == {"seat2": 3, "seat0": 2}   # Player 2's 1 is exact; the namer beat the 0
     game.advance(30)
     assert game.phase == "recap" and game.timer_duration == RECAP_SECONDS
     game.advance(40)

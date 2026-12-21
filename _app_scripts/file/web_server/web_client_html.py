@@ -1195,6 +1195,11 @@ HTML = r"""<!DOCTYPE html>
     #ctrl-list-popup-project:hover { color: #ccd; border-color: #557; }
     #ctrl-list-popup-project.on { background: #1d3a26; border-color: #3c7a4c; color: #b6f0c4; }
     #ctrl-list-popup-project[hidden] { display: none; }
+    #ctrl-list-popup-retired {
+      display: flex; align-items: center; gap: 6px; color: #99b;
+      font-size: 0.8em; cursor: pointer; align-self: flex-start;
+    }
+    #ctrl-list-popup-retired[hidden] { display: none; }
     #ctrl-list-popup-search-row {
       display: none; gap: 6px;
     }
@@ -2719,7 +2724,7 @@ HTML = r"""<!DOCTYPE html>
     <datalist id="anime-titles-list"></datalist>
     <input id="name-input" placeholder="Your name (no spaces)&hellip;" maxlength="30" autofocus list="player-names-list"/>
     <button id="name-btn" onclick="saveName()">Join</button>
-    <div id="host-pw-toggle" onclick="_toggleHostPwField()" style="margin-top:18px;color:#333;font-size:0.75em;cursor:pointer;user-select:none">&#128274; Host</div>
+    <div id="host-pw-toggle" onclick="_toggleHostPwField()" style="margin-top:18px;color:#888;font-size:0.8em;cursor:pointer;user-select:none">&#128274; Host</div>
     <div id="host-pw-wrap" style="display:none;margin-top:6px">
       <input id="host-pw-input" type="password" placeholder="Host password&hellip;" maxlength="100"
         style="width:100%;padding:9px;background:#111;border:1px solid #333;border-radius:8px;color:#ccc;font-size:0.9em;box-sizing:border-box"/>
@@ -3111,6 +3116,11 @@ HTML = r"""<!DOCTYPE html>
           <button id="ctrl-list-popup-close" onclick="_ctrlListPopupClose()">&#x2715;</button>
         </span>
       </div>
+      <label id="ctrl-list-popup-retired" hidden>
+        <input type="checkbox" id="ctrl-show-retired-party-games"
+               onchange="socket.emit('host_action', {action: 'set_show_retired_party_games', show: this.checked})">
+        Show retired games
+      </label>
       <div id="ctrl-list-popup-search-row">
         <input type="text" id="ctrl-list-popup-search-input" placeholder="Search themes..."
                onkeydown="if(event.key==='Enter')_ctrlListPopupDoSearch()"
@@ -3722,7 +3732,14 @@ HTML = r"""<!DOCTYPE html>
       _initHostMsgPopups();
       _initChimeVolume();
     });
-    if (playerName) showQuestionBox();
+    // #host: the app opened this page for the host, so ask for the host password unless it's saved here.
+    function _openHostSignIn() {
+      changeName();
+      document.getElementById('host-pw-wrap').style.display = 'block';
+      if (playerName) document.getElementById('host-pw-input').focus();
+    }
+    if (location.hash === '#host' && !localStorage.getItem('gta_host_pw')) _openHostSignIn();
+    else if (playerName) showQuestionBox();
 
     socket.on('player_names', names => {
       const dl = document.getElementById('player-names-list');
@@ -3811,6 +3828,7 @@ HTML = r"""<!DOCTYPE html>
         } catch(e) {}
         document.getElementById('peer-answers-wrap').style.display = 'block';
       } catch (e) {}
+      if (location.hash === '#host') _openHostSignIn();
     });
     socket.on('name_forced', data => {
       const newName = String((data && data.name) || '').trim();
@@ -4912,7 +4930,8 @@ HTML = r"""<!DOCTYPE html>
       if (drumHandle && drumHandle.markScoreTaken) drumHandle.markScoreTaken(s);
     });
 
-    // The server sends the players' join link when host access is granted.
+    // The link players open to join (host only): the server sends it on host_granted and whenever it
+    // changes, as when a quick tunnel gets a new address.
     let _playerLink = '';
     function _setPlayerLink(url) {
       _playerLink = url || '';
@@ -4941,6 +4960,8 @@ HTML = r"""<!DOCTYPE html>
       if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(link).then(copied, fallback);
       else fallback();
     }
+    socket.on('player_link', data => _setPlayerLink(data && data.url));
+
     socket.on('host_granted', data => {
       console.log('[GTA] host_granted received');
       _isHost = true;
@@ -6742,7 +6763,10 @@ HTML = r"""<!DOCTYPE html>
         // Re-render if panel is already open
         if (_metadataOpen) {
           _renderMetadata(_currentMetadata);
-          _renderSeriesThemes(_currentMetadata);
+          if (_metaAutoFollow) {
+            _renderSeriesThemes(_currentMetadata);
+            if (_metadataTab === 'more') _renderMore(_currentMetadata);
+          }
         }
       } else if (!_isHost) {
         // Keep panel open but show empty state
@@ -6770,7 +6794,8 @@ HTML = r"""<!DOCTYPE html>
     let _ctrlLtListOpen = false;
     let _ctrlLtCurrentMode = null;
     let _ctrlPartyListOpen = false;
-    let _ctrlPartyState = {};     // game key -> 'queued' | 'playing' | ''
+    let _ctrlPartyGames = [];
+    let _ctrlShowRetiredGames = false;
     let _ctrlFlListOpen = false;
     let _ctrlFlCurrentName = null;
     let _ctrlSearchListOpen = false;
@@ -7054,10 +7079,12 @@ HTML = r"""<!DOCTYPE html>
       const overlay = document.getElementById('ctrl-list-popup-overlay');
       const titleEl = document.getElementById('ctrl-list-popup-title');
       const searchRow = document.getElementById('ctrl-list-popup-search-row');
+      const retired = document.getElementById('ctrl-list-popup-retired');
       const box = document.getElementById('ctrl-list-popup-box');
       const list = document.getElementById('ctrl-list-popup-list');
       if (titleEl) titleEl.textContent = title;
       if (searchRow) searchRow.classList.toggle('active', mode === 'search');
+      if (retired) retired.hidden = mode !== 'party';
       if (box) box.classList.toggle('search-mode', mode === 'search');
       if (list) list.innerHTML = '<div style="padding:8px;color:#556;font-size:0.85em">Loading…</div>';
       if (overlay) overlay.classList.add('active');
@@ -8800,25 +8827,7 @@ HTML = r"""<!DOCTYPE html>
       _ctrlProjectSetKeys('lt', _ctrlLtTypes.map(t => t.mode));
     }
 
-    // The party games, alphabetical: tap one to queue it (or, if it's the queued one, to unqueue it).
-    const _CTRL_PARTY_GAMES = [
-      { key: 'fake_title',   label: 'Fake Title' },
-      { key: 'fan_art',      label: 'Fan Art' },
-      { key: 'hot_takes',    label: 'Hot Takes' },
-      { key: 'higher_lower', label: 'Higher or Lower' },
-      { key: 'imposter',     label: 'Imposter' },
-      { key: 'majority',     label: 'Majority' },
-      { key: 'plot_points',  label: 'Plot Points' },
-      { key: 'safe_bet',     label: 'Safe Bet' },
-      { key: 'storyteller',  label: 'Storyteller' },
-      { key: 'timeline',     label: 'Timeline' },
-      { key: 'vibe_check',   label: 'Vibe Check' },
-      { key: 'bidding_war',  label: 'Bidding War' },
-      { key: 'whod_win',     label: 'Who\'d Win?' },
-      { key: 'witness',      label: 'Witness' },
-      { key: 'casting',      label: 'Casting' },
-    ];
-
+    // The host app supplies the visible party games, including retired games when enabled.
     function _ctrlTogglePartyList() {
       const opening = !_ctrlPartyListOpen;
       _ctrlCloseAllLists();
@@ -8832,16 +8841,18 @@ HTML = r"""<!DOCTYPE html>
     function _ctrlRenderPartyList() {
       const list = document.getElementById('ctrl-list-popup-list');
       if (!list) return;
+      const checkbox = document.getElementById('ctrl-show-retired-party-games');
+      if (checkbox) checkbox.checked = _ctrlShowRetiredGames;
       list.innerHTML = '';
-      _CTRL_PARTY_GAMES.forEach(game => {
-        const status = _ctrlPartyState[game.key] || '';
+      _ctrlPartyGames.forEach(game => {
+        const status = game.status || '';
         const el = document.createElement('div');
         el.className = 'ctrl-popup-item' + (status ? ' ctrl-yt-active' : '');
-        el.textContent = game.label + (status === 'playing' ? ' · playing' : status === 'queued' ? ' · queued' : '');
+        el.textContent = game.label + (game.retired ? ' (retired)' : '') + (status ? ' · ' + status : '');
         el.onclick = () => { socket.emit('host_action', {action: 'toggle_' + game.key}); _ctrlListPopupClose(); };
         list.appendChild(el);
       });
-      _ctrlProjectSetKeys('party', _CTRL_PARTY_GAMES.map(game => game.key));
+      _ctrlProjectSetKeys('party', _ctrlPartyGames.map(game => game.key));
     }
 
     function _ctrlToggleFlList() {
@@ -10339,10 +10350,8 @@ HTML = r"""<!DOCTYPE html>
       // Update lightning types list active row
       _ctrlLtCurrentMode = data.light_mode || null;
       if (_ctrlLtListOpen) _ctrlRenderLtList();
-      _ctrlPartyState = {};
-      _CTRL_PARTY_GAMES.forEach(game => {
-        _ctrlPartyState[game.key] = data[game.key + '_active'] ? 'playing' : data[game.key + '_queued'] ? 'queued' : '';
-      });
+      _ctrlPartyGames = data.party_game_options || [];
+      _ctrlShowRetiredGames = !!data.show_retired_party_games;
       if (_ctrlPartyListOpen) _ctrlRenderPartyList();
       // Show/hide server-controlled pinned proxies
       document.querySelectorAll('[data-proxy-extra="lt_stop"]').forEach(el => {
@@ -10374,13 +10383,14 @@ HTML = r"""<!DOCTYPE html>
                       data.safe_bet_queued || data.safe_bet_active || data.plot_points_queued || data.plot_points_active ||
                       data.vibe_check_queued || data.vibe_check_active || data.bidding_war_queued ||
                       data.bidding_war_active || data.witness_queued || data.witness_active ||
-                      data.casting_queued || data.casting_active),
+                      data.casting_queued || data.casting_active || data.cash_out_queued || data.cash_out_active ||
+                      data.getting_warmer_queued || data.getting_warmer_active),
         'lt_dice': data.light_mode === 'variety',
         'yt':      !!data.yt_queued,
         'fl':      !!data.fl_queued,
         'party': ['fake_title', 'fan_art', 'higher_lower', 'hot_takes', 'imposter', 'majority', 'plot_points',
                   'safe_bet', 'storyteller', 'timeline', 'vibe_check', 'whod_win', 'bidding_war', 'witness',
-                  'casting'].some(
+                  'casting', 'cash_out', 'getting_warmer'].some(
           key => data[key + '_queued'] || data[key + '_active']),
         'storyteller': !!data.storyteller_queued,
         'timeline': !!data.timeline_queued,

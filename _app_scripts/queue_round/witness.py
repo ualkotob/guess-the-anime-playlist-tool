@@ -12,7 +12,7 @@ over and carries on through the case; the target's plays at the end, with the in
 from core.game_state import state
 from _app_scripts.queue_round import party_history, party_session
 from _app_scripts.queue_round.party_session import PartyMode, PartySession
-from _app_scripts.queue_round.witness_game import CUTS, LINEUP, TITLE, Game, Settings, Suspect
+from _app_scripts.queue_round.witness_game import LINEUP, TITLE, Game, Settings, Suspect
 from _app_scripts.queue_round.witness_stage import Stage
 
 
@@ -28,10 +28,10 @@ def _points(value):
 def _coming_up():
     settings = MODE.settings
     return ("A lineup of 12 anime characters. One player, the witness, secretly knows the target and answers four\n"
-            f"yes-or-no questions about them. Everyone else cuts {', '.join(map(str, CUTS))} innocent-looking "
-            "portraits, then names the target.\n\n"
-            f"Each cut round that misses the target: {_points(settings.safe)} · naming the target: "
-            f"{_points(settings.named)} · witness: {_points(settings.witness)} for each right guess")
+            "yes-or-no questions about them. Everyone else selects their most likely suspects to keep: "
+            "8, then 5, then 3, before naming the target.\n\n"
+            f"Each completed selection with the target kept: {_points(settings.safe)} · naming the target: "
+            f"{_points(settings.named)}\nWitness: {_points(settings.witness)} per 25% of guessers who name the target, rounded up")
 
 
 def _picture(url):
@@ -94,7 +94,7 @@ POINTS = "Points:"
 MODE = PartyMode(
     key="witness", title=TITLE, settings=Settings, version=1, old_defaults={},
     labels={"ask": "The witness picks a question and answers it (seconds, once everyone's waiting)",
-            "cut": "Each cut (seconds)",
+            "cut": "Narrow the suspect list (seconds)",
             "guess": "Name the target (seconds)",
             "verdict": "Show a spotlit character's verdict (seconds, after a pause for suspense)",
             "reveal": "Show the target at the end of a case, with its theme (seconds)",
@@ -102,9 +102,9 @@ MODE = PartyMode(
             "rounds": "Cases per game: one witness each (0 for no limit)",
             "target": "Target score (0 for none)",
             "tiebreak": "Tie for the lead: play on until someone's ahead",
-            "safe": f"{POINTS} each cut round that misses the target, until a guesser cuts it",
+            "safe": f"{POINTS} each completed selection with the target still in the shortlist",
             "named": f"{POINTS} naming the target",
-            "witness": f"{POINTS} the witness, for each guesser who names the target"},
+            "witness": f"{POINTS} the witness, per 25% of guessers who name the target (rounded up)"},
     limits={"ask": (10, 300), "cut": (10, 300), "guess": (10, 300), "verdict": (2, 20), "reveal": (3, 60),
             "names": (0, 1), "rounds": (0, 999), "target": (0, 999), "tiebreak": (0, 1),
             "safe": (0, 10), "named": (0, 10), "witness": (0, 10)},

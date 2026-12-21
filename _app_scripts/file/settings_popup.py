@@ -314,11 +314,11 @@ def show_settings_popup():
     _skip_group_seen = False
     _startup_group_seen = False
     for s in config_io.SETTINGS_SCHEMA:
-        if s.get("requires_ngrok") and not web_server.NGROK_AVAILABLE:
+        if s.get("requires_ngrok") and not web_server.ngrok_available():
             continue
-        if s.get("requires_cloudflared") and not web_server.CLOUDFLARED_AVAILABLE:
+        if s.get("requires_cloudflared") and not web_server.cloudflared_available():
             continue
-        if s.get("requires_tunnel") and not (web_server.NGROK_AVAILABLE or web_server.CLOUDFLARED_AVAILABLE):
+        if s.get("requires_tunnel") and not (web_server.ngrok_available() or web_server.cloudflared_available()):
             continue
         if s.get("requires_web_server") and not web_server.FLASK_AVAILABLE:
             continue

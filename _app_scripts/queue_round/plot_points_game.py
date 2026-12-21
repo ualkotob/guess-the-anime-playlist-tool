@@ -8,8 +8,8 @@ on the board in any of its titles (the title would hand the word out; see plot_p
 setting) the giver can re-roll, swapping all three for new ones; the old ones don't come back. The anime counts as
 its whole franchise: every season, film and spin-off.
 
-Scoring: a guesser scores for each of the two words they find, and the Clue Giver for every two words the guessers
-find between them (rounded up, so one word found scores too), as Fan Art's artist does for right guesses.
+Scoring: a guesser scores for each of the two words they find, with a bonus for finding both. The Clue Giver scores
+for the share of possible correct word guesses found, earning points for each quarter of that total (rounded up).
 
 The board keeps fresh: the pair a giver used makes way for two new words, and so does the word that's sat longest on
 the board, once it's been there a set number of rounds (one a round). The words come round freshest first, across
@@ -19,17 +19,18 @@ A round is one giver's turn, round the table. A round nobody plays is skipped, u
 stays as it is), or nobody picking.
 """
 
-import math
 from collections import Counter
 from dataclasses import dataclass
 
 from _app_scripts.queue_round import party_history
-from _app_scripts.queue_round.party_game import ALL_IN_SECONDS, RECAP_SECONDS, REROLL, PartyGame, token_flight
+from _app_scripts.queue_round.party_game import (
+    ALL_IN_SECONDS, RECAP_SECONDS, REROLL, PartyGame, quarter_points, quarter_points_text, token_flight,
+)
 from _app_scripts.queue_round.plot_points_words import Titles, load_words
 
 
 TITLE = "Plot Points"
-MIN_PLAYERS = 3
+MIN_PLAYERS = 2
 BOARD = 16              # 4 rows of 4
 COLUMNS = 4
 OFFERS = 3              # anime the Clue Giver chooses from: one from each popularity group, as far as the deck allows
@@ -49,7 +50,8 @@ class Settings:
     target: int = 0         # ...or once someone reaches this score; 0 for none
     tiebreak: bool = False  # a tie for the lead at the end plays on, a round at a time, until someone's ahead
     word: int = 1           # a guesser, for each of the two words they find
-    giver: int = 1          # the Clue Giver, for every two words the guessers find between them (rounded up)
+    giver: int = 1          # the Clue Giver, for each quarter of all possible word matches (rounded up)
+    both: int = 1           # extra points for a guesser who finds both words
 
 
 @dataclass(frozen=True)
@@ -76,6 +78,8 @@ def board_places(choice, size):
 
 
 class Game(PartyGame):
+    DROP_IN_PHASES = ("clue", "guess")
+    DROP_IN_ACTION_PHASES = ("guess",)
     ACTION_PHASES = ("clue", "guess")     # the host can add time to these
     MIN_PLAYERS = MIN_PLAYERS
     OPENING_PHASES = ("clue",)
@@ -211,7 +215,7 @@ class Game(PartyGame):
         else:
             order = self.rotation
         self.giver = self._scheduled_turn_player = next(key for key in order if key in eligible)
-        self.round_players = [key for key in self.rotation if key in eligible]
+        self._deal_round_players(eligible)
         self.offers = self._offer()
         self.rerolled = False
         self.anime, self.pair = None, ()
@@ -232,6 +236,9 @@ class Game(PartyGame):
     def guessers(self):
         """Everyone dealt into the round but the Clue Giver, in turn order."""
         return [key for key in self.round_players if key != self.giver]
+
+    def _possible_words(self):
+        return PICKS * len(self._scoring_players(self.guessers(), self.picks))
 
     def _giver_name(self):
         return self.seats[self.giver].name if self.giver in self.seats else "The Clue Giver"
@@ -336,9 +343,12 @@ class Game(PartyGame):
         pair = set(self.pair)
         self.found = {key: len(pair & set(picks)) for key, picks in self.picks.items()}
         results = Counter({key: count * settings.word for key, count in self.found.items() if count})
+        for key, count in self.found.items():
+            if count == PICKS:
+                results[key] += settings.both
         found = sum(self.found.values())
         if found:
-            results[self.giver] += math.ceil(found / 2) * settings.giver
+            results[self.giver] += quarter_points(found, self._possible_words(), settings.giver)
         self.results = {key: points for key, points in results.items() if points}
         for key, points in self.results.items():
             if key in self.seats:
@@ -376,6 +386,7 @@ class Game(PartyGame):
         return {
             "turn": self.rounds,
             "giver": name.get(self.giver),
+            "guessers": self._possible_words() // PICKS,
             # Nested on purpose: a top-level "filename" would count the round as a played theme.
             "anime": {"title": card.title, "entry": card.metadata_entry},
             "words": [self.board[place] for place in self.pair],
@@ -422,6 +433,8 @@ class Game(PartyGame):
                       if player in name] if phase in ("reveal", "answer") else [],
             "own_picks": list(self.picks.get(key, ())),
             "own_found": self.found.get(key) if answered else None,
+            "words_found": sum(self.found.values()) if answered else None,
+            "possible_words": self._possible_words() if answered else None,
             "found_both": [name[player] for player in self.round_players
                            if self.found.get(player) == PICKS and player in name] if answered else [],
             "awards": [{"name": name[player], "points": points} for player, points in self.results.items()
@@ -433,7 +446,8 @@ class Game(PartyGame):
             "can_guess": dealt and not giver and key in active and phase == "guess",
             "ready": sum(len(self.picks.get(player, ())) == PICKS for player in guessing),
             "guessing": len(guessing),
-            "scoring": {field: getattr(self.settings, field) for field in ("word", "giver")},
+            "scoring": {"word": self.settings.word, "both": self.settings.both, "giver": self.settings.giver,
+                        "share_tiers": quarter_points_text(self.settings.giver)},
             "waiting_for": [name[player] for player in self.round_players if player in active and player in name
                             and ((phase == "clue" and player == self.giver)
                                  or (phase == "guess" and player != self.giver

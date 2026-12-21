@@ -50,6 +50,7 @@ class Card:
 
 
 class Game(PartyGame):
+    DROP_IN_ACTION_PHASES = ("place",)
     ACTION_PHASES = ("place",)     # the host can add time to these
     MIN_PLAYERS = MIN_PLAYERS
     ROUND_NOUN = "card"

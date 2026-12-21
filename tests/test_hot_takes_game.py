@@ -159,7 +159,7 @@ def test_a_bonus_prompt_nobody_takes_on_wins_by_default():
     write_all(game)
     while not (game.phase in ("vote", "result") and game.order[game.current] == index):
         game.advance(game.deadline)
-    assert game.phase == "result" and game.outcome["winner"] == alone and game.outcome["points"] == {alone: 2}
+    assert game.phase == "result" and game.outcome["winner"] == alone and game.outcome["points"] == {alone: 3}
     matchup = game.view(game.deadline - 1)["matchup"]
     assert matchup["unopposed"] and matchup["forfeit"] and matchup["own"] is None
     empty = next(answer for answer in matchup["answers"] if not answer["text"])
@@ -435,11 +435,11 @@ def test_everyone_voting_ends_the_vote_and_a_clean_sweep_scores_more():
     game.advance(game.deadline)
     assert game.phase == "result"
     matchup = game.view(13)["matchup"]
-    assert matchup["answers"][0]["winner"] and matchup["answers"][0]["points"] == 3
+    assert matchup["answers"][0]["winner"] and matchup["answers"][0]["points"] == 4
     assert matchup["answers"][0]["name"] == game.seats[a].name
     assert sorted(matchup["answers"][0]["votes"]) == sorted(game.seats[key].name for key in voters)
     assert matchup["sweep"] and not matchup["tie"]
-    assert game.seats[a].score == 3 and game.seats[b].score == 0
+    assert game.seats[a].score == 4 and game.seats[b].score == 0
 
 
 def test_a_tie_scores_both_and_one_vote_is_no_sweep():
@@ -460,7 +460,7 @@ def test_a_tie_scores_both_and_one_vote_is_no_sweep():
     game.advance(40)
     view = game.view(40)["matchup"]
     assert not view["sweep"]       # one vote isn't a sweep
-    assert game.results[b] == 2 and game.results[a] == 0
+    assert game.results[b] == 3 and game.results[a] == 0
 
 
 def test_a_close_loss_still_scores_and_a_sweep_needs_every_vote():
@@ -472,8 +472,8 @@ def test_a_close_loss_still_scores_and_a_sweep_needs_every_vote():
         vote(game, voter, letter, now)
     game.advance(game.deadline)
     matchup = game.view(game.deadline)["matchup"]
-    assert not matchup["sweep"] and [answer["points"] for answer in matchup["answers"]] == [2, 1]
-    assert game.results[a] == 2 and game.results[b] == 1
+    assert not matchup["sweep"] and [answer["points"] for answer in matchup["answers"]] == [3, 1]
+    assert game.results[a] == 3 and game.results[b] == 1
     now = game.deadline
     game.advance(now)
     a, b = game.sides
@@ -482,8 +482,8 @@ def test_a_close_loss_still_scores_and_a_sweep_needs_every_vote():
         vote(game, voter, "A", now)
     game.advance(now + 30)
     matchup = game.view(now + 30)["matchup"]
-    assert matchup["sweep"] and [answer["points"] for answer in matchup["answers"]] == [3, 0]
-    assert game.results[a] == 3 and game.results[b] == 0
+    assert matchup["sweep"] and [answer["points"] for answer in matchup["answers"]] == [4, 0]
+    assert game.results[a] == 4 and game.results[b] == 0
 
 
 def test_nobody_voting_is_a_tie_worth_less():
@@ -524,7 +524,7 @@ def test_a_blank_answer_loses_without_a_vote_and_two_blanks_skip_the_matchup():
     blank = next(answer for answer in matchup["answers"] if answer["text"] is None)
     assert not blank["winner"] and blank["name"] == game.seats[lazy].name
     winner = next(key for key in game.prompts[0]["writers"] if key != lazy)
-    assert game.seats[winner].score == 2
+    assert game.seats[winner].score == 3
     game, _ = make_game()
     first, second = game.prompts[0]["writers"]
     write_all(game, skip=(first, second))
@@ -559,7 +559,7 @@ def test_round_scores_after_the_last_matchup_then_a_new_round():
     assert game.rounds == 1 and game.deadline == now + RECAP_SECONDS
     assert last_theme and game.view(now)["playing"] == last_theme
     standings = game.view(now)["standings"]
-    assert sum(row["round_points"] for row in standings) == 3 * len(game.prompts)    # every one a sweep
+    assert sum(row["round_points"] for row in standings) == 4 * len(game.prompts)    # every one a sweep
     ring = list(game.ring)
     game.advance(now + RECAP_SECONDS)
     assert game.phase == "write" and game.turn == 2 and game.answers == {}
@@ -621,7 +621,7 @@ def test_finishing_mid_vote_counts_the_votes_in():
     voter = next(key for key in game.rotation if key not in game.sides)
     vote(game, voter, "A")
     game.finish(5)
-    assert game.phase == "finished" and game.seats[a].score == 2 and game.rounds == 1
+    assert game.phase == "finished" and game.seats[a].score == 3 and game.rounds == 1
 
 
 def test_scoreboard_marks():
@@ -650,13 +650,24 @@ def test_turn_record_for_the_session_log():
     matchup = record["matchups"][0]
     assert matchup["winner"] == game.seats[b].name and matchup["votes"][game.seats[b].name] == 1
     assert set(matchup["answers"]) == {game.seats[a].name, game.seats[b].name}
-    assert record["points"] == {game.seats[b].name: 2} and "filename" not in matchup
+    assert record["points"] == {game.seats[b].name: 3} and "filename" not in matchup
 
 
 def test_minimum_players():
-    game, _ = make_game(players=3, start=False)
+    game, _ = make_game(players=2, start=False)
     game.advance(0)
     assert game.phase == "lobby" and game.deadline is None
+
+    game, _ = make_game(players=3, prompts=2)
+    now = to_votes(game)
+    for _ in range(3):
+        voter, = game.voters()
+        assert vote(game, voter, "A", now)
+        game.advance(game.deadline)
+        assert game.phase == "result" and not game.outcome["sweep"]
+        now = game.deadline
+        game.advance(now)
+    assert game.phase == "recap" and sum(game.results.values()) == 9
 
 
 # ── the board ─────────────────────────────────────────────────────────────────
@@ -743,5 +754,9 @@ def test_votes_went_up_to_25_seconds_unless_changed():
         assert hot_takes.settings_config()["vote"] == 25
         hot_takes.load_settings({"vote": 12, "version": hot_takes.SETTINGS_VERSION})     # chosen since
         assert hot_takes.settings_config()["vote"] == 12
+        hot_takes.load_settings({"win": 2, "sweep": 3, "version": 3})
+        assert hot_takes.settings_config()["win"] == 3 and hot_takes.settings_config()["sweep"] == 4
+        hot_takes.load_settings({"win": 2, "sweep": 3, "version": hot_takes.SETTINGS_VERSION})
+        assert hot_takes.settings_config()["win"] == 2 and hot_takes.settings_config()["sweep"] == 3
     finally:
         hot_takes.load_settings({})
