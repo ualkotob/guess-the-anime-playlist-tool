@@ -99,8 +99,11 @@ def _build_deck(playlist, ranges):
 
 def _coming_up():
     settings = MODE.settings
+    tie_rule = ("Tied players are revealed in random order until the Imposter is found or all are cleared.\n"
+                if settings.tie_accuses_imposter else "A tie for most votes accuses nobody.\n")
     return ("A grid of 15 anime that share a theme. Everyone is told the secret anime, except the Imposter.\n"
             "Give a one-word clue, then vote for who's bluffing.\n"
+            f"{tie_rule}"
             "A caught Imposter gets one last guess at the anime.\n\n"
             f"{settings.found} PT for voting for the Imposter · {settings.escaped} PTS for an Imposter who escapes")
 
@@ -120,23 +123,25 @@ class Session(PartySession):
 
 POINTS = "Points:"
 MODE = PartyMode(
-    key="imposter", title=TITLE, settings=Settings, version=2,
-    old_defaults={"guess": {1: 20}},    # 2: a caught Imposter's last guess went from 20 seconds to 30
+    key="imposter", title=TITLE, settings=Settings, version=3,
+    old_defaults={"guess": {1: 20}, "guessed": {1: 2, 2: 2}},  # 2: 30 seconds for the last guess; 3: +3 for getting it right
     labels={"clue": "Write a clue (seconds)", "vote": "Discuss and vote (seconds)",
             "guess": "A caught Imposter's last guess (seconds)", "rounds": "Rounds per game (0 for no limit)",
             "target": "Target score (0 for none)", "tiebreak": "Tie for the lead: play on until someone's ahead",
             "found": f"{POINTS} voting for the Imposter", "caught": f"{POINTS} catching the Imposter (each innocent)",
             "guessed": f"{POINTS} a caught Imposter guesses the anime", "escaped": f"{POINTS} the Imposter escapes",
-            "unseen": f"{POINTS} the Imposter escapes without a vote"},
+            "unseen": f"{POINTS} the Imposter escapes without a vote",
+            "tie_accuses_imposter": "Reveal tied suspects one at a time"},
     limits={"clue": (10, 300), "vote": (10, 300), "guess": (5, 120), "rounds": (0, 999), "target": (0, 999),
             "tiebreak": (0, 1), "found": (0, 10), "caught": (0, 10), "guessed": (0, 10), "escaped": (0, 10),
-            "unseen": (0, 10)},
+            "unseen": (0, 10), "tie_accuses_imposter": (0, 1)},
     build_deck=_build_deck, deck_args=lambda: (party_session.difficulty_ranges(),),
     minimum=lambda _settings: 3, requirement=f"themes shared by {GRID} anime from different series",
     count=lambda deck: len(deck.themes), count_noun="themes",
     make_game=lambda deck, settings: Game(
         deck.cards, deck.themes, settings, past=party_history.recent(state.metadata.playlist, Session.HISTORY)),
-    session=Session, coming_up=_coming_up, banner=BANNER, lobby_settings=("rounds", "target", "tiebreak"),
+    session=Session, coming_up=_coming_up, banner=BANNER,
+    lobby_settings=("rounds", "target", "tiebreak", "tie_accuses_imposter"),
 )
 SETTINGS_VERSION = MODE.version
 

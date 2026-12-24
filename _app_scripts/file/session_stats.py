@@ -32,7 +32,8 @@ PARTY_GAMES = {"storyteller": "Storyteller", "timeline": "Timeline", "imposter":
                "fan_art": "Fan Art", "hot_takes": "Hot Takes",
                "whod_win": "Who'd Win?", "safe_bet": "Safe Bet", "plot_points": "Plot Points",
                "vibe_check": "Vibe Check", "bidding_war": "Bidding War", "witness": "Witness",
-               "casting": "Casting", "cash_out": "Cash Out", "getting_warmer": "Getting Warmer"}
+               "casting": "Casting", "cash_out": "Cash Out", "getting_warmer": "Getting Warmer",
+               "ranking": "Ranking", "not_this_year": "Not This Year"}
 
 
 # ---------------------------------------------------------------------------
@@ -624,6 +625,42 @@ def generate_text_from_session_data(data=None):
         elif entry_type == "getting_warmer_end":
             standings = ", ".join(f"{row.get('name')} {row.get('score')}" for row in entry.get("standings", []))
             session_string = f"{session_string} [GETTING WARMER END] {standings or 'no players'}"
+        elif entry_type == "not_this_year_start":
+            players = entry.get("players", [])
+            session_string = f"{session_string} [NOT THIS YEAR START] {len(players)} players: {', '.join(players)}"
+        elif entry_type == "not_this_year_turn":
+            passes = entry.get("passes", 0)
+            how = " (time's up)" if entry.get("timed_out") else ""
+            session_string = (
+                f"{session_string} [NOT THIS YEAR DECK {entry.get('deck')} #{entry.get('turn')}] {entry.get('anime')} "
+                f"({entry.get('year')}) | taken by {entry.get('taker')}{how} with {entry.get('chips', 0)} chips | "
+                f"{passes} pass{'es' if passes != 1 else ''}"
+            )
+        elif entry_type == "not_this_year_deck":
+            rows = "; ".join(
+                f"{row.get('name')}: {row.get('cards')} − {row.get('chips')} chips = {row.get('score')} "
+                f"(#{row.get('place')}, +{row.get('points')})" for row in entry.get("players", []))
+            aside = ", ".join(str(year) for year in entry.get("set_aside", []))
+            session_string = (f"{session_string} [NOT THIS YEAR DECK {entry.get('deck')} COUNT] {rows or 'no players'} | "
+                              f"Set aside: {aside or 'none'}")
+        elif entry_type == "not_this_year_end":
+            standings = ", ".join(f"{row.get('name')} {row.get('score')}" for row in entry.get("standings", []))
+            session_string = f"{session_string} [NOT THIS YEAR END] {standings or 'no players'}"
+        elif entry_type == "ranking_start":
+            players = entry.get("players", [])
+            session_string = f"{session_string} [RANKING START] {len(players)} players: {', '.join(players)}"
+        elif entry_type == "ranking_turn":
+            ranking = ", ".join(f"{place}. {row.get('title')}" for place, row in enumerate(entry.get("ranking", []), 1))
+            questions = "; ".join(f"{row.get('question')} {row.get('answer')} ({', '.join(row.get('right', [])) or 'nobody'})"
+                                  for row in entry.get("questions", []))
+            points = ", ".join(f"{name} +{pts}" for name, pts in entry.get("points", {}).items() if pts) or "none"
+            session_string = (
+                f"{session_string} [RANKING #{entry.get('turn')}] {entry.get('prompt')} | {entry.get('rankings')} rankings | "
+                f"{ranking} | Questions: {questions} | Points: {points}"
+            )
+        elif entry_type == "ranking_end":
+            standings = ", ".join(f"{row.get('name')} {row.get('score')}" for row in entry.get("standings", []))
+            session_string = f"{session_string} [RANKING END] {standings or 'no players'}"
         elif entry_type == "hot_takes_start":
             players = entry.get("players", [])
             session_string = f"{session_string} [HOT TAKES START] {len(players)} players: {', '.join(players)}"

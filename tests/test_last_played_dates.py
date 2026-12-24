@@ -133,6 +133,48 @@ def test_live_session_uses_existing_identity_fields_and_exclusions(resolver):
     assert json.dumps(entries) == original
 
 
+def test_queue_history_merges_legacy_text_live_plays_and_fixed_reloads(resolver, tmp_path):
+    path = tmp_path / "guess_the_anime_2026-10-31_12-00.txt"
+    path.write_text("\n".join([
+        "12:00:00: Old title (https://www.youtube.com/watch?v=ExampleID01)",
+        "12:01:00: [YOUTUBE VIDEO(ExampleID01)] - New title by Channel",
+        "12:02:00: [FIXED LIGHTNING ROUNDS START] Quiz by Host (2 rounds)",
+        "12:03:00: [FIXED LIGHTNING ROUNDS START] Quiz by Host (2 rounds)",
+        "12:04:00: [FIXED LIGHTNING ROUNDS START] [TEST] REGULAR by Test (1 rounds)",
+    ]), encoding="utf-8")
+    live = [
+        {"type": "youtube", "url": "ExampleID01", "timestamp": "2026-10-31 12:01:00"},
+        {"type": "fixed_rounds_start", "playlist_name": "Quiz", "creator": "Host", "timestamp": "2026-10-31 12:03:00"},
+        {"type": "fixed_rounds_start", "playlist_name": "Quiz", "creator": "Host", "timestamp": "2026-10-31 12:09:00"},
+    ]
+    session = tuple(tuple(entry.get(field) for field in last_played._SESSION_FIELDS) for entry in live)
+    cache = last_played.DateCache(lambda: resolver, tmp_path, tmp_path / "playlists")
+    assert cache.lookup_plays(("youtube", "ExampleID01")) is None
+    cache.request(last_played.Request(None, (), session, 1))
+    assert cache.idle.wait(3)
+    assert cache.lookup_plays(("youtube", "ExampleID01")) == (2, datetime(2026, 10, 31, 12, 1))
+    assert cache.lookup_plays(("fixed", "quiz by host")) == (2, datetime(2026, 10, 31, 12, 9))
+    assert cache.lookup_plays(("fixed", "[test] regular by test")) == (0, None)
+    assert cache.lookup_plays(("youtube", "MissingID01")) == (0, None)
+
+
+def test_queue_history_recovers_unresumed_current_session(resolver, tmp_path):
+    current = tmp_path / "current_session.json"
+    current.write_text(json.dumps([
+        {"type": "youtube", "url": "ExampleID01", "timestamp": "2026-10-31 12:01:00"},
+    ]), encoding="utf-8")
+    cache = last_played.DateCache(lambda: resolver, tmp_path, tmp_path / "playlists")
+    request = last_played.Request(None, (), (), 1)
+    cache.request(request)
+    assert cache.idle.wait(3)
+    assert cache.lookup_plays(("youtube", "ExampleID01")) == (1, datetime(2026, 10, 31, 12, 1))
+    current.unlink()
+    cache._next_check = 0
+    cache.request(request)
+    assert cache.idle.wait(3)
+    assert cache.lookup_plays(("youtube", "ExampleID01")) == (0, None)
+
+
 def test_alignment_preserves_actual_indices_and_playlist_segments():
     histories = {"a": tuple((_key(i), j * 2) for j, i in enumerate(range(1, 9))),
                  "b": _history(range(11, 19))}
@@ -376,6 +418,7 @@ def test_start_refreshes_current_info_when_dates_arrive_without_duplicate_poller
             self.requests = []
             self.changed = threading.Event()
             self.changed.set()
+            self.plays_changed = threading.Event()
 
         def request(self, request):
             self.requests.append(request)

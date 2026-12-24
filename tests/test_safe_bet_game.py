@@ -23,7 +23,7 @@ ANIME = {
     "shippuden": Anime("mal:1735", "Naruto Shippuden", "https://example.com/s.png", "series:naruto", 2007, "TV",
                        2_000_000),
     "aot": Anime("mal:16498", "Attack on Titan", "https://example.com/a.png", "series:attack on titan", 2013, "TV",
-                 4_400_000),
+                 4_400_000, alt="Shingeki no Kyojin"),
     "frieren": Anime("mal:52991", "Frieren", "https://example.com/f.png", "mal:52991", 2023, "TV", 1_200_000),
     "pirates": Anime("mal:5", "Space Pirates", "https://example.com/p.png", "mal:5", 2004, "TV", 150_000),
     "remote": Anime("al:999", "Somewhere Only AniList Knows", "https://example.com/r.png", "al:999"),
@@ -62,7 +62,8 @@ NINJA = Category("Anime with ninja", "theme", ((("tag", "ninja"),),), ("ninja",)
 ELVES = Category("Anime with elves", "theme", ((("tag", "elf"),),), ("elf",))
 MOVIES = Category("Anime movies", "data", ((("type", "movie"),),), ("movie",))
 LOW = Category("Anime rated under 6.5 on MAL", "data", ((("score", "6.5-"),),))
-EARLY = Category("Anime from 2000 to 2004", "year", ((("years", "2000-2004"),),))
+EARLY = Category("Anime first aired/released in 2000–2004", "year", ((("years", "2000-2004"),),))
+LETTER_S = Category("Anime titles starting with S", "letter", ((("letter", "s"),),))
 STUDIO = Category("Anime animated by Madhouse", "studio", ((("studio", "madhouse"),),))
 ARTIST = Category("Anime with a theme song by Hiroshi Kitadani", "artist", ((("artist", "hiroshi kitadani"),),))
 OFFERED = [PIRATES, NINJA, ELVES, MOVIES, LOW, EARLY, STUDIO, ARTIST]
@@ -122,8 +123,8 @@ def name(game, anime, now):
 def test_the_category_list_reads_and_every_section_has_its_kind():
     found = categories.load_categories()
     texts = {category.text for category in found}
-    assert "Anime with pirates" in texts and "Anime from {season}" in texts
-    assert {category.kind for category in found} == {"theme", "data", "year"}
+    assert "Anime with pirates" in texts and "Anime that premiered in {season}" in texts
+    assert {category.kind for category in found} == {"theme", "data", "year", "letter"}
     pirates = next(category for category in found if category.text == "Anime with pirates")
     assert pirates.rule == ((("tag", "pirates"),),) and pirates.words == ("pirate", "pirates", "kaizoku")
     assert all(category.rule for category in found)
@@ -136,6 +137,8 @@ def test_a_line_that_cannot_be_read_says_where():
         categories.parse("[Tags]\nAnime with robots | robots")
     with pytest.raises(ValueError, match="isn't a value"):
         categories.parse("Long anime | episodes: lots")
+    with pytest.raises(ValueError, match="isn't a value"):
+        categories.parse("Anime starting with AB | letter: ab")
     with pytest.raises(ValueError, match="needs a rule"):
         categories.parse("Anime with robots")
 
@@ -156,7 +159,7 @@ def test_dates_fill_in():
         ("Anime from 2026", ((("years", "2026-2026"),),)),
         ("Anime from 2025", ((("years", "2025-2025"),),)),
         ("Anime from Fall 2026", ((("season", "fall 2026"),),))]
-    assert all(category.hide for category in dated)      # the search hides the year for these
+    assert all(category.hide and category.per_entry for category in dated)
 
 
 def test_any_season_of_a_show_counts_and_tags_count_at_any_rank():
@@ -175,7 +178,43 @@ def test_types_and_low_scores_check_the_very_anime_named():
     assert index.fits(MOVIES, ANIME["opfilm"]) and index.fits(MOVIES, ANIME["op"]) is False
     assert index.fits(MOVIES, ANIME["remote_op"]) is None
     assert index.fits(LOW, ANIME["pirates"]) and index.fits(LOW, ANIME["naruto"]) is False
-    assert index.fits(EARLY, ANIME["shippuden"])          # Naruto aired in 2002
+
+
+def test_release_ranges_require_the_selected_animes_first_release():
+    index = make_index()
+    recent = Category("Anime first aired/released in 2010–2014", "year", ((("years", "2010-2014"),),))
+    winter = Category("Anime that premiered in Winter 2007", "year", ((("season", "winter 2007"),),))
+    assert EARLY.per_entry and EARLY.hide
+    assert index.fits(EARLY, ANIME["naruto"]) and not index.fits(EARLY, ANIME["shippuden"])
+    assert index.fits(recent, ANIME["opfilm"]) and not index.fits(recent, ANIME["op"])
+    assert index.fits(winter, ANIME["shippuden"]) and not index.fits(winter, ANIME["naruto"])
+    assert index.fits(recent, ANIME["remote_op"]) is None
+
+
+def test_release_year_uses_the_actual_premiere_when_the_anime_season_has_a_different_year():
+    anime = Anime("mal:40028", "Attack on Titan: Final Season", "cover", "series:attack on titan", 2021, "TV")
+    index = Index([entry_of(anime, {"season": "Winter 2021", "aired": "Dec 7, 2020 to Mar 29, 2021"})])
+    year_2020 = Category("First aired in 2020", "year", ((("years", "2020-2020"),),))
+    year_2021 = Category("First aired in 2021", "year", ((("years", "2021-2021"),),))
+    assert index.fits(year_2020, anime) and not index.fits(year_2021, anime)
+    unknown = Anime("al:1", "Unknown date", "cover", "al:1")
+    index = Index([entry_of(unknown, {})])
+    assert index.fits(year_2020, unknown) is None and not index.checkable(year_2020, unknown)
+
+
+def test_title_letter_uses_either_title_of_the_selected_anime():
+    index = make_index()
+    assert LETTER_S.per_entry and LETTER_S.specific_search
+    assert index.fits(LETTER_S, ANIME["aot"])  # Shingeki no Kyojin
+    assert LETTER_S.answer_title(ANIME["aot"]) == "Shingeki no Kyojin"
+    assert PIRATES.answer_title(ANIME["aot"]) == "Attack on Titan"
+    assert index.fits(LETTER_S, ANIME["pirates"])
+    assert not index.fits(LETTER_S, ANIME["op"])
+    # A franchise's differently titled sequel cannot make the original series a valid letter answer.
+    movie = Anime("mal:1", "The Last: Naruto the Movie", "cover", ANIME["naruto"].franchise, 2014, "Movie")
+    index = Index([*index.entries.values(), entry_of(movie, {})])
+    letter_t = Category("Anime titles starting with T", "letter", ((("letter", "t"),),))
+    assert index.fits(letter_t, movie) and not index.fits(letter_t, ANIME["naruto"])
 
 
 def test_offering_counts_well_known_shows_that_clearly_fit_and_the_examples_skip_named_ones():
@@ -201,6 +240,18 @@ def test_build_pool_keeps_categories_enough_well_known_anime_fit(monkeypatch):
     monkeypatch.setattr(Index, "generated", lambda self, minimum=0: [])
     pool = categories.build_pool(datetime.date(2026, 12, 12), index=make_index())
     assert [(category.text, category.known) for category in pool.categories] == [("Anime with pirates", 2)]
+
+
+def test_title_letters_need_more_familiar_franchises_to_be_offered(monkeypatch):
+    monkeypatch.setattr(categories, "load_categories", lambda: [PIRATES, LETTER_S])
+    monkeypatch.setattr(categories, "OFFER_MINIMUM", 2)
+    monkeypatch.setattr(categories, "LETTER_MINIMUM", 3)
+    monkeypatch.setattr(Index, "generated", lambda self, minimum=0: [])
+    index = make_index()
+    assert index.known(LETTER_S) == 2
+    assert [category.text for category in categories.build_pool(index=index).categories] == [PIRATES.text]
+    monkeypatch.setattr(categories, "LETTER_MINIMUM", 2)
+    assert [category.text for category in categories.build_pool(index=index).categories] == [PIRATES.text, LETTER_S.text]
 
 
 def test_offers_are_of_different_kinds_and_one_is_always_a_tag_or_genre():
@@ -442,16 +493,25 @@ def test_the_old_rule_closest_without_going_over_is_a_setting():
     assert bet_value("07") == 7 and bet_value("x") is None and bet_value("100") is None and bet_value(3) is None
 
 
-def test_a_count_past_every_bet_ends_the_turn_as_nothing_more_could_change():
+def test_a_count_past_every_bet_ends_the_turn_as_nothing_more_could_change(monkeypatch):
     game, _ = make_game()
     pick(game)
     bet_all(game, [1, 2, 1], now=2)
     name(game, "op", 5)
     assert name(game, "lagoon", 6) and game.phase == "run"     # level with the highest bet: an exact one still counts
     assert name(game, "pirates", 7)
-    assert game.phase == "result" and game.ending == "beat" and len(game.answers) == 3 and game.mistake is None
+    assert game.phase == "success" and game.ending == "beat" and len(game.answers) == 3 and game.mistake is None
     assert game.results == {"seat2": 2, "seat0": 5}           # the highest bet is closest; the namer beat all of them
-    assert game.view(8)["ending"] == "beat"
+    view = game.view(8)
+    assert view["ending"] == "beat" and view["count"] == 3 and not view["can_name"]
+    assert all(bettor["bet"] is None for bettor in view["bettors"])
+    stage, _frames, labels = make_stage(monkeypatch)
+    stage.render(view, 8, game.revision)
+    assert labels[stage.INFO] == "PLAYER 0 BEAT EVERY BET!"
+    assert stage.frame_sound == ("tada", 0)
+    game.advance(game.deadline)
+    assert game.phase == "result" and game.view(game.clock_start)["ending"] == "beat"
+    assert game.rounds == 1 and game.results == {"seat2": 2, "seat0": 5}
 
 
 def test_a_round_nobody_bets_in_is_skipped():
@@ -565,6 +625,28 @@ def test_the_session_searches_for_the_namer_only_and_marks_what_cannot_count(mon
     assert session.typing == (game.turn, 0, "one", ["One Piece", "Somewhere Only AniList Knows", "One Piece Film: Z"])
     name(game, "opfilm", 4)
     assert [r["named"] for r in session._search("seat0", "one")] == [True, False, True]
+
+
+def test_letter_prompts_use_restricted_search_without_filtering_answers_by_letter(monkeypatch):
+    from _app_scripts.queue_round import majority_search, safe_bet
+
+    found = [ANIME["op"], ANIME["aot"]]
+    monkeypatch.setattr(majority_search.CATALOG, "search_specific", lambda query: found if query == "specific" else [])
+    monkeypatch.setattr(majority_search.CATALOG, "search", lambda *_args, **_kwargs: pytest.fail("broad search in a letter prompt"))
+    session = object.__new__(safe_bet.Session)
+    game, _ = make_game()
+    session.game, session.typing = game, None
+    pick(game, LETTER_S)
+    bet_all(game, [1, 1, 1], now=2)
+    assert game.view(4, game.namer)["category"]["specific_search"]
+    assert session._search(game.namer, "s") == []
+    results = session._search(game.namer, "specific")
+    assert [result["id"] for result in results] == [anime.id for anime in found]
+    assert all(not result["unknown"] for result in results)
+    assert name(game, "aot", 5) and game.phase == "run"
+    assert game.view(5)["answers"][0]["title"] == "Shingeki no Kyojin"
+    assert name(game, "op", 6) and game.ending == "mistake"
+    assert game.turn_record()["named"] == ["Shingeki no Kyojin"]
 
 
 def test_scoreboard_marks_badge_and_turn_record():

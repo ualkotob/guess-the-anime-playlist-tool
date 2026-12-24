@@ -454,6 +454,12 @@ HTML = r"""
         if (String(value) !== input.value) input.value = value;
         change(value);
       };
+      input.onkeydown = event => {
+        if (event.key === 'Enter' && !event.isComposing) {
+          event.preventDefault();
+          if (!event.repeat) input.blur();
+        }
+      };
     }
     const label = document.createElement('span');
     label.textContent = field.label;
@@ -600,12 +606,14 @@ HTML = r"""
     input.setAttribute('aria-autocomplete', 'list');
     input.setAttribute('aria-controls', list.id);
     input.setAttribute('aria-expanded', 'false');
-    input.title = 'Use the arrow keys to highlight a result, then Enter to select it.';
+    input.setAttribute('enterkeyhint', 'send');
+    input.title = 'Enter submits the highlighted result. Use the arrow keys to choose another.';
 
-    function mark() {
+    function mark(preferFirst = true) {
       const buttons = [...list.querySelectorAll('button')];
-      const active = buttons.find(button => !button.disabled && button.dataset.resultId === selected);
-      if (!active) selected = null;
+      const active = buttons.find(button => !button.disabled && button.dataset.resultId === selected)
+        || (preferFirst ? buttons.find(button => !button.disabled) : null);
+      selected = active?.dataset.resultId ?? null;
       buttons.forEach((button, index) => {
         button.id = list.id + '-' + index;
         button.setAttribute('role', 'option');
@@ -632,7 +640,7 @@ HTML = r"""
       render();
     }
 
-    function run() {
+    function run(submit = false) {
       clearTimeout(timer);
       const query = input.value.trim();
       if (!allowed() || !socket.connected || view?.mode !== mode || query.length < minimum) {
@@ -641,9 +649,13 @@ HTML = r"""
         render();
         return;
       }
-      if (request?.query === query) return;
+      const intent = submit ? { turn: view.turn, phase: view.phase } : null;
+      if (request?.query === query) {
+        if (intent) request.submit = intent;
+        return;
+      }
       invalidate();
-      request = { id: ++searchNumber, game: view.game, query };
+      request = { id: ++searchNumber, game: view.game, query, submit: intent };
       pending = true;
       render();
       socket.emit('party_search', { game: request.game, q: query, id: request.id });
@@ -663,17 +675,19 @@ HTML = r"""
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         if (!buttons.length) return;
         event.preventDefault();
-        const next = Math.max(-1, Math.min(buttons.length - 1, index + (event.key === 'ArrowDown' ? 1 : -1)));
+        const next = Math.max(0, Math.min(buttons.length - 1, index + (event.key === 'ArrowDown' ? 1 : -1)));
         selected = buttons[next]?.dataset.resultId ?? null;
         mark();
         buttons[next]?.scrollIntoView({ block: 'nearest' });
       } else if (event.key === 'Enter') {
         event.preventDefault();
-        if (index >= 0 && resultsFor === input.value.trim()) buttons[index].click();
-        else run();
-      } else if (event.key === 'Escape' && selected !== null) {
+        if (event.repeat || !input.value.trim()) return;
+        if (resultsFor === input.value.trim()) (buttons[index] || buttons[0])?.click();
+        else run(true);
+      } else if (event.key === 'Escape') {
+        if (request) request.submit = null;
         selected = null;
-        mark();
+        mark(false);
       }
     });
     socket.on('party_search_results', data => {
@@ -682,8 +696,12 @@ HTML = r"""
       results = Array.isArray(data.results) ? data.results : [];
       resultsFor = data.q;
       pending = false;
+      const intent = request.submit;
       request = null;
       render();
+      if (intent && view.turn === intent.turn && view.phase === intent.phase) {
+        list.querySelector('button:not(:disabled)[data-search-active="true"]')?.click();
+      }
     });
     socket.on('disconnect', () => {
       invalidate();

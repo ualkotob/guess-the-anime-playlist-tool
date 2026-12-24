@@ -651,9 +651,22 @@ def create_first_row_buttons():
             search_ops.search_bar_entry.configure(fg="gray50")
 
     _search_debounce = [None]
+    shown_query = [None]
+
+    def run_search(submit=False):
+        _search_debounce[0] = None
+        query = search_ops.search_term
+        add = state.metadata.playlist.get("infinite", False)
+
+        def displayed(results):
+            shown_query[0] = query
+            if submit and results and search_ops.search_bar_entry.get() == query:
+                (search_ops.add_search_playlist if add else search_ops.set_search_queue)(1)
+
+        search_ops.search(update=True, ask=False, add=add, on_display=displayed)
 
     def on_search_key_release(event=None):
-        if event and event.keysym in ("Escape", "Return", "Tab"):
+        if event and event.keysym in ("Escape", "Return", "KP_Enter", "Tab"):
             return
         current_text = search_ops.search_bar_entry.get()
         if current_text == search_ops.SEARCH_BAR_PLACEHOLDER:
@@ -661,19 +674,41 @@ def create_first_row_buttons():
         if search_ops.search_term == current_text:
             return
         search_ops.search_term = current_text
+        shown_query[0] = None
+        if _search_debounce[0]:
+            state.widgets.root.after_cancel(_search_debounce[0])
+            _search_debounce[0] = None
         if not current_text:
             if state.lists.list_loaded in ["search", "search_add"]:
                 lists._close_list(state.widgets.right_column, keep_focus=True)
             return
         # Debounce: cancel any pending search and schedule a new one
-        if _search_debounce[0]:
-            state.widgets.root.after_cancel(_search_debounce[0])
-        _search_debounce[0] = state.widgets.root.after(200, lambda: search_ops.search(update=True, ask=False, add=state.metadata.playlist.get("infinite", False)))
+        _search_debounce[0] = state.widgets.root.after(200, run_search)
 
     def on_search_return(event=None):
-        lists.list_select()
+        query = search_ops.search_bar_entry.get()
+        if not query.strip() or query == search_ops.SEARCH_BAR_PLACEHOLDER:
+            return "break"
+        if _search_debounce[0]:
+            state.widgets.root.after_cancel(_search_debounce[0])
+            _search_debounce[0] = None
+        current_search = search_ops.search_term == query
+        search_ops.search_term = query
+        if current_search and shown_query[0] == query and state.lists.list_loaded in ("search", "search_add"):
+            if state.lists.list_index > 0:
+                lists.list_select()
+            elif search_ops.search_results:
+                action = search_ops.add_search_playlist if state.lists.list_loaded == "search_add" else search_ops.set_search_queue
+                action(1)
+        else:
+            run_search(submit=True)
+        return "break"
 
     def on_search_escape(event=None):
+        if _search_debounce[0]:
+            state.widgets.root.after_cancel(_search_debounce[0])
+            _search_debounce[0] = None
+        shown_query[0] = None
         search_ops.search_term = ""
         search_ops.search_bar_entry.delete(0, tk.END)
         search_ops.search_bar_entry.insert(0, search_ops.SEARCH_BAR_PLACEHOLDER)
@@ -687,6 +722,7 @@ def create_first_row_buttons():
     search_ops.search_bar_entry.bind("<FocusOut>", on_search_focus_out)
     search_ops.search_bar_entry.bind("<KeyRelease>", on_search_key_release)
     search_ops.search_bar_entry.bind("<Return>", on_search_return)
+    search_ops.search_bar_entry.bind("<KP_Enter>", on_search_return)
     search_ops.search_bar_entry.bind("<Escape>", on_search_escape)
     tooltip.ToolTip(search_ops.search_bar_entry,
             "Search themes by title, filename, artist, and song name.\n\n"

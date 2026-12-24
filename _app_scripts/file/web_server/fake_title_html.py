@@ -150,7 +150,7 @@ HTML = r"""
   input.addEventListener('keydown', event => {
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
-      if (!submit.disabled) form.requestSubmit();
+      if (!event.repeat && !submit.disabled) form.requestSubmit();
     }
   });
   input.addEventListener('input', () => { submit.disabled = !view?.can_write || input.value.trim().length < 2; });

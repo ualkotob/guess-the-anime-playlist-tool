@@ -1247,6 +1247,8 @@ HTML = r"""<!DOCTYPE html>
     }
     .ctrl-popup-item-dur { color: #556; font-size: 0.85em; flex-shrink: 0; }
     .ctrl-popup-item-title { flex: 1; }
+    .ctrl-popup-item-title-with-history { min-width: 0; }
+    .ctrl-popup-item-history { display: block; color: #a1a4bb; font-size: 0.85em; margin-top: 2px; }
     .ctrl-popup-item-add {
       flex-shrink: 0; background: none; border: 1px solid #334; border-radius: 4px;
       color: #557; font-size: 0.8em; padding: 1px 6px; cursor: pointer; line-height: 1.4;
@@ -2721,7 +2723,6 @@ HTML = r"""<!DOCTYPE html>
     <p style="margin-bottom:8px;color:#aaa">Enter your name to join</p>
     <p style="margin-bottom:16px;color:#666;font-size:0.85em">This will appear on the scoreboard exactly as typed.</p>
     <datalist id="player-names-list"></datalist>
-    <datalist id="anime-titles-list"></datalist>
     <input id="name-input" placeholder="Your name (no spaces)&hellip;" maxlength="30" autofocus list="player-names-list"/>
     <button id="name-btn" onclick="saveName()">Join</button>
     <div id="host-pw-toggle" onclick="_toggleHostPwField()" style="margin-top:18px;color:#888;font-size:0.8em;cursor:pointer;user-select:none">&#128274; Host</div>
@@ -2766,8 +2767,8 @@ HTML = r"""<!DOCTYPE html>
              <input id="sc-add-input" name="player_name" type="search" placeholder="Player name" autocomplete="nickname"
                inputmode="text" autocorrect="off" autocapitalize="none" spellcheck="false" readonly
                enterkeyhint="search" list="player-names-list"
-               aria-label="Player name" onfocus="this.removeAttribute('readonly');" onkeydown="if(event.key==='Enter')_scAddPlayer()">
-          <button id="sc-add-btn" onclick="_scAddPlayer()">+ Add</button>
+               aria-label="Player name" onfocus="this.removeAttribute('readonly');">
+          <button id="sc-add-btn" type="submit">+ Add</button>
         </form>
       </div>
     </div>
@@ -2808,7 +2809,13 @@ HTML = r"""<!DOCTYPE html>
         <div id="q-info"></div>
       </div>
       <div id="choices-area"></div>
-      <input id="free-input" placeholder="Your Answer&hellip;" autocomplete="off" style="display:none"/>      <div id="free-error" style="display:none; color:#f66; font-size:0.85em; margin-bottom:8px;"></div>      <button id="submit-btn" onclick="submitAnswer()">Submit</button>
+      <input id="free-input" placeholder="Your Answer&hellip;" autocomplete="off" enterkeyhint="send" style="display:none"/>
+      <div id="anime-ac-wrap" class="ac-wrap" style="display:none">
+        <input id="anime-ac-input" class="ac-input" placeholder="Your answer…" autocomplete="off" enterkeyhint="send"/>
+        <div id="anime-ac-drop" class="ac-drop"></div>
+      </div>
+      <div id="free-error" style="display:none; color:#f66; font-size:0.85em; margin-bottom:8px;"></div>
+      <button id="submit-btn" onclick="submitAnswer()">Submit</button>
       <div id="player-skip-area">
         <button class="player-skip-choice confirm" onclick="_playerRequestSkip()">Skip to end?</button>
         <button class="player-skip-choice decline" onclick="_playerDeclineSkip()">&#x274C;</button>
@@ -2983,7 +2990,8 @@ HTML = r"""<!DOCTYPE html>
         <div id="cp-custom-body" style="display:none">
           <div class="cp-custom-row">
             <input type="color" id="colorpick-colorinput" value="#ff6600" oninput="_colorpickColorInputChange()"/>
-            <input type="text" id="colorpick-hexinput" class="cp-hex-input" maxlength="7" placeholder="#rrggbb" oninput="_colorpickHexInputChange()"/>
+            <input type="text" id="colorpick-hexinput" class="cp-hex-input" maxlength="7" placeholder="#rrggbb" oninput="_colorpickHexInputChange()"
+                   onkeydown="if(submitEnter(event) &amp;&amp; /^#?[0-9a-fA-F]{6}$/.test(this.value.trim())) _colorpickBack()"/>
           </div>
         </div>
       </div>
@@ -3123,7 +3131,7 @@ HTML = r"""<!DOCTYPE html>
       </label>
       <div id="ctrl-list-popup-search-row">
         <input type="text" id="ctrl-list-popup-search-input" placeholder="Search themes..."
-               onkeydown="if(event.key==='Enter')_ctrlListPopupDoSearch()"
+               onkeydown="if(submitEnter(event))_ctrlListPopupDoSearch()"
                oninput="_ctrlListPopupSearchDebounce()">
         <button id="ctrl-list-popup-search-submit" onclick="_ctrlListPopupDoSearch()">&#x1F50D;</button>
       </div>
@@ -3145,7 +3153,8 @@ HTML = r"""<!DOCTYPE html>
           <div class="ctrl-filter-section-content">
             <div class="ctrl-filter-field wide">
               <label for="ctrl-filter-keywords">Title or filename keywords (comma separated)</label>
-              <input id="ctrl-filter-keywords" class="ctrl-filter-input" data-filter-key="keywords" type="text" oninput="_ctrlFilterScalarChanged(this)">
+              <input id="ctrl-filter-keywords" class="ctrl-filter-input" data-filter-key="keywords" type="text" oninput="_ctrlFilterScalarChanged(this)"
+                     onkeydown="if(submitEnter(event))document.getElementById('ctrl-filter-apply-btn').click()">
             </div>
             <div class="ctrl-filter-field">
               <label for="ctrl-filter-theme-type">Theme type</label>
@@ -3581,11 +3590,6 @@ HTML = r"""<!DOCTYPE html>
     </div>
   </div>
 
-  <div id="anime-ac-wrap" class="ac-wrap" style="display:none">
-    <input id="anime-ac-input" class="ac-input" placeholder="Your answer…" autocomplete="off"/>
-    <div id="anime-ac-drop" class="ac-drop"></div>
-  </div>
-
   <script>
     (function() {
       function _scaleUI() {
@@ -3782,12 +3786,17 @@ HTML = r"""<!DOCTYPE html>
       document.getElementById('name-screen').style.display = 'block';
       document.getElementById('name-input').value = playerName;
     }
+    function submitEnter(event) {
+      if (event.key !== 'Enter' || event.isComposing) return false;
+      event.preventDefault();
+      return !event.repeat;
+    }
     document.getElementById('name-input').addEventListener('keydown', e => {
       if (e.key === ' ') e.preventDefault();
-      if (e.key === 'Enter') saveName();
+      if (submitEnter(e)) saveName();
     });
     document.getElementById('host-pw-input').addEventListener('keydown', e => {
-      if (e.key === 'Enter') saveName();
+      if (submitEnter(e)) saveName();
     });
     socket.on('host_denied', () => {
       console.warn('[GTA] host_denied');
@@ -4157,11 +4166,12 @@ HTML = r"""<!DOCTYPE html>
         display.value = String(value);
       });
       display.addEventListener('keydown', e => {
+        if (e.isComposing) return;
         // Allow: digits, minus, backspace, delete, arrow keys, tab, enter
         if (!/^[0-9]$/.test(e.key) && !['Backspace','Delete','ArrowLeft','ArrowRight','Tab','Enter','-'].includes(e.key)) {
           e.preventDefault();
         }
-        if (e.key === 'Enter') display.blur();
+        if (submitEnter(e)) { display.blur(); submitAnswer(); }
       });
       display.addEventListener('blur', () => {
         const parsed = parseInt(display.value.replace(/[^0-9-]/g, ''), 10);
@@ -4320,10 +4330,11 @@ HTML = r"""<!DOCTYPE html>
       });
       display.addEventListener('focus', () => { display.value = String(rank); });
       display.addEventListener('keydown', e => {
+        if (e.isComposing) return;
         if (!/^[0-9]$/.test(e.key) &&
             !['Backspace','Delete','ArrowLeft','ArrowRight','Tab','Enter'].includes(e.key))
           e.preventDefault();
-        if (e.key === 'Enter') display.blur();
+        if (submitEnter(e)) { display.blur(); submitAnswer(); }
       });
       display.addEventListener('blur', () => {
         const parsed = parseInt(display.value, 10);
@@ -4657,7 +4668,9 @@ HTML = r"""<!DOCTYPE html>
       drop.style.display = 'block';
     }
     function _acHide() {
-      _acDrop().style.display = 'none';
+      const drop = _acDrop();
+      drop.style.display = 'none';
+      drop.replaceChildren();
       _acActiveIdx = -1;
     }
     function _acPick(value) {
@@ -4684,26 +4697,25 @@ HTML = r"""<!DOCTYPE html>
       inp.value = savedAnswer || '';
       inp.oninput = () => {
         const q = inp.value;
+        _emitSelect(q.trim(), true);
         if (!_cachedTitles || q.length < 2) { _acHide(); return; }
         const matches = _cachedTitles.filter(t => t.toLowerCase().includes(q.toLowerCase())).slice(0, 50);
         _acShow(matches, q);
-        _emitSelect(inp.value.trim(), true);
       };
       inp.onkeydown = e => {
+        if (e.isComposing) return;
         if (e.key === 'ArrowDown') { e.preventDefault(); _acMoveCursor(1); }
         else if (e.key === 'ArrowUp') { e.preventDefault(); _acMoveCursor(-1); }
-        else if (e.key === 'Enter') {
+        else if (submitEnter(e)) {
           const items = _acDrop().querySelectorAll('.ac-item');
           if (_acActiveIdx >= 0 && items[_acActiveIdx]) {
-            e.preventDefault();
             _acPick(items[_acActiveIdx].textContent);
-          } else {
-            _acHide();
-            submitAnswer();
           }
+          _acHide();
+          submitAnswer();
         } else if (e.key === 'Escape') { _acHide(); }
       };
-      inp.onblur = () => setTimeout(_acHide, 150);
+      inp.onblur = () => setTimeout(() => { if (document.activeElement !== inp) _acHide(); }, 150);
       inp.focus();
     }
     function _teardownAnimeAc() {
@@ -4726,6 +4738,7 @@ HTML = r"""<!DOCTYPE html>
       document.getElementById('free-input').disabled = true;
       const acInp = document.getElementById('anime-ac-input');
       if (acInp) { acInp.disabled = true; }
+      _acHide();
       document.getElementById('choices-area').style.pointerEvents = 'none';
       document.getElementById('choices-area').style.opacity = '0.5';
       if (_toggleBtnRef) { _toggleBtnRef.disabled = true; _toggleBtnRef.style.opacity = '0.35'; }
@@ -4879,22 +4892,21 @@ HTML = r"""<!DOCTYPE html>
         /* ── Free text (with optional anime autocomplete) ── */
         freeInput.oninput = null;
         clearTimeout(_selectDebounceTimer);
-        freeInput.style.display = 'block';
-        freeInput.value = _savedAnswer || '';
-        freeInput.oninput = () => _emitSelect(freeInput.value.trim(), true);
         if (data.autocomplete === 'anime') {
+          _setupAnimeAc(_savedAnswer);
+          const question = _currentQid;
           _loadAnimeTitles(() => {
-            const dl = document.getElementById('anime-titles-list');
-            dl.innerHTML = '';
-            (_cachedTitles || []).forEach(t => {
-              const opt = document.createElement('option'); opt.value = t; dl.appendChild(opt);
-            });
-            freeInput.setAttribute('list', 'anime-titles-list');
+            const input = _acInput();
+            if (_currentQid === question && document.activeElement === input && !input.disabled && input.value) {
+              input.oninput?.();
+            }
           });
         } else {
-          freeInput.removeAttribute('list');
+          freeInput.style.display = 'block';
+          freeInput.value = _savedAnswer || '';
+          freeInput.oninput = () => _emitSelect(freeInput.value.trim(), true);
+          freeInput.focus();
         }
-        freeInput.focus();
       }
 
       if (data.buzzer_only) {
@@ -4902,6 +4914,7 @@ HTML = r"""<!DOCTYPE html>
         if (choicesAreaOnly) { choicesAreaOnly.innerHTML = ''; choicesAreaOnly.style.display = 'none'; }
         const freeOnly = document.getElementById('free-input');
         if (freeOnly) freeOnly.style.display = 'none';
+        _teardownAnimeAc();
         const submitOnly = document.getElementById('submit-btn');
         if (submitOnly) submitOnly.style.display = 'none';
         document.getElementById('sent-msg').style.display = 'none';
@@ -5077,6 +5090,7 @@ HTML = r"""<!DOCTYPE html>
       const qCard = document.getElementById('q-card'); if (qCard) qCard.style.display = 'none';
       const choicesArea = document.getElementById('choices-area'); if (choicesArea) { choicesArea.innerHTML = ''; choicesArea.style.display = 'none'; }
       const freeInput = document.getElementById('free-input'); if (freeInput) freeInput.style.display = 'none';
+      _teardownAnimeAc();
       const submitBtn = document.getElementById('submit-btn'); if (submitBtn) submitBtn.style.display = 'none';
       const skipAreaClear = document.getElementById('player-skip-area'); if (skipAreaClear) skipAreaClear.style.display = 'none';
       _applyRules((data && data.rules_header) || '', (data && data.rules_body) || '');
@@ -5679,7 +5693,7 @@ HTML = r"""<!DOCTYPE html>
       };
       document.getElementById('kick-rename-confirm').onclick = _doKickRename;
       document.getElementById('kick-rename-input').onkeydown = e => {
-        if (e.key === 'Enter') { e.preventDefault(); _doKickRename(); }
+        if (submitEnter(e)) _doKickRename();
         if (e.key === 'Escape') { document.getElementById('kick-rename-row').style.display = 'none'; }
       };
       document.getElementById('kick-btn-name').onclick   = () => { _kickCancel(); socket.emit('name_ban',      { name }); };
@@ -6077,7 +6091,7 @@ HTML = r"""<!DOCTYPE html>
       const replyInput = document.getElementById('hm-reply-input');
       if (replyInput) {
         replyInput.addEventListener('keydown', e => {
-          if (e.key === 'Enter') _sendThreadMessage();
+          if (submitEnter(e)) _sendThreadMessage();
         });
       }
       document.getElementById('emoji-picker-overlay').addEventListener('click', e => {
@@ -6609,6 +6623,7 @@ HTML = r"""<!DOCTYPE html>
     }
 
     function submitAnswer() {
+      if (document.getElementById('submit-btn').disabled) return;
       let answer = null;
 
       if (drumHandle) {
@@ -6681,6 +6696,7 @@ HTML = r"""<!DOCTYPE html>
         }
       }
 
+      clearTimeout(_selectDebounceTimer);
       socket.emit('submit_answer', { name: playerName, answer: answer });
        _myLastAnswer = answer;
       if (drumHandle && drumHandle.setMyYear)   drumHandle.setMyYear(parseInt(answer, 10));
@@ -6705,7 +6721,7 @@ HTML = r"""<!DOCTYPE html>
     }
 
     document.getElementById('free-input').addEventListener('keydown', e => {
-      if (e.key === 'Enter') submitAnswer();
+      if (submitEnter(e)) submitAnswer();
     });
 
     socket.on('auto_submitted', data => {
@@ -7957,7 +7973,7 @@ HTML = r"""<!DOCTYPE html>
           if (!isNaN(v)) _scSetScore(p.name, v);
         }
         scoreInput.onkeydown = e => {
-          if (e.key === 'Enter') { e.preventDefault(); _commitScore(); }
+          if (submitEnter(e)) _commitScore();
           if (e.key === 'Escape') { scoreInput.style.display='none'; scoreSpan.style.display=''; }
         };
         scoreInput.onblur = _commitScore;
@@ -8000,7 +8016,7 @@ HTML = r"""<!DOCTYPE html>
           nameSpan.style.display = '';
         }
         nameInput.onkeydown = e => {
-          if (e.key === 'Enter') { e.preventDefault(); _commitName(); }
+          if (submitEnter(e)) _commitName();
           if (e.key === 'Escape') { nameInput.style.display='none'; nameSpan.style.display=''; }
         };
         nameInput.onblur = _commitName;
@@ -8163,7 +8179,7 @@ HTML = r"""<!DOCTYPE html>
               _scOptimisticPromote(p.name, v);
             }
           }
-          scoreInput.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); _commitGhostScore(); } if (e.key === 'Escape') { scoreInput.style.display='none'; scoreSpan.style.display=''; } };
+          scoreInput.onkeydown = e => { if (submitEnter(e)) _commitGhostScore(); if (e.key === 'Escape') { scoreInput.style.display='none'; scoreSpan.style.display=''; } };
           scoreInput.onblur = _commitGhostScore;
           row.appendChild(scoreSpan);
           row.appendChild(scoreInput);
@@ -8214,7 +8230,7 @@ HTML = r"""<!DOCTYPE html>
             nameSpan.style.display = '';
           }
           nameInput.onkeydown = e => {
-            if (e.key === 'Enter') { e.preventDefault(); _commitGhostName(); }
+            if (submitEnter(e)) _commitGhostName();
             if (e.key === 'Escape') { nameInput.style.display='none'; nameSpan.style.display=''; }
           };
           nameInput.onblur = _commitGhostName;
@@ -8437,7 +8453,7 @@ HTML = r"""<!DOCTYPE html>
         _scSetTeamForPlayers(names, team);
       }
       okBtn.onpointerdown = e => { e.stopPropagation(); commit(); };
-      inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); commit(); } if (e.key === 'Escape') wrap.remove(); };
+      inp.onkeydown = e => { if (submitEnter(e)) commit(); if (e.key === 'Escape') wrap.remove(); };
       setTimeout(() => {
         function h(e) { if (!wrap.contains(e.target)) { wrap.remove(); document.removeEventListener('pointerdown', h, true); } }
         document.addEventListener('pointerdown', h, true);
@@ -8533,7 +8549,7 @@ HTML = r"""<!DOCTYPE html>
         _scOptimisticPlayers = _scPlayers.map(p => Object.assign({}, p));
         // Reset to prev so _scRender sees old length vs new length → full rebuild
         _scPlayers = prevPlayers;
-        _scRender(_scLastData || { players: [...prevPlayers, { name, score: 0 }], delta_buttons: [] });
+        _scRender(_scLastData || { players: [...prevPlayers, { name, score: 0 }], delta_buttons: _scDeltaBtns.map(d => d.label).join(',') });
         // _scRender sets _scPlayers = newPlayers during full rebuild
       }
     }
@@ -8701,9 +8717,23 @@ HTML = r"""<!DOCTYPE html>
       }
     }
 
+    function _ctrlQueueItemTitle(title, history) {
+      const historyRow = history?.count
+        ? '<span class="ctrl-popup-item-history">' + _ctrlEscapeHtml(history.display) + '</span>'
+        : '';
+      return '<span class="ctrl-popup-item-title ctrl-popup-item-title-with-history">' + _ctrlEscapeHtml(title) +
+             historyRow + '</span>';
+    }
+
+    socket.on('queue_play_history_changed', () => {
+      if (_ctrlListPopupMode === 'yt') socket.emit('request_youtube_list');
+      else if (_ctrlListPopupMode === 'yt_arc') socket.emit('request_archived_youtube_list');
+      else if (_ctrlListPopupMode === 'fl') socket.emit('host_action', {action: 'get_fixed_lightning_list'});
+    });
+
     socket.on('archived_youtube_list', data => {
       _ctrlYtArcCurrentId = data.queued_id || null;
-      if (!_ctrlListPopupMode === 'yt_arc' && !_ctrlYtArcListOpen) return;
+      if (_ctrlListPopupMode !== 'yt_arc' || !_ctrlYtArcListOpen) return;
       const list = document.getElementById('ctrl-list-popup-list');
       if (!list) return;
       list.innerHTML = '';
@@ -8714,8 +8744,8 @@ HTML = r"""<!DOCTYPE html>
       data.videos.forEach(v => {
         const el = document.createElement('div');
         el.className = 'ctrl-popup-item' + (v.id === _ctrlYtArcCurrentId ? ' ctrl-yt-active' : '');
-        el.title = v.full_title;
-        el.innerHTML = '<span class="ctrl-popup-item-dur">[' + v.duration + ']</span><span class="ctrl-popup-item-title">' + _ctrlEscapeHtml(v.title) + '</span>';
+        el.title = [v.full_title, v.play_history?.last_played_text].filter(Boolean).join('\n');
+        el.innerHTML = '<span class="ctrl-popup-item-dur">[' + v.duration + ']</span>' + _ctrlQueueItemTitle(v.title, v.play_history);
         el.onclick = () => {
           socket.emit('host_action', {action: 'queue_archived_youtube', video_id: v.id});
           _ctrlListPopupClose();
@@ -8726,7 +8756,7 @@ HTML = r"""<!DOCTYPE html>
 
     socket.on('youtube_list', data => {
       _ctrlYtCurrentId = data.queued_id || null;
-      if (!_ctrlListPopupMode === 'yt' && !_ctrlYtListOpen) return;
+      if (_ctrlListPopupMode !== 'yt' || !_ctrlYtListOpen) return;
       const list = document.getElementById('ctrl-list-popup-list');
       if (!list) return;
       list.innerHTML = '';
@@ -8738,8 +8768,8 @@ HTML = r"""<!DOCTYPE html>
       data.videos.forEach(v => {
         const el = document.createElement('div');
         el.className = 'ctrl-popup-item' + (v.id === _ctrlYtCurrentId ? ' ctrl-yt-active' : '');
-        el.title = v.full_title;
-        el.innerHTML = '<span class="ctrl-popup-item-dur">[' + v.duration + ']</span><span class="ctrl-popup-item-title">' + _ctrlEscapeHtml(v.title) + '</span>';
+        el.title = [v.full_title, v.play_history?.last_played_text].filter(Boolean).join('\n');
+        el.innerHTML = '<span class="ctrl-popup-item-dur">[' + v.duration + ']</span>' + _ctrlQueueItemTitle(v.title, v.play_history);
         el.onclick = () => {
           socket.emit('host_action', {action: 'queue_youtube', video_id: v.id});
           _ctrlListPopupClose();
@@ -8879,8 +8909,8 @@ HTML = r"""<!DOCTYPE html>
       data.rounds.forEach(r => {
         const el = document.createElement('div');
         el.className = 'ctrl-popup-item' + (r.name === _ctrlFlCurrentName ? ' ctrl-yt-active' : '');
-        el.title = r.description || '';
-        el.innerHTML = '<span class="ctrl-popup-item-dur">[' + r.duration + ']</span><span class="ctrl-popup-item-title">' + _ctrlEscapeHtml(r.name) + '</span>';
+        el.title = [r.description, r.play_history?.last_played_text].filter(Boolean).join('\n');
+        el.innerHTML = '<span class="ctrl-popup-item-dur">[' + r.duration + ']</span>' + _ctrlQueueItemTitle(r.name, r.play_history);
         el.onclick = () => _openFlActionPrompt(r.index, r.name);
         list.appendChild(el);
       });
@@ -9865,7 +9895,7 @@ HTML = r"""<!DOCTYPE html>
       }, 0);
       input.onkeydown = ev => {
         if (ev.key === 'Escape') { suggestions.classList.remove('active'); input.blur(); }
-        if (ev.key === 'Enter') {
+        if (submitEnter(ev)) {
           const first = suggestions.querySelector('.ctrl-filter-suggestion');
           if (first) { ev.preventDefault(); first.click(); }
         }
@@ -10384,13 +10414,15 @@ HTML = r"""<!DOCTYPE html>
                       data.vibe_check_queued || data.vibe_check_active || data.bidding_war_queued ||
                       data.bidding_war_active || data.witness_queued || data.witness_active ||
                       data.casting_queued || data.casting_active || data.cash_out_queued || data.cash_out_active ||
-                      data.getting_warmer_queued || data.getting_warmer_active),
+                      data.getting_warmer_queued || data.getting_warmer_active ||
+                      data.ranking_queued || data.ranking_active ||
+                      data.not_this_year_queued || data.not_this_year_active),
         'lt_dice': data.light_mode === 'variety',
         'yt':      !!data.yt_queued,
         'fl':      !!data.fl_queued,
         'party': ['fake_title', 'fan_art', 'higher_lower', 'hot_takes', 'imposter', 'majority', 'plot_points',
                   'safe_bet', 'storyteller', 'timeline', 'vibe_check', 'whod_win', 'bidding_war', 'witness',
-                  'casting', 'cash_out', 'getting_warmer'].some(
+                  'casting', 'cash_out', 'getting_warmer', 'ranking', 'not_this_year'].some(
           key => data[key + '_queued'] || data[key + '_active']),
         'storyteller': !!data.storyteller_queued,
         'timeline': !!data.timeline_queued,

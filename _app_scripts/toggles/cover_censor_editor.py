@@ -208,7 +208,9 @@ class CoverCensorEditor:
         query.trace_add("write", refresh)
         results.bind("<Double-Button-1>", choose)
         results.bind("<Return>", choose)
+        results.bind("<KP_Enter>", choose)
         entry.bind("<Return>", lambda _event: (results.selection_set(0), choose()) if found else None)
+        entry.bind("<KP_Enter>", lambda _event: (results.selection_set(0), choose()) if found else None)
         entry.focus_set()
 
     # ── boxes on the canvas ───────────────────────────────────────────────
@@ -344,6 +346,7 @@ class CoverCensorEditor:
             tk.Button(row, text="❌", font=SMALL, bg=BG, fg="red", command=lambda i=index: self.delete_box(i)).pack(side="left", padx=2)
             for widget in (size_entry, where_entry):
                 widget.bind("<Return>", lambda _event, i=index, s=size, w=where: self.apply_fields(i, s, w))
+                widget.bind("<KP_Enter>", lambda _event, i=index, s=size, w=where: self.apply_fields(i, s, w))
                 widget.bind("<FocusOut>", lambda _event, i=index, s=size, w=where: self.apply_fields(i, s, w))
             row.bind("<Button-1>", lambda _event, i=index: self.select(i))
 

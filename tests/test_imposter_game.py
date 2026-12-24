@@ -131,12 +131,24 @@ def play_to_answer(game, votes, guess=None, now=10):
     for voter, suspect in votes.items():
         assert act(game, voter, now, seat=seat(game, suspect))
     game.advance(now)                     # the votes fly
-    game.advance(now)                     # "… is"
-    game.advance(now)                     # "… the Imposter!" (or not)
-    game.advance(now)                     # a caught imposter's last chance, or the answer
+    while game.phase == "verdict":
+        game.advance(now)                 # every required accusation and verdict
     if game.phase == "guess":
         if guess:
             assert act(game, game.imposter, now, card=guess)
+            assert game.phase == "guess_build"
+            for key in [None, *game.round_players]:
+                view = game.view(now, key)
+                assert view["guess"] is None and view["outcome"] is None and not view["can_guess"]
+            assert not game.view(now, game.imposter)["secret"]
+            assert not act(game, game.imposter, now, card=game.secret)
+            game.advance(game.deadline)
+            assert game.phase == "guess_reveal"
+            assert game.view(game.clock_start)["guess"] == guess
+            assert game.view(game.clock_start)["secret"] is None
+            assert game.view(game.clock_start, game.imposter)["secret"] is None
+            assert game.outcome is None
+            game.advance(game.deadline)
         else:
             game.advance(now)
     assert game.phase == "answer"
@@ -168,22 +180,111 @@ def test_caught_but_guessing_the_anime_still_wins(round_at_vote):
     votes = {key: game.imposter for key in innocents}
     play_to_answer(game, votes, guess=game.secret)
     assert game.outcome == "guessed"
-    assert game.results == {game.imposter: 2, **{key: 1 for key in innocents}}
+    assert game.results == {game.imposter: 3, **{key: 1 for key in innocents}}
 
 
-def test_a_tie_catches_nobody_and_an_unvoted_imposter_scores_most(round_at_vote):
-    game, _names, innocents = round_at_vote
+@pytest.mark.parametrize("tie_accuses", [True, False])
+def test_a_tie_involving_the_imposter_follows_the_setting(tie_accuses):
+    game, _names = make_game(5, tie_accuses_imposter=tie_accuses)
+    to_vote(game, 1)
+    innocents = [key for key in game.round_players if key != game.imposter]
     votes = {innocents[0]: game.imposter, innocents[1]: game.imposter,
              innocents[2]: innocents[3], innocents[3]: innocents[2], game.imposter: innocents[2]}
     play_to_answer(game, votes)
-    assert game.accused is None and not game.caught and game.outcome == "escaped"     # 2-2-1: tied at the top
-    assert game.results == {innocents[0]: 1, innocents[1]: 1, game.imposter: 4}
+    if tie_accuses:
+        assert game.accused == game.imposter and game.caught and game.outcome == "caught"
+        assert game.view(game.clock_start)["accused_tied"]
+        assert game.results == {innocents[0]: 3, innocents[1]: 3, innocents[2]: 2, innocents[3]: 2}
+    else:
+        assert game.accused is None and not game.caught and game.outcome == "escaped"
+        assert not game.view(game.clock_start)["accused_tied"]
+        assert game.turn_record()["accusations"] == []
+        assert game.results == {innocents[0]: 1, innocents[1]: 1, game.imposter: 4}
+
+
+def test_a_tie_between_innocents_catches_nobody_and_an_unvoted_imposter_scores_most():
+    game, _names = make_game(5)
+    to_vote(game, 1)
+    a, b, c, d = [key for key in game.round_players if key != game.imposter]
+    play_to_answer(game, {game.imposter: a, b: a, a: b, c: b, d: game.imposter})
+    assert game.accused is None and game.outcome == "escaped"
     game2, _names2 = make_game(4)
     to_vote(game2, 1)
     others = [key for key in game2.round_players if key != game2.imposter]
     play_to_answer(game2, {others[0]: others[1], others[1]: others[2], others[2]: others[1]})
     assert game2.accused == others[1] and not game2.caught and game2.outcome == "unseen"
     assert game2.results == {game2.imposter: 5}
+
+
+@pytest.mark.parametrize("imposter_position", [0, 1, 2])
+def test_tied_suspects_are_revealed_in_shuffled_order_and_stop_at_the_imposter(monkeypatch, imposter_position):
+    game, names = make_game(6)
+    to_vote(game, 1)
+    imposter = game.imposter
+    a, b, c, d, e = [key for key in game.round_players if key != imposter]
+    votes = {a: imposter, b: imposter, imposter: a, c: a, d: b, e: b}
+    order = [a, b]
+    order.insert(imposter_position, imposter)
+
+    def shuffle(suspects):
+        assert set(suspects) == set(order)
+        suspects[:] = order
+
+    monkeypatch.setattr(game.rng, "shuffle", shuffle)
+    for voter, suspect in votes.items():
+        assert act(game, voter, 2, seat=seat(game, suspect))
+    game.advance(game.deadline)
+    assert game.verdict_stage == "tokens"
+    assert game.view(game.clock_start)["accused"] is None
+    cleared = []
+    for key in order[:imposter_position + 1]:
+        game.advance(game.deadline)
+        view = game.view(game.clock_start)
+        assert view["verdict_stage"] == "accuse" and view["accused"] == names[key]
+        assert view["imposter"] is None and view["caught"] is None
+        assert view["cleared"] == cleared
+        game.advance(game.deadline)
+        if key != imposter:
+            cleared.append(names[key])
+        for viewer in (None, *game.round_players):
+            view = game.view(game.clock_start, viewer)
+            assert view["verdict_stage"] == "verdict"
+            assert view["cleared"] == cleared
+            assert view["imposter"] == (names[imposter] if key == imposter else None)
+            assert view["caught"] == (key == imposter)
+
+    game.advance(game.deadline)
+    assert game.phase == "guess" and game.accused == imposter
+    game.advance(game.deadline)
+    assert game.outcome == "caught"
+    assert game.turn_record()["accusations"] == cleared + [names[imposter]]
+
+
+def test_all_tied_innocents_are_cleared_before_the_imposter_is_revealed():
+    game, names = make_game(5)
+    to_vote(game, 1)
+    imposter = game.imposter
+    a, b, c, d = [key for key in game.round_players if key != imposter]
+    votes = {imposter: a, b: a, a: b, c: b, d: imposter}
+    for voter, suspect in votes.items():
+        assert act(game, voter, 2, seat=seat(game, suspect))
+    game.advance(game.deadline)
+    assert set(game.suspects) == {a, b}
+    for key in game.suspects:
+        game.advance(game.deadline)
+        assert game.view(game.clock_start)["accused"] == names[key]
+        game.advance(game.deadline)
+        view = game.view(game.clock_start)
+        assert view["imposter"] is None and view["caught"] is False
+        assert view["cleared"][-1] == names[key]
+    game.advance(game.deadline)
+    view = game.view(game.clock_start)
+    assert game.verdict_stage == "escape" and view["imposter"] == names[imposter]
+    assert view["cleared"] == [names[key] for key in game.suspects]
+    assert not view["can_guess"] and game.rounds == 0
+    game.advance(game.deadline)
+    assert game.outcome == "escaped" and game.results == {d: 1, imposter: 4}
+    assert game.turn_record()["accusations"] == [names[key] for key in game.suspects]
 
 
 def test_points_follow_the_settings_and_rounds_end_the_game():
@@ -296,7 +397,7 @@ def test_a_caught_imposter_is_told_on_the_tv_they_get_a_last_guess(monkeypatch):
     painted = panels_while_pumped(monkeypatch, stage, game, start, GUESS_PANEL + 1)
     shown = [lines for appear, lines in painted if appear >= 1]
     assert shown and shown[0][0] == ("chip", names[game.imposter]) and shown[0][1][0] == "gets one last guess!"
-    assert "player page" in shown[0][2][0] and "+2 PTS" in shown[0][2][0]
+    assert "player page" in shown[0][2][0] and "+3 PTS" in shown[0][2][0]
     assert labels[stage.INFO] == f"LAST GUESS: {names[game.imposter]}"
     painted.clear()
     stage.render(game.view(start + GUESS_PANEL + 2), start + GUESS_PANEL + 2, 1)
@@ -310,5 +411,14 @@ def test_the_last_guess_gets_30_seconds_and_the_old_default_moves_up():
         assert imposter.settings_config()["guess"] == 30
         imposter.load_settings({"guess": 20, "version": 2})     # picked since
         assert imposter.settings_config()["guess"] == 20
+        assert imposter.settings_config()["tie_accuses_imposter"] is True
+        imposter.load_settings({"guessed": 2, "version": 2})  # the old scoring default
+        assert imposter.settings_config()["guessed"] == 3
+        imposter.load_settings({"guessed": 4, "version": 2})  # customized scoring
+        assert imposter.settings_config()["guessed"] == 4
+        imposter.load_settings({"guessed": 2, "version": 3})  # deliberately set after the change
+        assert imposter.settings_config()["guessed"] == 2
+        imposter.load_settings({"tie_accuses_imposter": False})
+        assert imposter.settings_config()["tie_accuses_imposter"] is False
     finally:
         imposter.load_settings({})

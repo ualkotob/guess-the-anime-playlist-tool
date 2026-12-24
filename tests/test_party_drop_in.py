@@ -167,10 +167,10 @@ def test_getting_warmer_newcomers_guess_at_once_and_their_guesses_can_help():
     assert join(game, names, "early", .5)["role"] == "guesser"
     warmer.prepare(game, "frieren")
     assert not join(game, names, "preparing", 1.5)["can_guess"]
-    assert warmer.clue(game, warmer.STARTER, 2)
+    assert warmer.say(game, 2)
     assert game.view(2, "preparing")["can_guess"]
     assert join(game, names, "late", 2)["can_guess"]
     assert warmer.guess(game, "late", "onepiece", 3)
     assert warmer.clue(game, "onepiece", 4)
-    game.advance(game.deadline)
-    assert game.results == {"late": 1}
+    assert warmer.guess(game, "early", "frieren", 5)
+    assert game.results["late"] == game.settings.helper         # their guess was the one used

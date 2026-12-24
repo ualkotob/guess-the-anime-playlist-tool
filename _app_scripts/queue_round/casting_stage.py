@@ -568,7 +568,7 @@ class Stage(PartyStage):
         portrait_h = round(portrait_w / PORTRAIT)
         art = self._art(role)
         if art is not None:
-            key = ("credit", id(art), portrait_w, portrait_h)
+            key = ("credit", art.cache_key, portrait_w, portrait_h)
             portrait = self.tiles.get(key)
             if portrait is None:
                 portrait = ImageOps.fit(art.image, (portrait_w, portrait_h), Image.Resampling.LANCZOS)

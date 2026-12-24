@@ -1,9 +1,12 @@
-"""Getting Warmer on the player page: the Clue Giver's choice of anime, then their clue builder (a phrase and an anime
-that's been guessed); everyone else's latest clue, guess search and the guesses so far; and the answer (shared parts
-in party_html).
+"""Getting Warmer on the player page: the Clue Giver's choice of anime, then their clue builder; everyone else's
+latest clue, the difficulty and the title hint, guess search and the guesses so far; and the answer (shared parts in
+party_html).
 
-Guessers' pages get no covers for the guesses (a view goes out with every guess and clue). The Clue Giver's list of
-guesses only ever grows at its end and never scrolls by itself, so nothing moves under their finger."""
+The clue builder is all on one screen, as two steps side by side (on a phone too): a sentence on the left (a tag
+sentence with a blank, or a comparison phrase), and on the right what fills it (the tag card's choices, or the anime
+that have been guessed), with the clue as it builds and its button underneath. Guessers' pages get no covers for the guesses (a view goes out with every guess and
+clue). The Clue Giver's list of anime only ever grows at its end and never scrolls by itself, so nothing moves under
+their finger."""
 
 from _app_scripts.queue_round.getting_warmer_game import GUESS_GAP
 
@@ -23,9 +26,6 @@ HTML = r"""
   #getting-warmer .gw-log { order: 7 }
   #getting-warmer .gw-box h3 { display: flex; justify-content: space-between; align-items: baseline; gap: 10px }
   #getting-warmer .gw-box h3 small { color: #888; font-size: 1em; font-weight: 600; letter-spacing: 0; text-transform: none }
-  #getting-warmer .gw-tabs { display: none; gap: 6px; order: 1 }
-  #getting-warmer .gw-tabs .pp-seat-btn { flex: 1; min-width: 0 }
-  #getting-warmer .gw-tabs .pp-seat-btn[aria-pressed="true"] { border-color: #5aaaff; background: #16263a; color: #fff }
   #getting-warmer .gw-focus-header { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 10px;
     background: #1a1a1a; border: 1px solid #333; border-radius: 8px }
   #getting-warmer .gw-focus-name { flex: 1; min-width: 0; overflow-wrap: anywhere; line-height: 1.25 }
@@ -63,6 +63,15 @@ HTML = r"""
   #getting-warmer .gw-pick:hover:not(:disabled):not([aria-pressed="true"]) { background: #2a2a2a; border-color: #3a7abf }
   #getting-warmer .gw-pick:disabled { cursor: default; opacity: .55 }
   #getting-warmer .gw-pick[aria-pressed="true"] { background: #16263a; border-color: #5aaaff; color: #fff }
+  #getting-warmer .gw-pick-tag { border-style: dashed }
+  #getting-warmer .gw-hand-note { grid-column: 1 / -1; margin: 2px 0 0; color: #888; font-size: .8em; font-weight: 700;
+    letter-spacing: .04em; text-transform: uppercase }
+  #getting-warmer .gw-options { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px }
+  #getting-warmer .gw-against-note { margin: 0; color: #999; font-size: .92em }
+  #getting-warmer .gw-about { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-top: 10px }
+  #getting-warmer .gw-about .gw-tier { margin: 0 }
+  #getting-warmer .gw-hint { font-family: Consolas, monospace; font-size: 1.25em; font-weight: 800; letter-spacing: .18em;
+    overflow-wrap: anywhere }
   #getting-warmer .gw-fresh { flex: none; font-size: .85em; min-height: 36px }
   #getting-warmer .gw-against-window { max-height: min(270px, 38dvh); overflow-y: auto; overscroll-behavior: contain }
   #getting-warmer .gw-references { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px }
@@ -72,6 +81,8 @@ HTML = r"""
   #getting-warmer .gw-reference strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
     font-size: .95em; line-height: 1.2 }
   #getting-warmer .gw-reference small { display: block; margin-top: 1px; color: #999; font-size: .82em; font-weight: 600 }
+  #getting-warmer .gw-reference small:empty { display: none }
+  #getting-warmer .gw-history-toggle { display: none; flex: none; font-size: .85em; min-height: 32px }
   #getting-warmer .gw-newer { width: 100%; margin-top: 6px }
   #getting-warmer .gw-compose { border-color: #3a7abf }
   #getting-warmer .gw-sentence { margin: 0; font-size: 1.12em; font-weight: 700; line-height: 1.45; overflow-wrap: break-word }
@@ -133,18 +144,26 @@ HTML = r"""
     #getting-warmer[data-round="true"] .gw-col { display: flex; flex-direction: column; gap: 12px; min-width: 0 }
     #getting-warmer .gw-against-window { max-height: max(280px, calc(100dvh - 330px)) }
   }
-  #getting-warmer[data-compact="true"][data-giving="true"] .gw-tabs:not([hidden]) { display: flex }
-  #getting-warmer[data-compact="true"][data-giving="true"] .gw-page { display: flex; flex-direction: column; gap: 8px }
+  /* A narrow page while giving clues: the phrases and the anime side by side, the clue and its button across the
+     bottom, and the clues so far underneath, folded away. */
+  #getting-warmer[data-compact="true"][data-giving="true"] .gw-page { display: grid; gap: 8px; align-items: start;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-areas: "head head" "phrases against" "compose compose" "clues clues" }
   #getting-warmer[data-compact="true"][data-giving="true"] .gw-col { display: contents }
+  #getting-warmer[data-compact="true"][data-giving="true"] .pp-head { grid-area: head }
+  #getting-warmer[data-compact="true"][data-giving="true"] .gw-phrases { grid-area: phrases }
+  #getting-warmer[data-compact="true"][data-giving="true"] .gw-against { grid-area: against }
+  #getting-warmer[data-compact="true"][data-giving="true"] .gw-compose { grid-area: compose }
+  #getting-warmer[data-compact="true"][data-giving="true"] .gw-clues { grid-area: clues }
+  #getting-warmer[data-compact="true"][data-giving="true"] :is(.gw-hand, .gw-references) { grid-template-columns: minmax(0, 1fr) }
+  #getting-warmer[data-compact="true"][data-giving="true"] .gw-box h3 { flex-wrap: wrap }
+  #getting-warmer[data-compact="true"][data-giving="true"] .gw-history-toggle { display: inline-block }
+  #getting-warmer[data-compact="true"][data-giving="true"]:not([data-history="open"]) .gw-clues .gw-list { display: none }
   #getting-warmer[data-compact="true"][data-giving="true"]:not([data-focus="true"]) .gw-box { padding: 8px 10px }
   #getting-warmer[data-compact="true"][data-giving="true"]:not([data-focus="true"]) .gw-secret { margin-top: 8px; gap: 8px }
   #getting-warmer[data-compact="true"][data-giving="true"]:not([data-focus="true"]) .gw-secret img { width: 44px }
   #getting-warmer[data-compact="true"][data-giving="true"]:not([data-focus="true"]) .gw-hand .gw-pick { min-height: 44px; padding: 5px 8px }
   #getting-warmer[data-compact="true"][data-giving="true"]:not([data-focus="true"]) .gw-fresh { min-height: 32px }
-  #getting-warmer[data-compact="true"][data-giving="true"] :is(.gw-phrases, .gw-against, .gw-clues) { order: 2 }
-  #getting-warmer[data-compact="true"][data-giving="true"][data-list="phrases"] :is(.gw-against, .gw-clues),
-  #getting-warmer[data-compact="true"][data-giving="true"][data-list="guesses"] :is(.gw-phrases, .gw-clues),
-  #getting-warmer[data-compact="true"][data-giving="true"][data-list="clues"] :is(.gw-phrases, .gw-against) { display: none }
   html:has(#getting-warmer[data-focus="true"]:not([hidden])) { overflow: hidden }
   #getting-warmer[data-focus="true"]:not([hidden]) { position: fixed; inset: 0; z-index: 10000; width: auto; height: auto;
     max-width: none; box-sizing: border-box; margin: 0; padding: 10px; background: #131313; overflow: auto;
@@ -155,16 +174,13 @@ HTML = r"""
   #getting-warmer[data-focus="true"] .gw-col { display: flex; flex-direction: column; gap: 8px; min-height: 0; overflow: auto }
   #getting-warmer[data-focus="true"] .gw-compose { flex: none }
   #getting-warmer[data-focus="true"] .gw-against-window { max-height: min(380px, 45dvh) }
-  #getting-warmer[data-focus="true"][data-compact="true"] .gw-page { display: flex; flex-direction: column; overflow: hidden }
-  #getting-warmer[data-focus="true"][data-compact="true"] .gw-col { display: contents }
+  #getting-warmer[data-focus="true"][data-compact="true"] .gw-page { grid-template-rows: minmax(0, 1fr) auto auto;
+    grid-template-areas: "phrases against" "compose compose" "clues clues"; align-items: stretch; overflow: hidden }
   #getting-warmer[data-focus="true"][data-compact="true"] .gw-box { padding: 8px 10px }
-  #getting-warmer[data-focus="true"][data-compact="true"] :is(.gw-phrases, .gw-against, .gw-clues) { flex: 1; min-height: 0;
-    overflow-y: auto }
-  #getting-warmer[data-focus="true"][data-compact="true"] .gw-against:not([hidden]) { display: flex; flex-direction: column }
-  #getting-warmer[data-focus="true"][data-compact="true"][data-list="phrases"] .gw-against,
-  #getting-warmer[data-focus="true"][data-compact="true"][data-list="clues"] .gw-against { display: none }
+  #getting-warmer[data-focus="true"][data-compact="true"] .gw-phrases { min-height: 0; overflow-y: auto }
+  #getting-warmer[data-focus="true"][data-compact="true"] .gw-against:not([hidden]) { display: flex; flex-direction: column; min-height: 0 }
   #getting-warmer[data-focus="true"][data-compact="true"] .gw-against-window { flex: 1; min-height: 0; max-height: none }
-  #getting-warmer[data-focus="true"][data-compact="true"] .gw-tabs { flex: none }
+  #getting-warmer[data-focus="true"][data-compact="true"][data-history="open"] .gw-clues { max-height: 30dvh; overflow-y: auto }
 </style>
 <section id="getting-warmer" class="party-panel" hidden aria-label="Getting Warmer">
   <div class="gw-focus-header" hidden>
@@ -185,14 +201,10 @@ HTML = r"""
         <div class="gw-answer" hidden></div>
         <div class="gw-offers" hidden></div>
         <div class="gw-secret" hidden></div>
-      </div>
-      <div class="gw-tabs" role="group" aria-label="Clue builder" hidden>
-        <button type="button" class="pp-seat-btn" data-list="phrases" aria-pressed="true">Phrases</button>
-        <button type="button" class="pp-seat-btn" data-list="guesses" aria-pressed="false">Guesses</button>
-        <button type="button" class="pp-seat-btn" data-list="clues" aria-pressed="false">Clues</button>
+        <div class="gw-about" hidden><span class="gw-tier"></span><span class="gw-hint" aria-live="polite"></span></div>
       </div>
       <section class="gw-box gw-phrases" hidden>
-        <h3>Pick a phrase <button type="button" class="pp-seat-btn gw-fresh">New phrases</button></h3>
+        <h3>Pick a sentence <button type="button" class="pp-seat-btn gw-fresh">New sentences</button></h3>
         <div class="gw-hand"></div>
       </section>
       <section class="gw-box gw-compose" hidden>
@@ -210,11 +222,16 @@ HTML = r"""
     </div>
     <div class="gw-col">
       <section class="gw-box gw-against" hidden>
-        <h3>Pick what to compare it with</h3>
+        <h3></h3>
+        <div class="gw-options" hidden></div>
+        <p class="gw-against-note" hidden>No guesses yet. Use a sentence with a blank for now.</p>
         <div class="gw-against-window"><div class="gw-references"></div></div>
         <button type="button" class="pp-seat-btn gw-newer" hidden></button>
       </section>
-      <section class="gw-box gw-clues" hidden><h3></h3><ul class="gw-list"></ul></section>
+      <section class="gw-box gw-clues" hidden>
+        <h3><span></span> <button type="button" class="pp-seat-btn gw-history-toggle" aria-expanded="false">Show</button></h3>
+        <ul class="gw-list"></ul>
+      </section>
       <section class="gw-box gw-log" hidden><h3></h3><p class="gw-empty">No guesses yet.</p><ul class="gw-list"></ul></section>
     </div>
   </div>
@@ -232,24 +249,27 @@ HTML = r"""
   const panel = document.getElementById('getting-warmer');
   const { chip, setText } = Party;
   const $ = selector => panel.querySelector(selector);
-  const answerBox = $('.gw-answer'), offersBox = $('.gw-offers'), secretBox = $('.gw-secret');
+  const answerBox = $('.gw-answer'), offersBox = $('.gw-offers'), secretBox = $('.gw-secret'), aboutBox = $('.gw-about');
   const phrasesBox = $('.gw-phrases'), hand = $('.gw-hand'), freshButton = $('.gw-fresh');
   const againstBox = $('.gw-against'), againstWindow = $('.gw-against-window'), references = $('.gw-references');
+  const optionsBox = $('.gw-options'), againstNote = $('.gw-against-note');
   const newerButton = $('.gw-newer');
   const composeBox = $('.gw-compose'), sentence = composeBox.querySelector('.gw-sentence'), submit = $('.gw-submit');
   const latestBox = $('.gw-latest'), latestRow = $('.gw-latest-row');
   const guessBox = $('.gw-guess'), search = $('.gw-input'), feedback = $('.gw-feedback');
   const resultsBox = $('.gw-results'), searchHint = $('.gw-search-hint');
   const cluesBox = $('.gw-clues'), logBox = $('.gw-log');
-  const tabs = $('.gw-tabs'), focusHeader = $('.gw-focus-header'), focusOpen = $('.gw-focus-open');
+  const focusHeader = $('.gw-focus-header'), focusOpen = $('.gw-focus-open'), historyToggle = $('.gw-history-toggle');
   const focusExit = $('.gw-focus-exit'), focusTimer = $('.gw-focus-timer');
   let view = null;
   let viewAt = 0;             // when the view came in, for the wait for new phrases
   let turnKey = '';
-  let phrase = null;          // the Clue Giver's choices: a phrase they hold, and the id of something that's up
+  let phrase = null;          // the Clue Giver's choices: a comparison phrase they hold and a guess that's up...
   let against = null;
+  let tagCard = null;         // ...or a tag card and one of its tags
+  let option = null;
   let seen = 0;               // how many guesses the Clue Giver's list has shown them the end of
-  let activeList = 'phrases';
+  let historyOpen = false;     // the Clue Giver's clues so far, on a narrow page
   let focusPreference = null;
   try {
     const saved = localStorage.getItem('gw_clue_focus');
@@ -274,10 +294,12 @@ HTML = r"""
     return true;
   }
   function tier(card) {
-    const badge = make('span', { className: 'gw-tier', textContent: card.difficulty + ' · ' + pointsText(card.points) });
+    const badge = make('span', { className: 'gw-tier', textContent: card.difficulty + (card.bonus ? ' · +' + card.bonus + ' bonus' : '') });
     badge.dataset.tier = card.difficulty;
     return badge;
   }
+  // A clue as words: what comes before, the highlighted part (a title, or a tag's words), what comes after, its stop.
+  const clueParts = (clue, mark) => [clue.text + ' ', mark(clue.title), clue.after ? ' ' + clue.after : '', clue.end];
 
   // ── the Clue Giver: an anime to choose ──
   function renderOffers() {
@@ -293,6 +315,16 @@ HTML = r"""
       return make('div', { className: 'gw-offer' }, button, Party.zoomButton(card));
     }));
   }
+  // Everyone but the Clue Giver: how hard the secret is, and the title hint once it's up.
+  function renderAbout() {
+    const showing = ['prepare', 'guess'].includes(view.phase) && !view.can_clue && Boolean(view.difficulty);
+    aboutBox.hidden = !showing;
+    if (!showing || !changed(aboutBox, view.difficulty, view.hint)) return;
+    const badge = aboutBox.querySelector('.gw-tier');
+    badge.dataset.tier = view.difficulty;
+    setText(badge, view.difficulty + ' anime');
+    setText(aboutBox.querySelector('.gw-hint'), view.hint ? view.hint.split(' ').join('   ') : '');
+  }
   function renderSecret() {
     const card = view.target;
     secretBox.hidden = !card;
@@ -304,20 +336,12 @@ HTML = r"""
   }
 
   // ── the Clue Giver: a clue, from a phrase and an anime in either order ──
-  function renderTabs() {
-    tabs.hidden = !view?.can_clue;
-    if (tabs.hidden) return;
-    if (activeList === 'clues' && !view.clues.length) activeList = 'phrases';
-    panel.dataset.list = activeList;
-    for (const button of tabs.querySelectorAll('[data-list]')) {
-      button.setAttribute('aria-pressed', String(button.dataset.list === activeList));
-      button.disabled = button.dataset.list === 'clues' && !view.clues.length;
-    }
-    updateNewer();
+  function renderHistoryToggle() {
+    panel.dataset.history = historyOpen ? 'open' : 'closed';
+    historyToggle.setAttribute('aria-expanded', String(historyOpen));
+    setText(historyToggle, historyOpen ? 'Hide' : 'Show');
   }
-  for (const button of tabs.querySelectorAll('[data-list]')) {
-    button.onclick = () => { activeList = button.dataset.list; renderTabs(); };
-  }
+  historyToggle.onclick = () => { historyOpen = !historyOpen; renderHistoryToggle(); };
   function updateFocusClock() {
     if (panel.dataset.focus !== 'true' || panel.hidden || !view?.can_clue) return;
     const time = Party.secondsLeft();
@@ -325,7 +349,8 @@ HTML = r"""
   }
   function layout() {
     panel.dataset.compact = String(panel.clientWidth < 780);
-    renderTabs();
+    renderHistoryToggle();
+    updateNewer();
   }
   function renderFocus() {
     const giving = Boolean(view?.can_clue);
@@ -337,7 +362,7 @@ HTML = r"""
     focusHeader.hidden = !active;
     if (active && view.target) {
       setText($('.gw-focus-name strong'), view.target.title);
-      setText($('.gw-focus-name small'), view.target.difficulty + ' · ' + pointsText(view.target.points) +
+      setText($('.gw-focus-name small'), view.target.difficulty + (view.target.bonus ? ' · +' + view.target.bonus + ' bonus' : '') +
              (view.phase === 'prepare' ? ' · First clue' : ''));
       updateFocusClock();
     }
@@ -354,22 +379,30 @@ HTML = r"""
   new ResizeObserver(layout).observe(panel);
   window.addEventListener('resize', () => { if (view && !panel.hidden) renderFocus(); });
 
+  // Tag sentences first (the first clue has to be one), then the comparisons, which need a guess to compare with.
   function renderHand() {
     phrasesBox.hidden = !view.can_clue;
     if (phrasesBox.hidden) return;
     if (!view.hand.some(entry => entry.id === phrase)) phrase = null;
-    if (changed(hand, view.hand, phrase)) {
-      hand.replaceChildren(...view.hand.map(entry => {
-        const button = make('button', { type: 'button', className: 'gw-pick', textContent: entry.text + '…',
-                                        disabled: !socket.connected });
-        button.setAttribute('aria-pressed', String(entry.id === phrase));
-        button.onclick = () => {
-          phrase = entry.id;
-          if (!against || entry.used_with?.includes(against)) activeList = 'guesses';
-          renderClue();
-        };
+    const card = view.tags.find(entry => entry.id === tagCard);
+    if (!card) tagCard = null;
+    if (!card?.options.some(entry => entry.id === option)) option = null;
+    const comparing = view.references.length > 0;     // a comparison needs a guess to compare with
+    if (!comparing && phrase) phrase = null;
+    if (changed(hand, view.hand, view.tags, phrase, tagCard, comparing)) {
+      const pick = (text, pressed, onclick, extra = '', off = false) => {
+        const button = make('button', { type: 'button', className: 'gw-pick' + extra, textContent: text,
+                                         disabled: !socket.connected || off });
+        button.setAttribute('aria-pressed', String(pressed));
+        button.onclick = onclick;
         return button;
-      }));
+      };
+      hand.replaceChildren(
+        ...view.tags.map(entry => pick(entry.label, entry.id === tagCard,
+          () => { tagCard = entry.id; phrase = option = null; renderClue(); }, ' gw-pick-tag')),
+        make('p', { className: 'gw-hand-note', textContent: comparing ? 'Compare it with a guess' : 'Compare it with a guess, once there’s one' }),
+        ...view.hand.map(entry => pick(entry.text + '…', entry.id === phrase,
+          () => { phrase = entry.id; tagCard = option = null; renderClue(); }, '', !comparing)));
     }
     updateFresh();
   }
@@ -380,7 +413,7 @@ HTML = r"""
   function updateFresh() {
     if (!view?.can_clue || panel.hidden) return;
     const left = freshLeft();
-    setText(freshButton, left ? 'New phrases in ' + left + ' sec' : 'New phrases');
+    setText(freshButton, left ? 'New sentences in ' + left + ' sec' : 'New sentences');
     freshButton.disabled = !socket.connected || left > 0;
   }
   freshButton.onclick = () => { if (view?.can_clue && !freshLeft()) Party.send({ choice: 'phrases' }); };
@@ -390,6 +423,19 @@ HTML = r"""
   function renderAgainst() {
     againstBox.hidden = !view.can_clue;
     if (againstBox.hidden) return;
+    const card = view.tags.find(entry => entry.id === tagCard);
+    setText(againstBox.querySelector('h3'), card ? 'Fill the blank' : 'Compare it with');
+    optionsBox.hidden = !card;
+    againstWindow.hidden = Boolean(card);
+    againstNote.hidden = Boolean(card) || view.references.length > 0;
+    if (card && changed(optionsBox, card, option)) {
+      optionsBox.replaceChildren(...card.options.map(entry => {
+        const button = make('button', { type: 'button', className: 'gw-pick', textContent: entry.words, disabled: !socket.connected });
+        button.setAttribute('aria-pressed', String(entry.id === option));
+        button.onclick = () => { option = entry.id; renderClue(); };
+        return button;
+      }));
+    }
     if (references.dataset.round !== turnKey) {
       references.dataset.round = turnKey;
       references.replaceChildren();
@@ -404,22 +450,21 @@ HTML = r"""
         button = make('button', { type: 'button', className: 'gw-pick gw-reference' }, cover(entry),
           make('span', {}, bold(entry.title), make('small')));
         button.title = entry.title;
-        button.onclick = () => {
-          against = entry.id;
-          if (!phrase || view.hand.find(item => item.id === phrase)?.used_with?.includes(against)) activeList = 'phrases';
-          renderClue();
-        };
+        button.onclick = () => { against = entry.id; renderClue(); };
         references.append(button);
       }
-      const uses = entry.used ? ' · Used' : '';
-      setText(button.querySelector('small'), (entry.by || 'Start') + uses);
+      // Who guessed it doesn't matter here: only whether a clue has used it.
+      setText(button.querySelector('small'), entry.used ? 'Used' : '');
       button.setAttribute('aria-pressed', String(entry.id === against));
       button.disabled = !socket.connected;
     });
     updateNewer();
   }
   function updateNewer() {
-    if (againstBox.hidden || !view || !againstWindow.getClientRects().length) return;
+    if (againstBox.hidden || !view || againstWindow.hidden || !againstWindow.getClientRects().length) {
+      newerButton.hidden = true;
+      return;
+    }
     if (againstWindow.scrollHeight - againstWindow.scrollTop - againstWindow.clientHeight < 12) seen = view.references.length;
     const more = view.references.length - seen;
     newerButton.hidden = more <= 0;
@@ -432,6 +477,19 @@ HTML = r"""
   function renderCompose() {
     composeBox.hidden = !view.can_clue;
     if (composeBox.hidden) return;
+    const card = view.tags.find(entry => entry.id === tagCard);
+    if (card) {
+      const chosen = card.options.find(entry => entry.id === option);
+      const parts = chosen || card.options[0] || { stem: 'It', after: '' };
+      if (changed(sentence, card.id, option)) {
+        sentence.replaceChildren(...clueParts({ text: chosen ? chosen.stem : parts.stem, title: chosen?.words,
+          after: chosen ? chosen.after : '', end: chosen ? '.' : '' },
+          words => words ? highlight(words) : make('span', { className: 'gw-blank', textContent: 'pick one…' })));
+      }
+      setText(submit, chosen ? 'Submit clue' : 'Pick what fills the blank');
+      submit.disabled = !socket.connected || !chosen;
+      return;
+    }
     const selected = view.hand.find(entry => entry.id === phrase);
     const text = selected?.text;
     const title = view.references.find(entry => entry.id === against)?.title;
@@ -442,28 +500,31 @@ HTML = r"""
         text && title ? ending(title) : '');
     }
     const used = selected?.used_with?.includes(against);
-    setText(submit, !text ? 'Pick a phrase' : !title ? 'Pick an anime to compare it with' : used ? 'Already used together' : 'Submit clue');
+    setText(submit, !text ? 'Pick a sentence' : !view.references.length ? 'Wait for a guess to compare with'
+      : !title ? 'Pick an anime to compare it with' : used ? 'Already used together' : 'Submit clue');
     submit.disabled = !socket.connected || !text || !title || used;
   }
   submit.onclick = () => {
     if (submit.disabled || !view?.can_clue) return;
-    Party.send({ question: phrase, card: against });
-    phrase = null;              // the next clue has new phrases; the anime stays chosen, to say more about it
-    activeList = 'phrases';
+    if (tagCard) Party.send({ question: tagCard, tag: option });
+    else Party.send({ question: phrase, card: against });
+    phrase = tagCard = option = null;   // a new hand follows; the anime stays chosen, to say more about it
     renderClue();
   };
-  function renderClue() { renderHand(); renderAgainst(); renderCompose(); renderTabs(); }
+  function renderClue() { renderHand(); renderAgainst(); renderCompose(); }
 
   // ── everyone else: the latest clue, and guesses ──
   function renderLatest() {
     const clue = view.clues[view.clues.length - 1];
     latestBox.hidden = view.phase !== 'guess' || view.can_clue || !clue;
     if (latestBox.hidden || !changed(latestBox, view.turn, view.clues.length, clue)) return;
-    setText(latestBox.querySelector('h3'), 'Clue ' + view.clues.length + ' · Reference anime');
+    setText(latestBox.querySelector('h3'), 'Clue ' + view.clues.length + (clue.cover ? ' · Reference anime' : ''));
+    const text = make('p', { className: 'gw-sentence' }, ...clueParts(clue, highlight));
+    if (!clue.cover) return latestRow.replaceChildren(text);
     const image = cover(clue);
     image.alt = clue.title;
     image.onclick = () => Party.preview(clue);
-    latestRow.replaceChildren(image, make('p', { className: 'gw-sentence' }, clue.text + ' ', highlight(clue.title), clue.end));
+    latestRow.replaceChildren(image, text);
   }
 
   let lastGuess = -Infinity;
@@ -513,9 +574,9 @@ HTML = r"""
     const list = view.clues.map((clue, index) => [clue, index + 1]).slice(0, asked ? -1 : undefined).reverse();
     cluesBox.hidden = !['guess', 'result'].includes(view.phase) || !list.length;
     if (cluesBox.hidden || !changed(cluesBox, view.turn, view.phase, list.length)) return;
-    setText(cluesBox.querySelector('h3'), asked ? 'Earlier clues' : guessing ? 'Your clues' : 'The clues');
+    setText(cluesBox.querySelector('h3 span'), asked ? 'Earlier clues' : guessing ? 'Your clues (' + list.length + ')' : 'The clues');
     cluesBox.querySelector('ul').replaceChildren(...list.map(([clue, number]) =>
-      make('li', {}, make('b', { textContent: number }), make('span', {}, clue.text + ' ', bold(clue.title), clue.end))));
+      make('li', {}, make('b', { textContent: number }), make('span', {}, ...clueParts(clue, bold)))));
   }
   function renderLog() {
     logBox.hidden = view.can_clue || !['guess', 'result'].includes(view.phase);
@@ -526,7 +587,7 @@ HTML = r"""
     logBox.querySelector('ul').replaceChildren(...view.references.map(entry => {
       const li = make('li', {}, make('span', {}, bold(entry.title)));
       if (entry.used) li.append(make('small', { textContent: 'Used' }));
-      li.prepend(entry.by ? chip(entry.by) : chip('Start', 'Start', false));
+      li.prepend(entry.by ? chip(entry.by) : chip('Clue Giver', 'Clue Giver', false));
       return li;
     }).reverse());
   }
@@ -552,6 +613,7 @@ HTML = r"""
     if (!view.winner) outcome.append(bold('Nobody got it.'));
     else if (view.winner === you) outcome.append(bold('You got it!'));
     else outcome.append(chip(view.winner), ' got it' + (view.role === 'giver' ? ', thanks to your clues!' : '.'));
+    if (view.winner && view.seconds != null) outcome.append(' (' + Math.round(view.seconds) + ' sec)');
     const text = make('div', {}, name, outcome);
     const helpers = view.helpers || [];
     if (helpers.length) {
@@ -564,23 +626,27 @@ HTML = r"""
 
   function renderRules() {
     const rules = $('.gw-rules');
-    if (!changed(rules, view.scoring, view.reroll, view.fresh_seconds)) return;
+    if (!changed(rules, view.scoring, view.reroll, view.fresh_seconds, view.hints)) return;
     const item = (...parts) => make('li', {}, ...parts);
-    const [easy, medium, hard] = view.scoring.giver;
+    const scoring = view.scoring, band = scoring.band;
     rules.replaceChildren(
-      item('Each round, one player is the ', bold('Clue Giver'), '. They secretly choose one of three anime: easy, medium or hard.'),
+      item('Each round, one player is the ', bold('Clue Giver'), '. They secretly choose one of three anime: easy, medium or hard. Everyone sees which.'),
       ...(view.reroll ? [item('Once a round, the Clue Giver can ', bold('re-roll'), ' for three new anime. The old ones don’t come back.')] : []),
       item('Everyone else ', bold('guesses as often as they like'), ': search for an anime and tap it. Any season or spin-off of the right show counts.'),
-      item('The Clue Giver ', bold('prepares the first clue'), ' before the guessing clock starts. Guesses then go up as references for everyone to see.'),
-      item('The Clue Giver chooses one of up to six phrases and a reference anime. A broad comparison is offered when available, and phrases refresh after every clue.'),
-      item('General comparisons can be reused with a different anime. After ' + view.fresh_seconds + ' seconds without a clue, the Clue Giver can ask for new phrases.'),
-      item('The music and info during guessing belong to the ', bold('reference anime'), ' in the latest clue.'),
+      item('Clues are short sentences: what the anime ', bold('is or has'), ' (“It’s set in the past.”), or how it ',
+           bold('compares with a guess'), ' (“It reminds me of K-On!”). The first one comes before guessing opens.'),
+      item('The Clue Giver picks from a few sentences, new ones after each clue. From ', bold('half time'),
+           ', rarer and more telling ones can come up. After ' + view.fresh_seconds + ' seconds without a clue (or at half time), they can ask for new ones.'),
+      ...(view.hints ? [item('With ', bold('30 seconds left'), ' the title shows as blanks, and its first letter with 10 left.')] : []),
+      item('The music and info during guessing belong to the ', bold('reference anime'), ' in the latest comparison.'),
       item('The ', bold('first right guess'), ' ends the round, and the next player gives the clues.'));
     $('.gw-scoring').replaceChildren(
-      item(bold('First right guess:'), ' +' + pointsText(view.scoring.solver) + ', whatever the difficulty.'),
-      item(bold('Clue Giver, if it’s guessed:'), ' +' + easy + ' for easy, +' + medium + ' for medium, +' + hard + ' for hard.'),
-      item(bold('Most guesses used in clues:'), ' +' + pointsText(view.scoring.helper)
-           + ', even if nobody gets it. Each guess counts once, however many clues use it, and ties all score.'));
+      item(bold('Right guess:'), ' +' + pointsText(scoring.solver) + ' in the first ' + band + ' seconds, then 1 less every ' + band
+           + ' seconds. The guesser and the Clue Giver both score it.'),
+      item(bold('Medium or hard anime:'), ' the guesser +' + scoring.solver_bonus[1] + ' / +' + scoring.solver_bonus[2]
+           + ', the Clue Giver +' + scoring.giver_bonus[1] + ' / +' + scoring.giver_bonus[2] + ' on top.'),
+      item(bold('Most guesses used in clues:'), ' +' + pointsText(scoring.helper)
+           + ', if someone gets it. Each guess counts once, however many clues use it, and ties all score.'));
   }
 
   function infoText() {
@@ -590,13 +656,13 @@ HTML = r"""
     switch (view.phase) {
       case 'lobby': return view.active_players + ' joined. ' + (needMore || (view.starting ? 'Starting…' : 'Waiting for the host to start.'));
       case 'waiting': return needMore || view.status || 'The next round starts soon.';
-      case 'pick': return view.can_pick ? 'A harder one is worth more to you, but only if someone gets it. Only you can see these.'
+      case 'pick': return view.can_pick ? 'A harder one is worth more, most of all to you, but only if someone gets it. Only you can see these.'
         : giver + ' is choosing a secret anime. Get ready to guess!';
-      case 'prepare': return view.can_clue ? 'Prepare your first comparison. Guessing starts when you submit it.'
+      case 'prepare': return view.can_clue ? 'Prepare your first clue: a sentence about your anime. Guessing starts when you submit it.'
         : giver + ' is preparing the first clue.';
       case 'guess':
-        if (view.can_clue) return 'Compare your anime with one that’s up. Give as many clues as you can!';
-        return 'Use the comparisons to guess the secret anime. The music is from the latest reference.';
+        if (view.can_clue) return 'Give as many clues as you can: say what it is or has, or compare it with a guess.';
+        return 'Use the clues to guess the secret anime. The quicker, the more it’s worth.';
       case 'result': return view.status || '';
       case 'recap': return 'Round ' + view.round;
       default: return '';
@@ -609,8 +675,7 @@ HTML = r"""
     const key = [view.game, view.turn, view.phase, view.role_revision].join('/');
     if (key !== turnKey) {          // a new phase: a clean start
       turnKey = key;
-      phrase = against = null;
-      activeList = 'phrases';
+      phrase = against = tagCard = option = null;
       animeSearch.clear();
     }
     panel.dataset.round = String(['prepare', 'guess', 'result'].includes(view.phase));
@@ -624,6 +689,7 @@ HTML = r"""
     renderAnswer();
     renderOffers();
     renderSecret();
+    renderAbout();
     renderClue();
     renderLatest();
     renderGuess();
@@ -634,7 +700,7 @@ HTML = r"""
 
   Party.register('getting_warmer', {
     panel, render, title: 'Getting Warmer',
-    reset: () => { turnKey = ''; phrase = against = null; activeList = 'phrases'; panel.dataset.focus = 'false'; animeSearch.clear(); },
+    reset: () => { turnKey = ''; phrase = against = tagCard = option = null; historyOpen = false; panel.dataset.focus = 'false'; animeSearch.clear(); },
     acting: v => v.can_pick || v.can_clue || v.can_guess,
     typing: v => v.can_guess ? search : null,
     sitOutNote: (v, _name, you) => ['prepare', 'guess'].includes(v.phase) && v.role === 'giver' && you ? ' This round ends now.' : '',

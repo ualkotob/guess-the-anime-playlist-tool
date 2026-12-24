@@ -853,7 +853,7 @@ def push_question(title, info='', choices=None, drum=None, stepper=None, tags=No
         tags:        List of tag strings for multi-select chip grid.
         tags_max:    Max number of tags a player may select (= number of correct tags).
         year:        Dict for year picker (decade+ones drums): {min, max, initial}.
-        autocomplete: 'anime' to enable anime-title datalist on the free-text input.
+        autocomplete: 'anime' to enable anime-title suggestions on the free-text answer.
         buzzer_only: If True, hides answer inputs and shows buzzer-only UI for this question.
     """
     global _current_question
@@ -1408,6 +1408,12 @@ def push_fixed_lightning_list(rounds: list, queued_name: str = None):
             _socketio.emit('fixed_lightning_list', payload, to=sid)
 
 
+def push_queue_play_history_changed():
+    if FLASK_AVAILABLE and _socketio and _host_sids:
+        for sid in list(_host_sids):
+            _socketio.emit('queue_play_history_changed', to=sid)
+
+
 def push_rules_list(files: list, selected_file: str = None):
     """Push available rules files list to all host clients."""
     if FLASK_AVAILABLE and _socketio and _host_sids:
@@ -1922,11 +1928,13 @@ def _build_app(*, same_origin=False, using_ngrok=False):
         from _app_scripts.file.web_server.casting_html import HTML as casting_html
         from _app_scripts.file.web_server.cash_out_html import HTML as cash_out_html
         from _app_scripts.file.web_server.getting_warmer_html import HTML as getting_warmer_html
+        from _app_scripts.file.web_server.ranking_html import HTML as ranking_html
+        from _app_scripts.file.web_server.not_this_year_html import HTML as not_this_year_html
         # The shared party-game code first: each game's panel registers with it.
         panels = (party_html + storyteller_html + timeline_html + imposter_html + crossover_html + higher_lower_html
                   + majority_html + fake_title_html + fan_art_html + hot_takes_html + whod_win_html + safe_bet_html
                   + plot_points_html + vibe_check_html + bidding_war_html + witness_html + casting_html
-                  + cash_out_html + getting_warmer_html)
+                  + cash_out_html + getting_warmer_html + ranking_html + not_this_year_html)
         return render_template_string(_HTML.replace('</body>', panels + '</body>', 1))
 
     @_app.route('/')

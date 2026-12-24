@@ -1,6 +1,32 @@
-"""Window positioning helpers shared by Tk popup modules."""
+"""Window positioning and form submission helpers shared by Tk popup modules."""
 
 from core.game_state import state
+
+
+def bind_submit(widget, callback):
+    """Use Enter (including the keypad) for a field's existing submit action. Shift+Enter inserts a newline in text boxes."""
+    def submit(event):
+        if widget.winfo_class() == "Text" and event.state & 1:
+            return None
+        if str(widget.cget("state")) in ("disabled", "readonly"):
+            return "break"
+        callback()
+        return "break"
+
+    for key in ("<Return>", "<KP_Enter>"):
+        if not widget.bind(key):
+            widget.bind(key, submit)
+
+
+def bind_form_submit(container, callback, *, include_text=False):
+    """Bind editable form fields, leaving controls with their own Enter action alone."""
+    classes = ("Entry", "TEntry", "Spinbox", "TSpinbox", "TCombobox") + (("Text",) if include_text else ())
+    for widget in container.winfo_children():
+        if widget.winfo_class() in classes:
+            if str(widget.cget("state")) != "readonly":
+                bind_submit(widget, callback)
+        else:
+            bind_form_submit(widget, callback, include_text=include_text)
 
 
 def move_root_to_bottom(toggle=True):

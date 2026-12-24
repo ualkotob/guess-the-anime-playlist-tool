@@ -764,6 +764,7 @@ def show_filter_popup():
     button_frame = tk.Frame(popup, bg="black")
     button_frame.pack(fill="x", pady=10)
     tk.Button(button_frame, text="APPLY FILTER TO PLAYLIST", bg="black", fg="white", command=apply_filter).pack(side="left", padx=10)
+    windowing.bind_form_submit(popup, apply_filter, include_text=True)
     tk.Button(button_frame, text="CLEAR ALL FILTERS", bg="black", fg="white", command=reset_filter).pack(side="left", padx=10)
     tk.Button(button_frame, text="SAVE FILTER", bg="black", fg="white", command=save_filter_action).pack(side="right", padx=10)
 

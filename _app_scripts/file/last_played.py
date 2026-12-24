@@ -1,13 +1,14 @@
-"""Read-only dates for playlist positions, inferred from existing session logs.
+"""Read-only history for playlist positions, YouTube videos and fixed rounds.
 
-Only unique ordered runs are accepted. All parsing/matching happens on one
-background worker; Info rendering reads an immutable in-memory result. No play
-records, playlist fields, or persistent timestamp indexes are written.
+Theme dates require unique ordered runs. YouTube and fixed playlist history
+uses their recorded identities. All parsing/matching happens on one background
+worker; rendering reads immutable in-memory results. No play records, playlist
+fields, or persistent timestamp indexes are written.
 """
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from calendar import monthrange
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -27,10 +28,15 @@ _LOG_DATE = re.compile(r"guess_the_anime_(\d{4}-\d{2}-\d{2})_\d{2}-\d{2}")
 _THEME = re.compile(r"^(.+) - ((?:Opening|Ending)\s+\S+|[A-Z]+\d[\w.-]*)(?=\s*(?:\(|$))")
 _LIGHTNING = re.compile(r"^\[?LIGHTNING ROUND #\d+\([^)]+\)\]?\s*-\s*", re.I)
 _FIXED = re.compile(r"^\[?FIXED LIGHTNING ROUNDS", re.I)
+_FIXED_START = re.compile(r"^\[FIXED LIGHTNING ROUNDS START\]\s*(.+)\s+\(\d+ rounds?\)$", re.I)
+_YOUTUBE = re.compile(r"^\[YOUTUBE VIDEO\(([^)]+)\)\]", re.I)
+_LEGACY_YOUTUBE = re.compile(r"\((https?://(?:www\.)?(?:youtube\.com|youtu\.be)/[^\s)]+)\)$", re.I)
 _MEDIA = re.compile(r"(?:^|\s)([^\s]+\.(?:webm|mp4|mkv|avi|mov))$", re.I)
 _NON_PLAY = ("[SCOREBOARD]", "[BONUS?", "[STORYTELLER", "[TIMELINE", "[IMPOSTER", "[CROSSOVER", "[HIGHER OR LOWER", "[MAJORITY", "[FAKE TITLE", "[FAN ART", "[HOT TAKES", "[WHO'D WIN", "[SAFE BET", "[PLOT POINTS",
-             "[VIBE CHECK", "[BIDDING WAR", "[WITNESS", "[CASTING", "[CASH OUT", "[GETTING WARMER")   # party games don't interrupt the playlist order
-_SESSION_FIELDS = ("type", "filename", "id", "slug", "timestamp", "lightning_mode", "fixed_playlist")
+             "[VIBE CHECK", "[BIDDING WAR", "[WITNESS", "[CASTING", "[CASH OUT", "[GETTING WARMER",
+             "[RANKING", "[NOT THIS YEAR")   # party games don't interrupt the playlist order
+_SESSION_FIELDS = ("type", "filename", "id", "slug", "timestamp", "lightning_mode", "fixed_playlist",
+                   "url", "playlist_name", "creator")
 _MIN_RUN = 6
 _RESCAN_SECONDS = 10
 
@@ -53,6 +59,24 @@ class Event:
 
 
 _BOUNDARY = Event(None, None)
+
+
+def _youtube_key(value):
+    from _app_scripts.queue_round.youtube.youtube_control import extract_youtube_id_from_url
+
+    if not isinstance(value, str):
+        return None
+    video_id = value if re.fullmatch(r"[A-Za-z0-9_-]{11}", value) else extract_youtube_id_from_url(value)
+    return ("youtube", video_id) if video_id else None
+
+
+def _fixed_key(name, creator):
+    return ("fixed", _normal_text(f"{name or ''} by {creator or ''}"))
+
+
+def _record_play(plays, key, when):
+    if plays is not None and key is not None and when is not None:
+        plays.append(Event(key, when))
 
 
 class Resolver:
@@ -134,7 +158,7 @@ def _session_date(text, filename):
     return from_header or from_name
 
 
-def parse_text(text, filename, resolver):
+def parse_text(text, filename, resolver, plays=None):
     """Parse old/new text formats, preserving unknown plays as run boundaries."""
     day = _session_date(text, filename)
     previous = None
@@ -167,9 +191,16 @@ def parse_text(text, filename, resolver):
         if _FIXED.match(body):
             rounds = re.search(r"\((\d+) rounds?\)", body)
             fixed_remaining = int(rounds.group(1)) if rounds else 0
+            start = _FIXED_START.match(body)
+            if start and not start.group(1).startswith("[TEST]"):
+                _record_play(plays, ("fixed", _normal_text(start.group(1))), when)
             events.append(_BOUNDARY)
             continue
         if body.startswith("[YOUTUBE VIDEO") or re.search(r"https?://(?:www\.)?(?:youtube\.com|youtu\.be)", body):
+            marker = _YOUTUBE.match(body)
+            video = marker or _LEGACY_YOUTUBE.search(body)
+            if plays is not None and video and (marker or not fixed_remaining and not _LIGHTNING.match(body)):
+                _record_play(plays, _youtube_key(video.group(1)), when)
             events.append(_BOUNDARY)
             continue
         if fixed_remaining:
@@ -181,7 +212,7 @@ def parse_text(text, filename, resolver):
     return tuple(events)
 
 
-def parse_session(entries, resolver):
+def parse_session(entries, resolver, plays=None):
     """Read the existing live-session fields; do not add provenance fields."""
     events = []
     previous = None
@@ -190,6 +221,14 @@ def parse_session(entries, resolver):
         entry = dict(zip(_SESSION_FIELDS, values))
         kind = entry["type"] or "theme"
         if kind in ("youtube", "fixed_rounds_start"):
+            try:
+                when = datetime.strptime(entry["timestamp"], "%Y-%m-%d %H:%M:%S")
+            except (TypeError, ValueError):
+                when = None
+            if kind == "youtube" and plays is not None:
+                _record_play(plays, _youtube_key(entry["url"]), when)
+            elif kind == "fixed_rounds_start" and entry["playlist_name"] and not str(entry["playlist_name"]).startswith("[TEST]"):
+                _record_play(plays, _fixed_key(entry["playlist_name"], entry["creator"]), when)
             events.append(_BOUNDARY)
             continue
         if kind != "theme" or entry["lightning_mode"] or entry["fixed_playlist"]:
@@ -210,6 +249,30 @@ def parse_session(entries, resolver):
         key = resolver.key_for_entry(filename, identity if identity["mal"] and identity["slug"] else None)
         events.append(Event(key, when))
     return tuple(events)
+
+
+def summarize_plays(sources):
+    """Merge overlapping log snapshots and count each fixed playlist reload group once."""
+    from _app_scripts.file.session_stats import _FIXED_PLAYLIST_RELOAD_WINDOW_SECONDS
+
+    # The same timestamped event can be present in multiple exports and the live session.
+    # Keep the greatest recorded multiplicity rather than summing overlapping copies.
+    events = Counter()
+    for source in sources:
+        events |= Counter(source)
+    history = defaultdict(list)
+    for event, count in events.items():
+        history[event.key].extend([event.when] * count)
+
+    result = {}
+    for key, times in history.items():
+        times.sort()
+        count = len(times)
+        if key[0] == "fixed":
+            count = 1 + sum((later - earlier).total_seconds() > _FIXED_PLAYLIST_RELOAD_WINDOW_SECONDS
+                            for earlier, later in zip(times, times[1:]))
+        result[key] = (count, times[-1])
+    return result
 
 
 def align_dates(histories, sources, min_run=_MIN_RUN):
@@ -274,7 +337,7 @@ def align_dates(histories, sources, min_run=_MIN_RUN):
 
 @dataclass(frozen=True)
 class Request:
-    name: str
+    name: str | None
     entries: tuple
     session: tuple
     generation: int
@@ -300,7 +363,10 @@ class DateCache:
         self._key_cache = {}
         self._built_signature = None
         self._built_dates = {}
+        self._built_plays = {}
+        self._play_history = None
         self.changed = threading.Event()
+        self.plays_changed = threading.Event()
         self.idle = threading.Event()
         self.idle.set()
 
@@ -328,6 +394,9 @@ class DateCache:
                         self._result = (request, dates)
                         if previous is None or previous[0].name != request.name or previous[1] != dates or previous[0].generation != request.generation:
                             self.changed.set()
+                        if self._play_history != self._built_plays:
+                            self._play_history = self._built_plays
+                            self.plays_changed.set()
             except Exception:
                 log_exception("Failed to build last-played dates")
             with self._lock:
@@ -348,6 +417,12 @@ class DateCache:
         if request.entries[:common] != entries[:common]:
             return {}
         return {index: dates[index] for index in indices if index in dates and index < common}
+
+    def lookup_plays(self, key):
+        with self._lock:
+            if self._play_history is None:
+                return None
+            return self._play_history.get(key, (0, None))
 
     def _history(self, entries):
         result = []
@@ -379,9 +454,11 @@ class DateCache:
                     pass
             return tuple(result)
 
-        playlist_sources = scan_sources(self.playlists, "*.json")
+        playlist_sources = scan_sources(self.playlists, "*.json") if request.name is not None else ()
         text_sources = scan_sources(self.sessions, "*.txt")
-        signature = (request, playlist_sources, text_sources)
+        # A session may be too old to resume but still have a saved JSON snapshot.
+        current_source = scan_sources(self.sessions, "current_session.json") if not request.session else ()
+        signature = (request, playlist_sources, text_sources, current_source)
         if signature == self._built_signature:
             return self._built_dates
 
@@ -406,22 +483,39 @@ class DateCache:
                     histories[cached[1]] = cached[2]
             except (OSError, ValueError, TypeError):
                 self._playlist_cache.pop(path, None)
-        histories[request.name] = self._history(request.entries)
+        if request.name is not None:
+            histories[request.name] = self._history(request.entries)
         sources = []
+        play_sources = []
         for index, (path, source_signature) in enumerate(text_sources):
             _yield(index)
             try:
                 cached = self._text_cache.get(path)
                 if cached is None or cached[0] != source_signature:
-                    events = parse_text(path.read_text(encoding="utf-8-sig", errors="replace"), path.name, self._resolver)
-                    cached = (source_signature, events)
+                    plays = []
+                    events = parse_text(path.read_text(encoding="utf-8-sig", errors="replace"), path.name, self._resolver, plays)
+                    cached = (source_signature, events, tuple(plays))
                     self._text_cache[path] = cached
                 sources.append(cached[1])
+                play_sources.append(cached[2])
             except (OSError, ValueError):
                 self._text_cache.pop(path, None)
-        sources.append(parse_session(request.session, self._resolver))
-        dates = align_dates(histories, sources).get(request.name, {})
-        self._built_signature = (request, playlist_sources, text_sources)
+        plays = []
+        sources.append(parse_session(request.session, self._resolver, plays))
+        play_sources.append(plays)
+        for path, _source_signature in current_source:
+            try:
+                data = json.loads(path.read_text(encoding="utf-8-sig"))
+                saved_session = tuple(tuple(entry.get(field) for field in _SESSION_FIELDS) for entry in data
+                                      if entry.get("type") in ("youtube", "fixed_rounds_start"))
+                saved_plays = []
+                parse_session(saved_session, self._resolver, saved_plays)
+                play_sources.append(saved_plays)
+            except (OSError, ValueError, TypeError, AttributeError):
+                pass
+        dates = align_dates(histories, sources).get(request.name, {}) if request.name is not None else {}
+        self._built_plays = summarize_plays(play_sources)
+        self._built_signature = signature
         self._built_dates = dates
         return dates
 
@@ -442,13 +536,12 @@ def _snapshot():
     from _app_scripts.file.metadata import metadata_fetch
 
     playlist = state.metadata.playlist
-    if not playlist.get("infinite"):
-        return None
-    entries = tuple(playlist.get("playlist", [])[:playlist.get("current_index", -1) + 1])
+    infinite = playlist.get("infinite")
+    entries = tuple(playlist.get("playlist", [])[:playlist.get("current_index", -1) + 1]) if infinite else ()
     session = tuple(tuple(entry.get(field) for field in _SESSION_FIELDS)
                     for entry in tuple(session_stats.session_data)
                     if entry.get("type", "theme") not in ("scoreboard_score", "bonus_question"))
-    return Request(str(playlist.get("name") or "<active>").casefold(), entries, session,
+    return Request(str(playlist.get("name") or "<active>").casefold() if infinite else None, entries, session,
                    metadata_fetch.metadata_cache_generation)
 
 
@@ -472,6 +565,27 @@ def get_dates(indices, entries=None, current_index=None):
 def format_timestamp(when):
     hour = when.hour % 12 or 12
     return f"{when:%b} {when.day}, {when.year} at {hour}:{when.minute:02}:{when.second:02} {'PM' if when.hour >= 12 else 'AM'}"
+
+
+def _queue_history(key):
+    history = _cache.lookup_plays(key)
+    if history is None:
+        return None
+    count, when = history
+    if not when:
+        return {"count": count}
+    now = datetime.now()
+    return {"count": count, "last_played": when.isoformat(timespec="seconds"),
+            "last_played_text": format_timestamp(when),
+            "display": f"{count} {'play' if count == 1 else 'plays'} · {short_date(when, now)} · {relative_age(when, now)}"}
+
+
+def youtube_history(video_id):
+    return _queue_history(_youtube_key(video_id))
+
+
+def fixed_history(name, creator):
+    return _queue_history(_fixed_key(name, creator))
 
 
 def _completed_months(earlier, later):
@@ -536,10 +650,15 @@ def start():
             if _cache.changed.is_set():
                 _cache.changed.clear()
                 playing = state.playback.currently_playing
-                if request is not None and playing.get("filename") and playing.get("type") == "theme":
+                if request is not None and request.name is not None and playing.get("filename") and playing.get("type") == "theme":
                     from _app_scripts.file.metadata import metadata_display
 
                     metadata_display.update_metadata_queue(state.metadata.playlist.get("current_index", -1))
+            if _cache.plays_changed.is_set():
+                _cache.plays_changed.clear()
+                from _app_scripts.file.web_server import web_server
+
+                web_server.push_queue_play_history_changed()
         except Exception:
             log_exception("Failed to refresh last-played dates")
         root.after(1000, poll)

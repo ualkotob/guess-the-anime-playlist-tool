@@ -11,6 +11,8 @@ from tkinter import messagebox, simpledialog
 from yt_dlp import YoutubeDL
 
 from core.game_state import state
+from _app_scripts.file import last_played
+from _app_scripts.file.tooltip import ToolTip
 import _app_scripts.queue_round.youtube.youtube_control as youtube_control
 import _app_scripts.toggles.censors as censors
 import _app_scripts.bonus.bonus_template_editor as bonus_template_editor
@@ -19,9 +21,30 @@ import _app_scripts.playback.transport as transport
 import _app_scripts.ui.windowing as windowing
 
 BACKGROUND_COLOR = state.colors.BACKGROUND_COLOR
+_PLAYED_TITLE_BG = "#383020"
+_PLAYED_TITLE_FG = "#f3d197"
 
 # Module-private window state
 youtube_editor_window = None
+
+
+def _update_played_title(video_id, title, default_bg, history_tooltip=None):
+    history = last_played.youtube_history(video_id)
+    played = bool(history and history["count"])
+    bg = _PLAYED_TITLE_BG if played else default_bg
+    fg = _PLAYED_TITLE_FG if played else "white"
+    if title.cget("bg") != bg or title.cget("fg") != fg:
+        title.config(bg=bg, fg=fg)
+    if history_tooltip is not None:
+        history_tooltip.text = f"{history['display']}\n{history['last_played_text']}" if played else ""
+
+
+def _refresh_played_titles(window, titles):
+    if not window.winfo_exists():
+        return
+    for title in titles:
+        _update_played_title(*title)
+    state.widgets.root.after(1000, _refresh_played_titles, window, titles)
 
 
 def open_youtube_editor():
@@ -55,12 +78,14 @@ def open_youtube_editor():
     fg_color = "white"
 
     entry_widgets = []
+    played_titles = []
 
     def refresh_ui():
         global youtube_page_offset
         for widget in youtube_editor_window.winfo_children():
             widget.destroy()
         entry_widgets.clear()
+        played_titles.clear()
         
         active_videos = {k: v for k, v in youtube_metadata.get("videos", {}).items() if not v.get("archived")}
 
@@ -154,6 +179,8 @@ def open_youtube_editor():
             title_var = tk.StringVar(value=youtube_control.get_youtube_display_title(video))
             title_entry = tk.Entry(title_frame, textvariable=title_var, font=font_big, width=40, bg="#222", fg=fg_color, insertbackground=fg_color)
             title_entry.pack(side="left")
+            played_titles.append((video_id, title_entry, "#222"))
+            _update_played_title(*played_titles[-1])
 
             title_frame.grid(row=video_row, column=2, padx=4, pady=4)
 
@@ -286,7 +313,11 @@ def open_youtube_editor():
                 url = f"https://www.youtube.com/watch?v={vid}"
                 menu = tk.Menu(youtube_editor_window, tearoff=0, bg="#222", fg="white",
                                activebackground="#444", activeforeground="white", bd=0,
-                               font=font_big)
+                               disabledforeground=_PLAYED_TITLE_FG, font=font_big)
+                history = last_played.youtube_history(vid)
+                if history and history["count"]:
+                    menu.add_command(label=history["display"], state="disabled")
+                    menu.add_separator()
                 if dl:
                     menu.add_command(label="▶  Play Now", command=lambda: play_youtube_video(vid))
                 else:
@@ -326,6 +357,7 @@ def open_youtube_editor():
 
             action_frame.grid(row=video_row, column=5, padx=4)
             row_widgets.append(action_frame)
+
             # Store the widget row
             entry_widgets.append((video_id, [title_entry, start_frame, end_frame]))
 
@@ -455,6 +487,7 @@ def open_youtube_editor():
                 if v.get("archived")
             }
             sorted_videos = sorted(archived_videos.items(), key=lambda x: x[1].get("archived_date", ""))
+            archived_played_titles = []
 
             for idx, (video_id, video) in enumerate(sorted_videos):
                 title = youtube_control.get_youtube_display_title(video)
@@ -477,7 +510,11 @@ def open_youtube_editor():
                 tk.Label(row_frame, text=video_id, width=12, font=font_big, bg=BACKGROUND_COLOR, fg="gray").pack(side="left", padx=6)
 
                 # Title + Size
-                tk.Label(row_frame, text=title + size_label, font=font_big, bg=BACKGROUND_COLOR, fg=fg_color, width=40, anchor="w").pack(side="left", padx=6)
+                title_label = tk.Label(row_frame, text=title + size_label, font=font_big, bg=BACKGROUND_COLOR, fg=fg_color, width=40, anchor="w")
+                title_label.pack(side="left", padx=6)
+                history_tooltip = ToolTip(title_label, "")
+                archived_played_titles.append((video_id, title_label, BACKGROUND_COLOR, history_tooltip))
+                _update_played_title(*archived_played_titles[-1])
 
                 # Archive date
                 tk.Label(row_frame, text=archive_date, font=font_big, bg=BACKGROUND_COLOR, fg="#aaa", width=12).pack(side="left", padx=6)
@@ -520,6 +557,8 @@ def open_youtube_editor():
 
                 tk.Button(row_frame, text="❌", font=font_big, fg="red", bg="black", command=delete_this).pack(side="left", padx=4)
 
+            _refresh_played_titles(archive_window, archived_played_titles)
+
         add_video_button = tk.Button(
             youtube_editor_window,
             text="ADD VIDEO FROM URL",
@@ -531,7 +570,9 @@ def open_youtube_editor():
         add_video_button.grid(row=999, column=0, columnspan=2, pady=10)
         save_youtube_button = tk.Button(youtube_editor_window, text="SAVE ALL", font=font_big, command=save_all, bg="black", fg="white")
         save_youtube_button.grid(row=999, column=2, columnspan=2, pady=12)
+        windowing.bind_form_submit(youtube_editor_window, save_all)
         archived_count = sum(1 for v in youtube_metadata.get("videos", {}).values() if v.get("archived"))
         tk.Button(youtube_editor_window, text=f"SHOW ARCHIVED({archived_count})", font=font_big, command=open_archived_youtube_view, bg="black", fg="white").grid(row=999, column=3, columnspan=3, pady=12)
 
     refresh_ui()
+    _refresh_played_titles(youtube_editor_window, played_titles)

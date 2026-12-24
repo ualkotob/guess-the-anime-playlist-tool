@@ -2195,6 +2195,8 @@ def open_censor_editor(refresh=False, refresh_only=False, filename=None):
         search_var.trace_add("write", refresh_sources)
         source_listbox.bind("<Double-Button-1>", copy_selected)
         source_listbox.bind("<Return>", copy_selected)
+        source_listbox.bind("<KP_Enter>", copy_selected)
+        windowing.bind_submit(search_entry, copy_selected)
 
         button_frame = tk.Frame(source_search, bg=_BACKGROUND_COLOR)
         button_frame.pack(fill="x", padx=12, pady=12)
@@ -2280,6 +2282,7 @@ def open_censor_editor(refresh=False, refresh_only=False, filename=None):
         global save_censors_button
         save_censors_button = tk.Button(censor_editor, text="SAVE CENSOR(S)", width=19, font=font_big, bg=bg_color, fg=fg_color, command=save_all)
         save_censors_button.grid(row=999, column=5, columnspan=2, pady=12)
+        windowing.bind_form_submit(censor_editor, save_all)
         bottom_button_widgets.append(save_censors_button)
 
         current_has_censors = len(current_censors) > 0

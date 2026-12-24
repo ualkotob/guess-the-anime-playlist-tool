@@ -7,7 +7,7 @@ from tkinter import simpledialog
 from core.paths import POPOUT_LAYOUTS_FOLDER
 from core.game_state import state
 from _app_scripts.popout import popout_window
-from _app_scripts.ui import menu_registry
+from _app_scripts.ui import menu_registry, windowing
 from _app_scripts.ui.scaling import scl
 from _app_scripts.data import config_io
 # menu_builder is imported lazily inside open_popout_layout_editor() — it
@@ -113,6 +113,7 @@ def open_popout_layout_editor():
                            font=ROOT_FONT, command=_on_col_change)
     col_spin.pack(side="left", padx=4)
     col_spin.bind("<FocusOut>", _on_col_change)
+    windowing.bind_submit(col_spin, _on_col_change)
 
     def _add_row():
         ged_nrows[0] = max(ged_nrows[0], 1) + 1
@@ -384,6 +385,7 @@ def open_popout_layout_editor():
                                    command=_apply).grid(
                             row=10, column=0, columnspan=2, pady=(6, 8))
                         pop.bind("<Return>", lambda e: _apply())
+                        pop.bind("<KP_Enter>", lambda e: _apply())
                         pop.update_idletasks()
                         pw = pop.winfo_reqwidth()
                         ph = pop.winfo_reqheight()

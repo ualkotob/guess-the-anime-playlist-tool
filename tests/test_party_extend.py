@@ -74,7 +74,8 @@ def test_the_added_time_survives_a_settings_change_and_a_pause():
 
 @pytest.mark.parametrize("game", ["bidding_war", "cash_out", "casting", "crossover", "fake_title", "fan_art",
                                   "getting_warmer", "higher_lower",
-                                  "hot_takes", "imposter", "majority", "plot_points", "safe_bet", "storyteller",
+                                  "hot_takes", "imposter", "majority", "not_this_year", "plot_points", "ranking",
+                                  "safe_bet", "storyteller",
                                   "timeline", "vibe_check", "whod_win", "witness"])
 def test_every_game_names_the_phases_its_players_act_in(game):
     module = importlib.import_module(f"_app_scripts.queue_round.{game}_game")

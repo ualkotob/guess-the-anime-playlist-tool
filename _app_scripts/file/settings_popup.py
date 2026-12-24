@@ -376,6 +376,7 @@ def show_settings_popup():
     save_btn = tk.Button(button_frame, text="SAVE SETTINGS", command=save_settings,
                          bg="black", fg="white", font=("Arial", 12, "bold"), width=15)
     save_btn.pack(side="left", padx=(3, 10))
+    windowing.bind_form_submit(main_frame, save_settings)
 
     tk.Button(button_frame, text="CANCEL", command=on_settings_close,
               bg="black", fg="white", font=("Arial", 12, "bold"), width=15).pack(side="left")

@@ -419,6 +419,7 @@ class PartyMode:
         buttons.grid(row=len(inputs) + len(switches), columnspan=2, sticky="e", pady=(12, 0))
         tk.Button(buttons, text="Cancel", command=window.destroy, bg="#444", fg="white").pack(side="left", padx=(0, 8))
         tk.Button(buttons, text="Apply", command=save_settings, bg="#444", fg="white").pack(side="left")
+        windowing.bind_form_submit(frame, save_settings)
         windowing.get_window_position_and_setup(window)
         window.bind("<Escape>", lambda _event: window.destroy())
 

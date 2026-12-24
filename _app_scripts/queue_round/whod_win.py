@@ -147,6 +147,7 @@ MODE = PartyMode(
     key="whod_win", title=TITLE, settings=Settings,
     version=2,      # 2: picking went from 25 seconds to 30, answering a pick and voting from 20 to 30
     old_defaults={"pick": {1: 25}, "counter": {1: 20}, "vote": {1: 20}},   # by the version they were saved with
+    retired=True,   # 2026-12-23: fell flat in its one playtest (picking mostly unknown characters from a list)
     labels={"pick": "Pick a character (seconds; the matchup's skipped when time's up)",
             "counter": "Answer the pick: counter, or keep or swap (seconds)",
             "vote": "Argue and vote (seconds; never ends early)",

@@ -28,8 +28,8 @@ import _app_scripts.bonus.bonus as bonus
 import _app_scripts.queue_round.lightning_rounds.lightning_settings as lightning_settings
 import _app_scripts.queue_round.lightning_rounds.trivia_round as trivia_round
 from _app_scripts.queue_round import (bidding_war, cash_out, casting, crossover, fake_title, fan_art, getting_warmer,
-                                      higher_lower, hot_takes, imposter, majority, plot_points, safe_bet, storyteller, timeline,
-                                      vibe_check, whod_win, witness)
+                                      higher_lower, hot_takes, imposter, majority, not_this_year, plot_points, ranking, safe_bet,
+                                      storyteller, timeline, vibe_check, whod_win, witness)
 from core.app_logging import log_exception
 from core.game_state import state
 from core.paths import (
@@ -314,6 +314,8 @@ def save_config():
         "casting_settings": casting.settings_config(),
         "cash_out_settings": cash_out.settings_config(),
         "getting_warmer_settings": getting_warmer.settings_config(),
+        "ranking_settings": ranking.settings_config(),
+        "not_this_year_settings": not_this_year.settings_config(),
         "popout_layout": state.popout.layout if state.popout.layout is not None else [],
         "metadata_last_updated": state.update_timestamps.metadata_last_updated,
         "censors_last_updated": state.update_timestamps.censors_last_updated,
@@ -396,6 +398,8 @@ def load_config():
             casting.load_settings(config.get("casting_settings"))
             cash_out.load_settings(config.get("cash_out_settings"))
             getting_warmer.load_settings(config.get("getting_warmer_settings"))
+            ranking.load_settings(config.get("ranking_settings"))
+            not_this_year.load_settings(config.get("not_this_year_settings"))
             _loaded_playlist = copy.deepcopy(playlist_ops.BLANK_PLAYLIST)
             _saved_playlist = config.get("playlist")
             if isinstance(_saved_playlist, dict):

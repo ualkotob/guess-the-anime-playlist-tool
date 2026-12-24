@@ -280,7 +280,7 @@ HTML = r"""
     Party.send({ choice: 'give_back' });
   };
   input.addEventListener('keydown', event => {
-    if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); send(); }
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); if (!event.repeat) send(); }
   });
   input.addEventListener('input', () => {
     if (open >= 0) drafts.set(open, input.value);

@@ -1,11 +1,19 @@
-"""The comparison phrases a Getting Warmer clue is made from. Each one compares the secret anime with one anime the
-room has already guessed, whose title goes on the end: "It has more action than" + "K-On!".
+"""The comparison phrases a Getting Warmer clue can be made from (the other sort is a tag sentence:
+getting_warmer_tags). Each one compares the secret anime with an anime someone has guessed, whose title goes on the
+end: "Its world reminds me of" + "K-On!". A hand has them from the start, though they wait for a first guess.
 
-Add or change phrases here. An id is saved in the session log, so keep it when only the wording changes. The topic
-ties together phrases that say nearly the same thing or the opposite (more action, less action): a hand never holds
-two from one topic, nor more from one category than MOST allows.
+The phrases are on cards, and a hand is dealt from the cards. Most cards carry one phrase. A two-way card carries a
+pair ("more action than" and "less action than") and is dealt facing one way at random: either is usable, since the
+Clue Giver picks the anime that makes it true. Kinds:
+  general  a broad comparison: a hand always has one, when one is free
+  like     one part of it is like another anime's: the heart of the deck
+  fact     when it came out, and how popular it is: one a hand at most
+  scale    more or less of something: one a hand at most, for the start of a round, when nothing close is up yet
+
+Add or change phrases here. A phrase id is saved in the session log, so keep it when only the wording changes.
 """
 
+from collections import Counter
 from dataclasses import dataclass
 
 
@@ -13,77 +21,39 @@ from dataclasses import dataclass
 class Phrase:
     id: str
     text: str           # what comes before the anime's title
-    category: str
-    topic: str = ""     # its own id, if nothing else shares it
+    card: str           # the card it's on
+    kind: str
 
 
-MOST = {"general": 1, "factual": 1}     # phrases of a category in one hand...
-MOST_OTHERS = 2                         # ...and of any other
+MOST = {"general": 1, "fact": 1, "scale": 1}    # cards of a kind in one hand; any number of "like" cards
+REST = 2                # a card used in a clue rests until this many other clues have been given
 
-_PHRASES = {
-    "general": (
-        ("reminds", "It reminds me of", "overall"),
-        ("different", "It's very different from", "overall"),
-    ),
-    "story": (
-        ("premise", "Its premise is similar to", ""),
-        ("conflict", "Its central conflict reminds me of", ""),
-        ("adventure", "It's more of an adventure than", "adventure"),
-        ("ordinary", "It focuses more on ordinary life than", "adventure"),
-        ("complicated", "Its story is more complicated than", ""),
-    ),
-    "world": (
-        ("world", "Its world reminds me of", ""),
-        ("realistic", "Its setting feels more realistic than", "realism"),
-        ("fantastical", "Its world is more fantastical than", "realism"),
-    ),
-    "characters": (
-        ("hero_like", "Its protagonist reminds me of the protagonist in", "protagonist"),
-        ("hero_unlike", "Its protagonist has a very different personality from the protagonist in", "protagonist"),
-        ("goal", "Its main characters have a similar goal to those in", ""),
-        ("dynamic", "Its cast has a similar dynamic to the cast of", ""),
-        ("group", "It focuses more on a group of characters than", ""),
-    ),
-    "relationships": (
-        ("friendship", "It focuses more on friendship than", ""),
-        ("family", "It focuses more on family than", ""),
-        ("rivalry", "It focuses more on rivalry than", ""),
-        ("relationships", "Its relationships remind me of", ""),
-        ("themes", "Its themes are similar to those in", ""),
-    ),
-    "mood": (
-        ("lighthearted", "It's more lighthearted than", "tone"),
-        ("serious", "It's more serious than", "tone"),
-        ("darker", "It's darker than", "tone"),
-        ("relaxing", "It's more relaxing than", "energy"),
-        ("chaotic", "It's more chaotic than", "energy"),
-        ("suspenseful", "It's more suspenseful than", "energy"),
-        ("humor", "Its humor reminds me of", ""),
-        ("atmosphere", "It has a similar atmosphere to", ""),
-        ("art", "Its art style reminds me of", ""),
-        ("emotional", "It's more emotional than", ""),
-    ),
-    "content": (
-        ("genres", "It shares some of the genres of", ""),
-        ("action_more", "It has more action than", "action"),
-        ("action_less", "It has less action than", "action"),
-        ("comedy_more", "It has more comedy than", "comedy"),
-        ("comedy_less", "It has less comedy than", "comedy"),
-        ("romance_more", "It has more romance than", "romance"),
-        ("romance_less", "It has less romance than", "romance"),
-        ("magic_more", "It has more supernatural elements than", "supernatural"),
-        ("magic_less", "It has fewer supernatural elements than", "supernatural"),
-    ),
-    "factual": (
-        ("before", "It was released before", "release"),
-        ("after", "It was released after", "release"),
-        ("popular_more", "It's more popular than", "popularity"),
-        ("popular_less", "It's less popular than", "popularity"),
-    ),
-}
+_CARDS = (      # (kind, card, ((phrase id, text), ...))
+    ("general", "reminds", (("reminds", "It reminds me of"),)),
+    ("general", "different", (("different", "It's very different from"),)),
+    ("like", "premise", (("premise", "Its premise is similar to"),)),
+    ("like", "world", (("world", "Its world reminds me of"),)),
+    ("like", "protagonist", (("hero_like", "Its protagonist reminds me of the protagonist in"),)),
+    ("like", "villain", (("villain", "Its villain reminds me of the villain in"),)),
+    ("like", "powers", (("powers", "Its powers or abilities remind me of those in"),)),
+    ("like", "dynamic", (("dynamic", "Its cast has a similar dynamic to the cast of"),)),
+    ("like", "art", (("art", "Its art style reminds me of"),)),
+    ("like", "genres", (("genres", "It shares some of the genres of"),)),
+    ("fact", "release", (("before", "It was released before"), ("after", "It was released after"))),
+    ("fact", "popularity", (("popular_more", "It's more popular than"), ("popular_less", "It's less popular than"))),
+    ("scale", "action", (("action_more", "It has more action than"), ("action_less", "It has less action than"))),
+    ("scale", "comedy", (("comedy_more", "It has more comedy than"), ("comedy_less", "It has less comedy than"))),
+    ("scale", "romance", (("romance_more", "It has more romance than"), ("romance_less", "It has less romance than"))),
+    ("scale", "supernatural", (("magic_more", "It has more supernatural elements than"),
+                               ("magic_less", "It has fewer supernatural elements than"))),
+    ("scale", "tone", (("darker", "It's darker than"), ("lighthearted", "It's more lighthearted than"))),
+    ("scale", "adventure", (("adventure", "It's more of an adventure than"),
+                            ("ordinary", "It focuses more on ordinary life than"))),
+)
 
-PHRASES = {name: Phrase(name, text, category, topic or name)
-           for category, phrases in _PHRASES.items() for name, text, topic in phrases}
+CARDS = {card: tuple(name for name, _text in phrases) for _kind, card, phrases in _CARDS}
+KINDS = {card: kind for kind, card, _phrases in _CARDS}
+PHRASES = {name: Phrase(name, text, card, kind) for kind, card, phrases in _CARDS for name, text in phrases}
 
 
 def ending(title):
@@ -96,33 +66,36 @@ def sentence(phrase, title):
     return f"{phrase.text} {title}{ending(title)}"
 
 
-def deal(pile, count, blocked):
-    """Deal count phrase ids from the top (the end) of the pile, leaving out the blocked ones and keeping the hand
-    varied. The dealt ones go back in the pile's lower half, so the next hands are all fresh. Changes the pile."""
-    # Reserve a broad comparison before dealing the more specific phrases.
-    general = next((name for name in reversed(pile) if PHRASES[name].category == "general" and name not in blocked), None)
-    hand = [general] if general else []
-    topics = {PHRASES[general].topic} if general else set()
-    categories = {"general": 1} if general else {}
-    if len(hand) == count:
-        return hand
-    for name in reversed(pile):
-        phrase = PHRASES[name]
-        if (name in blocked or phrase.topic in topics
-                or categories.get(phrase.category, 0) >= MOST.get(phrase.category, MOST_OTHERS)):
-            continue
-        hand.append(name)
-        topics.add(phrase.topic)
-        categories[phrase.category] = categories.get(phrase.category, 0) + 1
-        if len(hand) == count:
+def deal(pile, count, resting, usable, rng):
+    """A hand of count phrase ids from the cards on top of the pile (its end): a general one first, then the rest in
+    pile order, at most MOST of a kind, none of the resting cards. A two-way card faces one way at random; a phrase
+    usable() turns down (it's been said with every anime that's up) is never dealt."""
+    hand, kinds, dealt = [], Counter(), set()
+
+    def take(card):
+        options = [name for name in CARDS[card] if usable(name)]
+        if options:
+            hand.append(rng.choice(options))
+            kinds[KINDS[card]] += 1
+            dealt.add(card)
+
+    for card in reversed(pile):         # a broad comparison first, when one's free
+        if KINDS[card] == "general" and card not in resting:
+            take(card)
+            if hand:
+                break
+    for card in reversed(pile):
+        if len(hand) >= count:
             break
+        if card not in dealt and card not in resting and kinds[KINDS[card]] < MOST.get(KINDS[card], count):
+            take(card)
     return hand
 
 
-def put_back(pile, hand, rng):
-    """Move a dealt hand to random places in the bottom half of the pile."""
-    for name in hand:
-        pile.remove(name)
+def put_back(pile, cards, rng):
+    """Move the dealt cards to random places in the bottom half of the pile, so the next hand is all fresh ones."""
+    for card in cards:
+        pile.remove(card)
     half = len(pile) // 2
-    for name in hand:
-        pile.insert(rng.randint(0, half), name)
+    for card in cards:
+        pile.insert(rng.randint(0, half), card)

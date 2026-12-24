@@ -1,27 +1,33 @@
 """Rules for Getting Warmer: one player (the Clue Giver, in turn) secretly chooses an anime, and everyone else guesses
-at once, out loud: wrong guesses go up for all to see. The Clue Giver's only clues compare the secret with an anime
-already up there ("It has more action than K-On!"), so every wrong guess gives them something to work with.
+at once, out loud: wrong guesses go up for all to see. Clues are short sentences of two sorts: a tag sentence that
+says what the anime is or has ("It's set in the past.", "Its cast includes a detective."), and a comparison with an
+anime someone has guessed ("Its world reminds me of K-On!"), so every wrong guess gives the Clue Giver something to
+work with. There are no anime to compare with before the first guess, so the first clue is always a tag sentence.
 
-They choose one of three of the playlist's anime, one from each popularity group; a harder one is worth more to them
-if it's guessed. Choosing one nobody can get is their own risk: there are no other hints. Once a round (a setting)
-they can re-roll all three. A well-known anime is available during preparation. Guessing starts when the first
-comparison is submitted, and the full guessing clock begins then.
+They choose one of three of the playlist's anime, one from each popularity group, and everyone sees which group it's
+from. A harder one is worth more, most of all to the Clue Giver, if it's guessed. Once a round (a setting) they can
+re-roll all three. Guessing starts when the first clue is submitted, and the full guessing clock begins then.
 
-A clue is one of six phrases dealt at random (getting_warmer_phrases) and any guess so far. Every clue deals six new
-phrases, including a broad comparison when available. Specific phrases are used once a round at most, while general
-phrases can be used again with a different reference. If nothing useful comes up, the Clue Giver can ask for new ones
-once they've gone a while without a clue. The game never checks whether a clue is true: that's theirs to get right.
+A hand is three comparison phrases (getting_warmer_phrases), dealt again after each comparison, and four tag cards
+(getting_warmer_tags), dealt again after every clue. Until half time the tags are broad ones; from then on the
+answer's and the guesses' rarer tags come up too, with a push towards the ones that define the answer. If nothing
+useful comes up, the Clue Giver can ask for new ones once they've gone a while without a clue, or straight away once
+half time has passed. With 30 seconds left the title shows as blanks, and its first letter with 10 left (a setting).
+The game never checks whether a clue is true: that's theirs to get right.
 
-The first right guess ends the round (any anime of the franchise counts). Whoever made it scores, the Clue Giver
-scores by the difficulty, and so does whoever's guesses were used in clues the most (counted once each), even if
-nobody gets it. A round nobody plays is skipped, uncounted: no anime chosen, no clue given, or no guess made.
+The first right guess ends the round (any anime of the franchise counts). It's worth full points in the first 30
+seconds and one less for each 30 seconds after; the guesser and the Clue Giver both score that, plus a bonus for a
+medium or hard anime (a bigger one for the Clue Giver). Whoever's guesses were used in comparisons the most (counted
+once each) scores too. Nobody scores if nobody gets it. A round nobody plays is skipped, uncounted: no anime chosen,
+no clue given, or no guess made.
 """
 
 from collections import Counter
 from dataclasses import dataclass
 
 from _app_scripts.queue_round import party_history
-from _app_scripts.queue_round.getting_warmer_phrases import PHRASES, deal, ending, put_back
+from _app_scripts.queue_round.getting_warmer_phrases import CARDS, PHRASES, REST, deal, ending, put_back
+from _app_scripts.queue_round.getting_warmer_tags import LABELS, NOT, broad_tags, deal_tags, sentence_parts
 from _app_scripts.queue_round.party_game import ALL_IN_SECONDS, RECAP_SECONDS, REROLL, PartyGame
 
 
@@ -29,11 +35,14 @@ TITLE = "Getting Warmer"
 MIN_PLAYERS = 2         # one Clue Giver and one guesser are enough
 DECK_MINIMUM = 6        # anime a playlist needs: enough to offer a few at a time
 CHOICES = 3             # anime the Clue Giver chooses from: one from each popularity group, as far as the deck allows
-HAND = 6                # phrases to choose a clue from
+HAND = 3                # comparison phrases to choose a clue from (beside the tag cards)
 GUESS_GAP = 1.0         # seconds a player waits between guesses
 GIVER_GRACE = 6.0       # seconds the Clue Giver can be gone (a dropped connection) before their turn ends
 EARLY = 0.3             # new phrases asked for this much before they're ready (the page's clock is a little off) are fine
 REVEAL_AT = 1.3         # seconds into the result the secret anime turns over: who got it comes first
+BAND = 30               # seconds a right guess holds its points for: one less after each
+HINT_BLANKS = 30        # seconds left when the title shows as blanks...
+HINT_LETTER = 10        # ...and when its first letter fills in
 NEW_PHRASES = "phrases"     # the choice that asks for new phrases
 TIERS = ("Easy", "Medium", "Hard")
 
@@ -42,18 +51,21 @@ TIERS = ("Easy", "Medium", "Hard")
 class Settings:
     pick: int = 20          # seconds for the Clue Giver to choose an anime
     prepare: int = 20       # seconds to construct the first clue before guessing opens
-    guess: int = 90         # seconds of clues and guesses
+    guess: int = 120        # seconds of clues and guesses
     result: int = 8         # seconds on the answer, with its theme
     fresh: int = 15         # seconds without a clue before the Clue Giver can ask for new phrases
     reroll: bool = True     # the Clue Giver can swap all three anime for new ones, once a round
+    hints: bool = True      # the title as blanks with HINT_BLANKS seconds left, its first letter with HINT_LETTER
     rounds: int = 0         # the game ends after this many rounds (one Clue Giver each); 0 for no limit
     target: int = 0         # ...or once someone reaches this score; 0 for none
     tiebreak: bool = False  # a tie for the lead at the end plays on until someone's ahead
-    solver: int = 2         # the first right guess, whatever the difficulty
-    easy: int = 2           # the Clue Giver, if it's guessed: an easy anime...
-    medium: int = 3
-    hard: int = 4
-    helper: int = 1         # whoever had the most guesses used in clues (everyone tied)
+    solver: int = 5         # a right guess in the first BAND seconds, to the guesser and the Clue Giver alike; one
+                            # less for each BAND seconds after, never below 1
+    solver_medium: int = 1  # more for the guesser if it's a medium anime...
+    solver_hard: int = 2    # ...or a hard one
+    medium: int = 3         # more for the Clue Giver if it's a medium anime...
+    hard: int = 5           # ...or a hard one
+    helper: int = 1         # whoever had the most guesses used in clues (everyone tied), if it's guessed
 
 
 @dataclass(frozen=True)
@@ -66,16 +78,32 @@ class Card:
     tracks: tuple = ()
     metadata_entry: str | None = None
     tier: int = 0           # popularity group: 0 well known, 1 middling, 2 obscure
+    tags: tuple = ()        # ((AniList tag or genre, rank), ...) it counts for (getting_warmer_tags)
+    near: frozenset = frozenset()   # every worded tag and genre it has at any rank
 
 
 @dataclass(frozen=True)
 class Reference:
-    """An anime that's up for comparison: a wrong guess, or the one the round starts with."""
+    """An anime that's up for comparison: a wrong guess."""
     id: str
     title: str
     cover: str
     keys: frozenset         # its franchise, so the same show isn't put up twice
-    owner: str | None       # who guessed it first; None for the starting one
+    owner: str | None       # who guessed it first
+
+
+@dataclass(frozen=True)
+class Clue:
+    """A comparison (a phrase and a guessed anime), or a tag sentence, said or turned round."""
+    phrase: str | None = None
+    reference: Reference | None = None
+    tag: str | None = None
+    negative: bool = False
+
+
+def hint_text(title, letters):
+    """The title with its letters and digits as blanks, but for the ones at the given places."""
+    return "".join(char if not char.isalnum() or index in letters else "_" for index, char in enumerate(title))
 
 
 class Game(PartyGame):
@@ -87,8 +115,9 @@ class Game(PartyGame):
     OPENING_PHASES = ("pick",)
     TURN_ROLE = ("pick", "giver", "Clue Giver")
 
-    def __init__(self, cards, settings, catalog, *, starters=(), rng=None, past=None):
-        """starters: the ids of well-known anime (any the search knows) a round can start with."""
+    def __init__(self, cards, settings, catalog, *, tags=None, rng=None, past=None):
+        """tags: an anime's id -> ({tag: rank} it counts for, every tag it has at any rank), for guessed anime that
+        aren't in the deck (getting_warmer_tags.anilist_tags)."""
         super().__init__(settings, rng=rng)
         self.catalog = catalog          # answer id -> Anime, or None (for guesses)
         self.cards = {card.id: card for card in cards}      # every anime in play, by id (themes and covers)
@@ -96,10 +125,12 @@ class Game(PartyGame):
         self.rng.shuffle(deck)      # offered from the end: what the last games on this playlist used goes first in line
         self.deck = party_history.freshest_last(deck, str, past or {})
         self.dealt = set()          # franchises used this game, so they aren't offered again
-        self.starters = list(starters) or list(self.cards)
-        self.rng.shuffle(self.starters)
-        self.pile = list(PHRASES)
-        self.rng.shuffle(self.pile)     # phrases are dealt from the end
+        self.tags_of = tags or (lambda _anime_id: ({}, frozenset()))
+        self.tag_cache = {card.id: (dict(card.tags), card.near) for card in cards}
+        self.tag_counts = Counter(name for card in cards for name, _rank in card.tags)
+        self.broad = broad_tags(self.tag_counts, len(cards))
+        self.pile = list(CARDS)
+        self.rng.shuffle(self.pile)     # phrase cards are dealt from the end
         self.giver = None
         self.round_players = []     # everyone dealt into this turn: the Clue Giver and the guessers
         self.given = set()          # who has given clues since everyone last had a go
@@ -108,17 +139,22 @@ class Game(PartyGame):
         self._clear_turn()
 
     def _clear_turn(self):
-        self.references = []        # what's up for comparison, in order
-        self.hand = []              # phrase ids the Clue Giver has
-        self.hand_at = 0.0          # when they were dealt (the game's clock)
-        self.clues = []             # [(phrase id, reference)] in order
+        self.references = []        # the guesses that are up for comparison, in order
+        self.hand = []              # comparison phrase ids the Clue Giver has...
+        self.tag_cards = []         # ...and tag cards: [(card id, [tag names])]
+        self.hand_at = 0.0          # when they were dealt (the game's clock)...
+        self.hand_late = False      # ...and whether it was after half time
+        self.clues = []             # [Clue] in order
+        self.said = set()           # tags used in clues: they aren't offered again
         self.fresh_hands = 0        # times the Clue Giver asked for new phrases
         self.guesses = 0            # wrong guesses, repeats included
         self.last_guess = {}        # player -> when they last guessed
         self.last_wrong = {}        # player -> (title, whether it was up already): what their last guess came to
+        self.hint_stage = 0         # 1: the title shows as blanks; 2: with its first letter
         self.winner = None          # who got it
         self.solved_in = None       # seconds it took
         self.giver_gone = None      # when the Clue Giver went missing during their turn
+        self.points = {}            # "solver" / "giver" -> what the right guess was worth to each
         self.results, self.scored, self.reveal_sent = {}, False, False
 
     def _round_limit(self):
@@ -209,31 +245,13 @@ class Game(PartyGame):
         return [key for key in self.round_players if key != self.giver]
 
     def _choose(self, card, now):
-        """The anime's chosen: the Clue Giver prepares the first comparison in private."""
+        """The anime's chosen: the Clue Giver prepares the first clue in private."""
         self.card = card.id
         self.dealt |= card.franchises
         self.used_keys.append(card.id)
-        self.references = [reference for reference in [self._starter(card)] if reference]
-        self._deal_hand(now)
         self.status = ""
-        if not self.references:
-            self.given.add(self.giver)
-            self._skip_turn(now, "Round skipped: no reference anime available.")
-            return
         self._set_phase("prepare", now, setting="prepare")
-
-    def _starter(self, secret):
-        """A well-known anime from another franchise than the secret, one the game hasn't started with lately."""
-        for pool in (self.starters, self.deck):
-            for card_id in reversed(pool):
-                anime = self.catalog.get(card_id)
-                if anime is None or self._keys_of(anime) & (secret.franchises | {secret.id}):
-                    continue
-                if pool is self.starters:
-                    self.starters.remove(card_id)
-                    self.starters.insert(0, card_id)
-                return self._reference(anime, None)
-        return None
+        self._deal_hand(now)
 
     def _keys_of(self, anime):
         """The franchise keys of an anime from the search: the deck knows of more for its own."""
@@ -248,19 +266,33 @@ class Game(PartyGame):
                                         anime.metadata_entry)
         return Reference(anime.id, anime.title, anime.cover, keys, owner)
 
-    def _deal_hand(self, now):
-        used = {name for name, _reference in self.clues if PHRASES[name].category != "general"}
-        references = {reference.id for reference in self.references}
-        for name in PHRASES:
-            if PHRASES[name].category == "general" and references <= self._used_with(name):
-                used.add(name)
-        self.hand = deal(self.pile, HAND, used)
-        put_back(self.pile, self.hand, self.rng)
-        self.hand_at = now
+    def _tags(self, anime_id):
+        """({tag: rank} an anime counts for, every tag it has at any rank)."""
+        if anime_id not in self.tag_cache:
+            self.tag_cache[anime_id] = self.tags_of(anime_id) or ({}, frozenset())
+        return self.tag_cache[anime_id]
+
+    def _late(self, clock):
+        """Whether half the guessing time has gone: the rarer tags come up from then on."""
+        return self.phase == "guess" and clock - self.clock_start >= self.settings.guess / 2
+
+    def _deal_hand(self, clock, phrases=True):
+        """New tag cards, and new comparison phrases too unless phrases is False."""
+        if phrases:
+            resting = {PHRASES[clue.phrase].card for clue in self.clues[-REST:] if clue.phrase}
+            up = {reference.id for reference in self.references}
+            self.hand = deal(self.pile, HAND, resting, lambda name: not up or not up <= self._used_with(name),
+                             self.rng)
+            put_back(self.pile, [PHRASES[name].card for name in self.hand], self.rng)
+        answer, near = self._tags(self.card)
+        guessed = [self._tags(reference.id)[0] for reference in self.references]
+        late = self._late(clock)
+        self.tag_cards = deal_tags(answer, near, guessed, self.said, late, self.tag_counts, self.broad, self.rng)
+        self.hand_at, self.hand_late = clock, late
         self.deal += 1          # a phrase from the hand before doesn't land
 
     def _used_with(self, name):
-        return {reference.id for phrase, reference in self.clues if phrase == name}
+        return {clue.reference.id for clue in self.clues if clue.phrase == name}
 
     def _name(self, key):
         return self.seats[key].name if key in self.seats else "The Clue Giver"
@@ -306,10 +338,30 @@ class Game(PartyGame):
             elif now - self.giver_gone >= GIVER_GRACE:
                 self._giver_left(now)
                 return
+        self._update_hint(now)
         super().tick(now)
         if self.phase == "result" and not self.reveal_sent and self._answer_shown(now):
             self.reveal_sent = True
             self._touch()         # publish the card to the web exactly when it turns over on screen
+
+    def _update_hint(self, now):
+        """The title as blanks once HINT_BLANKS seconds are left, its first letter at HINT_LETTER. A hint never goes
+        away again, even if the host adds time."""
+        if self.phase != "guess" or not self.settings.hints or self.deadline is None or self.card is None:
+            return
+        left = self.deadline - self._clock(now)
+        stage = 2 if left <= HINT_LETTER else 1 if left <= HINT_BLANKS else 0
+        if stage > self.hint_stage:
+            self.hint_stage = stage
+            self._touch()
+
+    def hint(self):
+        """The title as blanks (its first letter in, near the end), once the hints are on; None before."""
+        if self.phase != "guess" or not self.hint_stage or self.card is None:
+            return None
+        title = self.cards[self.card].title
+        first = next((index for index, char in enumerate(title) if char.isalnum()), None)
+        return hint_text(title, {first} if self.hint_stage >= 2 else set())
 
     # ── actions ───────────────────────────────────────────────────────────
     def submit(self, key, event, now):
@@ -327,6 +379,8 @@ class Game(PartyGame):
                 return False
             if event.get("choice") == NEW_PHRASES:
                 return self._new_phrases(now)
+            if "tag" in event:
+                return self._tag_clue(event.get("question"), event.get("tag"), now)
             return self._clue(event.get("question"), event.get("card"), now)
         return False
 
@@ -344,21 +398,40 @@ class Game(PartyGame):
         return True
 
     def _clue(self, name, reference_id, now):
-        """The Clue Giver compares the secret with something that's up, using a phrase they hold."""
+        """The Clue Giver compares the secret with a guess that's up, using a phrase they hold."""
         reference = next((one for one in self.references if one.id == reference_id), None)
         if name not in self.hand or reference is None or reference_id in self._used_with(name):
             return False
-        self.clues.append((name, reference))
-        self._deal_hand(self._clock(now))
-        if self.phase == "prepare":
-            self._set_phase("guess", self._clock(now), setting="guess")
-        else:
-            self._touch()
+        self.clues.append(Clue(phrase=name, reference=reference))
+        self._given(now, phrases=True)
         return True
 
+    def _tag_clue(self, card_id, name, now):
+        """The Clue Giver says a tag sentence from one of their tag cards (turned round, from the NOT card)."""
+        options = dict(self.tag_cards).get(card_id)
+        if not options or name not in options:
+            return False
+        self.clues.append(Clue(tag=name, negative=card_id == NOT))
+        self.said.add(name)
+        self._given(now, phrases=False)
+        return True
+
+    def _given(self, now, phrases):
+        """A clue's in: a new hand (tag cards always, phrases after a comparison); the first one opens guessing."""
+        clock = self._clock(now)
+        if self.phase == "prepare":
+            self._set_phase("guess", clock, setting="guess")
+        else:
+            self._touch()
+        self._deal_hand(clock, phrases)
+
     def fresh_in(self, now):
-        """Seconds until the Clue Giver can ask for new phrases."""
-        return max(0.0, self.hand_at + self.settings.fresh - self._clock(now))
+        """Seconds until the Clue Giver can ask for new phrases: none once half time has passed since they were
+        dealt, so the rarer tags are a tap away."""
+        clock = self._clock(now)
+        if self._late(clock) and not self.hand_late:
+            return 0.0
+        return max(0.0, self.hand_at + self.settings.fresh - clock)
 
     def _new_phrases(self, now):
         if self.fresh_in(now) > EARLY:
@@ -387,9 +460,11 @@ class Game(PartyGame):
         self.guesses += 1
         keys = self._keys_of(anime)
         there = next((one for one in self.references if one.keys & keys), None)
-        self.last_wrong[key] = (there.title if there else anime.title, there is not None)
         if there is None:
             self.references.append(self._reference(anime, key))
+            self.last_wrong[key] = (anime.title, False)
+        else:
+            self.last_wrong[key] = (there.title, True)
         self._touch()
         return True
 
@@ -431,17 +506,30 @@ class Game(PartyGame):
             self.phase == "result" and self._clock(now) - self.clock_start >= REVEAL_AT))
 
     # ── scoring ───────────────────────────────────────────────────────────
-    def reward(self, tier):
-        """What an anime of that popularity group is worth to the Clue Giver, if it's guessed."""
-        return (self.settings.easy, self.settings.medium, self.settings.hard)[tier]
+    def solver_bonus(self, tier):
+        """The guesser's extra for an anime of that popularity group."""
+        return (0, self.settings.solver_medium, self.settings.solver_hard)[tier]
+
+    def giver_bonus(self, tier):
+        """The Clue Giver's extra for an anime of that popularity group."""
+        return (0, self.settings.medium, self.settings.hard)[tier]
+
+    def time_points(self, seconds):
+        """What a right guess this many seconds in is worth before the difficulty: full in the first BAND seconds,
+        one less for each BAND after, never below 1 (unless the setting is 0)."""
+        top = self.settings.solver
+        return max(min(1, top), top - int(seconds // BAND))
 
     def used(self):
         """How many of each player's guesses have been in a clue, each counted once."""
-        return Counter(reference.owner for reference in {one.id: one for _name, one in self.clues}.values()
+        return Counter(reference.owner for reference in
+                       {clue.reference.id: clue.reference for clue in self.clues if clue.reference}.values()
                        if reference.owner is not None)
 
     def helpers(self):
-        """Whoever had the most guesses used, everyone tied, in turn order."""
+        """Whoever had the most guesses used, everyone tied, in turn order, once someone has got it."""
+        if self.winner is None:
+            return []
         used = self.used()
         most = max(used.values(), default=0)
         return [key for key in self.rotation if most and used[key] == most]
@@ -451,8 +539,10 @@ class Game(PartyGame):
             return
         results = Counter()
         if self.winner is not None:
-            results[self.winner] += self.settings.solver
-            results[self.giver] += self.reward(self.cards[self.card].tier)
+            tier, base = self.cards[self.card].tier, self.time_points(self.solved_in)
+            self.points = {"solver": base + self.solver_bonus(tier), "giver": base + self.giver_bonus(tier)}
+            results[self.winner] += self.points["solver"]
+            results[self.giver] += self.points["giver"]
         for key in self.helpers():
             results[key] += self.settings.helper
         self.results = {key: points for key, points in results.items() if points}
@@ -466,8 +556,6 @@ class Game(PartyGame):
     def finish(self, now):
         if self.phase == "finished":
             return
-        if self.phase == "guess" and self.helpers():    # points already earned still count
-            self._score()
         self.paused = False
         self.pause_time = None
         self._set_phase("finished", now)
@@ -499,7 +587,9 @@ class Game(PartyGame):
             "seconds": self.solved_in,
             "guesses": self.guesses,
             "references": [{"title": one.title, "by": name.get(one.owner)} for one in self.references],
-            "clues": [{"phrase": phrase, "anime": one.title} for phrase, one in self.clues],
+            "clues": [{"phrase": clue.phrase, "anime": clue.reference.title} if clue.phrase
+                      else {"tag": clue.tag, "not": clue.negative} for clue in self.clues],
+            "hints": self.hint_stage,
             "new_phrases": self.fresh_hands,
             "used": {name[key]: count for key, count in self.used().items()},
             "points": {name[key]: points for key, points in self.results.items()},
@@ -508,17 +598,37 @@ class Game(PartyGame):
     def card_view(self, card_id):
         card = self.cards[card_id]
         return {"id": card.id, "title": card.title, "alt": card.alt, "cover": card.cover,
-                "difficulty": TIERS[card.tier], "points": self.reward(card.tier)}
+                "difficulty": TIERS[card.tier], "bonus": self.giver_bonus(card.tier)}
+
+    @staticmethod
+    def clue_view(clue):
+        """A clue to show: the words before the highlighted part, the highlighted part (an anime's title, or a tag's
+        words), the words after it, and its full stop; a comparison has its anime's cover too."""
+        if clue.phrase:
+            title = clue.reference.title
+            return {"text": PHRASES[clue.phrase].text, "title": title, "after": "", "end": ending(title),
+                    "cover": clue.reference.cover}
+        stem, words, after = sentence_parts(clue.tag, clue.negative)
+        return {"text": stem, "title": words, "after": after, "end": ".", "cover": None}
 
     def _references_view(self, name, full):
-        """What's up, in order. Guessers' pages get it with every guess and clue, so theirs leaves out the covers and
-        ids (party games go light on the tunnel); the Clue Giver's and the screen's have everything."""
-        used = Counter(reference.id for _phrase, reference in self.clues)
+        """The guesses, in order. Guessers' pages get it with every guess and clue, so theirs leaves out the covers
+        and ids (party games go light on the tunnel); the Clue Giver's and the screen's have everything. It only ever
+        grows at its end."""
+        used = Counter(clue.reference.id for clue in self.clues if clue.reference)
         rows = []
         for reference in self.references:
             row = {"title": reference.title, "by": name.get(reference.owner), "used": used[reference.id]}
             rows.append({**row, "id": reference.id, "cover": reference.cover} if full else row)
         return rows
+
+    def _hand_view(self):
+        return {"hand": [{"id": phrase, "text": PHRASES[phrase].text, "used_with": sorted(self._used_with(phrase))}
+                         for phrase in self.hand],
+                "tags": [{"id": card_id, "label": LABELS[card_id],
+                          "options": [dict(zip(("stem", "words", "after"), sentence_parts(tag, card_id == NOT)),
+                                           id=tag) for tag in tags]}
+                         for card_id, tags in self.tag_cards if tags]}
 
     def view(self, now, key=None, host=False):
         active = self._active()
@@ -533,8 +643,10 @@ class Game(PartyGame):
         helpers = self.helpers() if answered else []
         # On the screen (and for the theme and the info popup) the answer turns over after who got it.
         shown = self._answer_shown(now)
-        reference = self.clues[-1][1] if self.clues and phase in ("guess", "result") and not shown else None
+        compared = next((clue.reference for clue in reversed(self.clues) if clue.reference), None)
+        reference = compared if phase in ("guess", "result") and not shown else None
         wrong = self.last_wrong.get(key) if phase == "guess" else None
+        chosen = self.card is not None and phase in ("prepare", "guess", "result", "recap")
         return {
             **self._base_view(now, key),
             "giver": name.get(self.giver) if playing else None,
@@ -545,26 +657,31 @@ class Game(PartyGame):
             "deal": self.deal,
             "reroll": self.settings.reroll,
             "can_clue": giving,
-            "can_guess": phase == "guess" and key in self.guessers() and key in active,
             "target": self.card_view(self.card) if self.card and giving else None,
-            "hand": [{"id": phrase, "text": PHRASES[phrase].text, "used_with": sorted(self._used_with(phrase))}
-                     for phrase in self.hand] if giving else [],
+            **(self._hand_view() if giving else {"hand": [], "tags": []}),
             "fresh_in": round(self.fresh_in(now), 1) if giving else None,
             "fresh_seconds": self.settings.fresh,
+            "difficulty": TIERS[self.cards[self.card].tier] if chosen else None,
+            "hint": self.hint(),
+            "hints": self.settings.hints,
             "card": self.card_view(self.card) if self.card and answered and (shown or key is None) else None,
             "references": self._references_view(name, full=key is None or giver) if up else [],
-            "clues": [{"text": PHRASES[phrase].text, "title": one.title, "cover": one.cover, "end": ending(one.title)}
-                      for phrase, one in self.clues] if up else [],
+            "clues": [self.clue_view(clue) for clue in self.clues] if up else [],
             "own_wrong": {"title": wrong[0], "repeat": wrong[1]} if wrong else None,
             "winner": name.get(self.winner) if answered else None,
+            "seconds": self.solved_in if answered else None,
+            "points": dict(self.points) if answered else {},
             "helpers": [{"name": name[player], "used": used[player]} for player in helpers],
             "awards": [{"name": name[player], "points": points} for player, points in self.results.items()]
             if answered else [],
             "answer_revealed": shown,
             "playing": self.card if shown else reference.id if reference else None,
-            "scoring": {"solver": self.settings.solver, "giver": [self.reward(tier) for tier in range(len(TIERS))],
+            "scoring": {"solver": self.settings.solver, "band": BAND,
+                        "solver_bonus": [self.solver_bonus(tier) for tier in range(len(TIERS))],
+                        "giver_bonus": [self.giver_bonus(tier) for tier in range(len(TIERS))],
                         "helper": self.settings.helper},
             "guess_seconds": self.settings.guess,
+            "can_guess": phase == "guess" and key in self.guessers() and key in active,
             "last_turn": phase == "recap" and self._limits_reached(),
             "seats": [{"name": self.seats[player].name} for player in self.rotation
                       if player in active and phase == "lobby"],
@@ -574,5 +691,6 @@ class Game(PartyGame):
     def player_view(self, now, key, host=False):
         view = self.view(now, key, host=host)
         if self.phase == "result" and not view["answer_revealed"]:
-            view.update(card=None, helpers=[], awards=[])
+            view.update(card=None, helpers=[], awards=[], points={})
         return view
+

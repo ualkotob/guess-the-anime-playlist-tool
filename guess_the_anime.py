@@ -209,6 +209,7 @@ def finish_startup():
     transport.update_playlist_name()
     transport.update_current_index()
     updates_io.check_for_local_metadata_package()
+    playlist_ops.ensure_starter_playlist()
     if state.config.startup_check_metadata:
         root.after(3000, updates_io.check_for_metadata_updates)
     if state.config.startup_check_censors:

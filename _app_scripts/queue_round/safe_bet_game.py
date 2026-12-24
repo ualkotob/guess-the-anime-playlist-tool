@@ -6,8 +6,9 @@ safe_bet_categories); only the chosen one is shown. Once a round (a setting) the
 three for new ones; the old ones don't come back. The others then bet in secret: their bets show only at the
 end of the turn, and the board shows who has bet. Then a 3, 2, 1 countdown (the namer can start typing a search),
 and on GO the namer names anime through the answer search, against a clock that starts over with each right
-answer. Any season or spin-off of a show that fits counts, once per show;
-the first anime that doesn't fit ends the turn, as does the clock running out. So does a count past every bet:
+answer. Any season or spin-off of a show that fits counts, once per show; release dates, title letters, types
+and low scores use the selected anime.
+The first anime that doesn't fit ends the turn, as does the clock running out. So does a count past every bet:
 no more answers could change the scores.
 
 Scoring: the closest bet to the final count scores, over or under (ties all do), an exact one more. A setting
@@ -35,6 +36,7 @@ NAMER_GRACE = 6.0       # seconds the namer can be gone (a dropped connection) b
 ANSWER_GAP = 0.5        # seconds between answers (a double tap counts once)
 TYPING_LENGTH = 40      # characters of the namer's search the TV shows
 TYPING_RESULTS = 5      # ...and results under it
+BEAT_SECONDS = 3        # let the final correct answer and the celebration land before revealing the bets
 READY_SECONDS = 3       # the countdown before the naming: 3, 2, 1, then GO and the clock starts
 
 
@@ -118,7 +120,7 @@ class Game(PartyGame):
 
     def badge_name(self):
         """The namer, for the scoreboard's badge."""
-        if self.phase in ("pick", "bet", "ready", "run", "result") and self.namer in self.seats:
+        if self.phase in ("pick", "bet", "ready", "run", "success", "result") and self.namer in self.seats:
             return self.seats[self.namer].name
         return None
 
@@ -309,6 +311,8 @@ class Game(PartyGame):
             self._set_phase("run", now, setting="answer")
         elif self.phase == "run":
             self._end_run(now, "time")
+        elif self.phase == "success":
+            self._set_phase("result", now, setting="result")
         elif self.phase == "result":
             self._set_phase("recap", now, RECAP_SECONDS)
         elif self.phase == "recap":
@@ -328,7 +332,10 @@ class Game(PartyGame):
             {self.mistake.franchise} if self.mistake else set()))
         for example in self.examples:
             self.cards[example.id] = self.catalog.get(example.id) or example
-        self._set_phase("result", now, setting="result")
+        if ending == "beat":
+            self._set_phase("success", now, BEAT_SECONDS)
+        else:
+            self._set_phase("result", now, setting="result")
 
     def _score(self):
         if self.scored or self.category is None:
@@ -376,15 +383,14 @@ class Game(PartyGame):
             "category": self.category.text,
             "namer": name.get(self.namer),
             # Titles only: a "filename" would count the turn as a played theme.
-            "named": [anime.title for anime in self.answers],
-            "mistake": self.mistake.title if self.mistake else None,
+            "named": [self.category.answer_title(anime) for anime in self.answers],
+            "mistake": self.category.answer_title(self.mistake) if self.mistake else None,
             "bets": {name[key]: bet for key, bet in self.bets.items() if key in name},
             "points": {name[key]: points for key, points in self.results.items() if key in name},
         }
 
-    @staticmethod
-    def anime_view(anime):
-        return {"id": anime.id, "title": anime.title, "cover": anime.cover}
+    def anime_view(self, anime):
+        return {"id": anime.id, "title": self.category.answer_title(anime), "cover": anime.cover}
 
     def player_view(self, now, key, host=False):
         return self.view(now, key, host=host)
@@ -393,7 +399,7 @@ class Game(PartyGame):
         active = self._active()
         name = {player: seat.name for player, seat in self.seats.items()}
         phase = self.phase
-        playing = phase in ("pick", "bet", "ready", "run", "result", "recap")
+        playing = phase in ("pick", "bet", "ready", "run", "success", "result", "recap")
         revealed = phase in ("result", "recap") or (phase == "finished" and self.cut_short)
         namer = key is not None and key == self.namer
         bettors = [{"name": name[player], "in": player in self.bets,
@@ -417,8 +423,9 @@ class Game(PartyGame):
             "can_bet": key in self.bettors() and key in active and phase == "bet",
             "can_search": namer and phase in ("ready", "run"),       # typing from the countdown...
             "can_name": namer and phase == "run",                       # ...answering from GO
-            "category": {"text": self.category.text, "kind": self.category.kind, "hide": self.category.hide}
-            if self.category and phase in ("bet", "ready", "run", "result", "recap", "finished") else None,
+            "category": {"text": self.category.text, "kind": self.category.kind, "hide": self.category.hide,
+                         "specific_search": self.category.specific_search}
+            if self.category and phase in ("bet", "ready", "run", "success", "result", "recap", "finished") else None,
             "bettors": bettors,
             "betting": sum(player in active for player in self.bettors()) if phase == "bet" else 0,
             "bets_in": sum(player in self.bets for player in self.bettors()),
@@ -426,7 +433,7 @@ class Game(PartyGame):
             "count": len(self.answers),
             "answers": [self.anime_view(anime) for anime in self.answers] if playing or revealed else [],
             "mistake": self.anime_view(self.mistake) if self.mistake and revealed else None,
-            "ending": self.ending if revealed else None,
+            "ending": self.ending if revealed or phase == "success" else None,
             "examples": [self.anime_view(anime) for anime in self.examples] if revealed else [],
             "known": self.category.known if self.category and revealed else None,
             "namer_points": self.results.get(self.namer, 0) if revealed else None,

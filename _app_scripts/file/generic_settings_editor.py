@@ -199,6 +199,7 @@ def open_generic_settings_editor(
                 entry.destroy()
 
             entry.bind('<Return>', save_edit)
+            entry.bind('<KP_Enter>', save_edit)
             entry.focus()
             return
 
@@ -220,6 +221,7 @@ def open_generic_settings_editor(
             entry.destroy()
 
         entry.bind('<Return>', save_edit)
+        entry.bind('<KP_Enter>', save_edit)
         entry.focus()
 
     def apply_changes():

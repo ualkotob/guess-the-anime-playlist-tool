@@ -330,14 +330,17 @@ def open_youtube_bonus_template_editor(video_id):
     tk.Button(btn_frame, text="COPY FORWARD", font=font_big, bg="#224466", fg=fg,
               command=copy_forward).pack(side="left", padx=(16, 2))
     copy_forward_var = tk.StringVar(value=str(calc_common_gap()) if len(questions) >= 2 else "30")
-    tk.Entry(btn_frame, textvariable=copy_forward_var, font=font_big, width=4,
-             bg=entry_bg, fg=fg, insertbackground=fg, justify="center").pack(side="left", padx=2)
+    copy_entry = tk.Entry(btn_frame, textvariable=copy_forward_var, font=font_big, width=4,
+                          bg=entry_bg, fg=fg, insertbackground=fg, justify="center")
+    copy_entry.pack(side="left", padx=2)
+    windowing.bind_submit(copy_entry, copy_forward)
     tk.Label(btn_frame, text="s", font=font_big, bg=bg, fg=fg).pack(side="left")
     tk.Button(btn_frame, text="⟳", font=font_big, bg="#333", fg=fg,
               command=recalc_gap).pack(side="left", padx=(2, 0))
     save_btn = tk.Button(btn_frame, text="SAVE", font=font_big, bg="#333", fg=fg,
                          command=save_all)
     save_btn.pack(side="right", padx=8)
+    windowing.bind_form_submit(top, save_all)
 
     if not questions:
         questions.append({

@@ -4,7 +4,7 @@
 - A * before a category marks it easy: most players can name plenty of anime for it. Every offer has one (when
   at least 30 well-known anime fit it).
 - The namer is offered three categories: an easy one, and two of different kinds: the sections up to [Data] (the
-  anime's tags and genres), [Data], [Years], and the studio and theme-artist categories the game makes from the
+  anime's tags and genres), [Data], [Years], [Letters], and the studio and theme-artist categories the game makes from the
   metadata itself. One of the three is always a tag or genre.
 - After the first | comes which anime fit the category, from their MAL and AniList details:
     tag: Pirates             an AniList tag (an answer counts at any rank; the category is only offered when
@@ -15,15 +15,16 @@
     episodes: 100+           at least that many episodes
     score: 8.5+ or 6.5-      rated at least, or under, that on MAL
     popular: 100             in MAL's that-many most popular
-    years: 2000-2004         aired in those years (-1999 for anything before 2000)
-    year: last / year: this  last year or this year; season: latest for the latest season
+    years: 2000-2004         first aired or released in those years (-1999 for anything before 2000)
+    year: last / year: this  first released last year or this year; season: latest for the latest season
+    letter: a               English or Japanese title starts with A (one letter A–Z)
   Separate alternatives with ;  (tag: Vampire; theme: Vampire), and join must-haves with &.
-- Any season or spin-off of a show counts when one of them fits, except for type: and a score under (6.5-):
-  those check the very anime named. {year}, {last year} and {season} in a category's words fill in.
+- Any season or spin-off of a show counts when one of them fits. Release dates, title letters, types and scores
+  under a limit check the very anime named. {year}, {last year} and {season} in a category's words fill in.
 - After the second | come words the namer's search won't find anime by on their own (they still count with
   another word: "vampire knight" finds Vampire Knight for a vampire category). Without them, typing "pirate"
   would list every pirate anime to pick from.
-- A category is offered only when at least 8 well-known anime (100k+ MAL members) fit it.
+- A category is offered only when at least 8 well-known anime (100k+ MAL members) fit it; title letters need 30.
 """
 
 CATEGORIES = r"""
@@ -221,13 +222,41 @@ Anime based on a web manga | source: Web manga
 Anime based on a novel | source: Novel
 
 [Years]
-Anime from before 2000 | years: -1999
-Anime from 2000 to 2004 | years: 2000-2004
-Anime from 2005 to 2009 | years: 2005-2009
-Anime from 2010 to 2014 | years: 2010-2014
-Anime from 2015 to 2019 | years: 2015-2019
-Anime from 2020 to 2024 | years: 2020-2024
-Anime from {last year} | year: last
-Anime from {year} | year: this
-Anime from {season} | season: latest
+Anime first aired/released before 2000 | years: -1999
+Anime first aired/released in 2000–2004 | years: 2000-2004
+Anime first aired/released in 2005–2009 | years: 2005-2009
+Anime first aired/released in 2010–2014 | years: 2010-2014
+Anime first aired/released in 2015–2019 | years: 2015-2019
+Anime first aired/released in 2020–2024 | years: 2020-2024
+Anime first aired/released in {last year} | year: last
+Anime first aired/released in {year} | year: this
+Anime that premiered in {season} | season: latest
+
+[Letters]
+Anime titles starting with A | letter: a
+Anime titles starting with B | letter: b
+Anime titles starting with C | letter: c
+Anime titles starting with D | letter: d
+Anime titles starting with E | letter: e
+Anime titles starting with F | letter: f
+Anime titles starting with G | letter: g
+Anime titles starting with H | letter: h
+Anime titles starting with I | letter: i
+Anime titles starting with J | letter: j
+Anime titles starting with K | letter: k
+Anime titles starting with L | letter: l
+Anime titles starting with M | letter: m
+Anime titles starting with N | letter: n
+Anime titles starting with O | letter: o
+Anime titles starting with P | letter: p
+Anime titles starting with Q | letter: q
+Anime titles starting with R | letter: r
+Anime titles starting with S | letter: s
+Anime titles starting with T | letter: t
+Anime titles starting with U | letter: u
+Anime titles starting with V | letter: v
+Anime titles starting with W | letter: w
+Anime titles starting with X | letter: x
+Anime titles starting with Y | letter: y
+Anime titles starting with Z | letter: z
 """

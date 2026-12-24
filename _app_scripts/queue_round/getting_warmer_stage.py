@@ -1,7 +1,9 @@
 """Getting Warmer board on the mpv window: the clues on the left, what's been guessed on the right.
 
-The latest comparison is the big thing on the screen, beside the cover of its reference anime. Earlier comparisons
-stay underneath in the same panel, newest first. Every guess enters at the top of the right-hand list with who made
+The latest clue is the big thing on the screen: a comparison beside the cover of its reference anime, or a tag
+sentence across the panel, with its highlighted part (the anime's title, or the tag's words). Earlier clues stay
+underneath in the same panel, newest first. The difficulty is on the latest clue's label, and the title hint, once
+it's up, takes the header, as in Fan Art. Every guess enters at the top of the right-hand list with who made
 it and whether a clue has used it. New entries push the previous ones down. A new clue pops in with a sound, and
 the guess it uses lights up in the list if it is visible.
 
@@ -10,11 +12,13 @@ clues beside it. The bottom of the screen is kept for the anime's info popup the
 """
 
 import math
+import re
 
 from PIL import Image, ImageDraw
 
 from _app_scripts.playback import osd_text
-from _app_scripts.queue_round.getting_warmer_game import REVEAL_AT
+from _app_scripts.queue_round.fan_art_stage import spaced
+from _app_scripts.queue_round.getting_warmer_game import HINT_BLANKS, HINT_LETTER, REVEAL_AT
 from _app_scripts.queue_round.party_stage import (
     CARD_ASPECT, IMAGE_ASPECT, RECAP_DONE, PartyStage, _drawable, _fit, _font, _mid_ink, _need_more, _panel_colors,
     _smooth, _width,
@@ -42,28 +46,41 @@ def points_text(points):
 
 
 def rules_lines(view):
-    return (
-        "Each round, one player is the **Clue Giver**: they secretly choose one of three anime, **easy, medium or hard**.",
+    lines = [
+        "Each round, one player is the **Clue Giver**: they secretly choose one of three anime, **easy, medium or "
+        "hard**. Everyone sees which.",
         "Everyone else **guesses as often as they like**, searching for anime by name. Any season or spin-off of the "
         "right show counts.",
-        "The Clue Giver **prepares the first clue** before guessing opens. Guesses go up on the screen as references.",
-        "Clues **compare the secret with a reference anime**, using six phrases that refresh after each clue.",
-        "The **first right guess** ends the round, and the next player gives the clues.",
-    )
+        "Clues say what it **is or has** (“It's set in the past.”), or **compare it with a guess** (“It reminds me "
+        "of K-On!”). The first one comes before guessing opens.",
+        "From **half time**, rarer and more telling clues can come up.",
+    ]
+    if view.get("hints"):
+        lines.append(f"With **{HINT_BLANKS} seconds left** the title shows as blanks, and its first letter with "
+                     f"{HINT_LETTER} left.")
+    lines.append("The **first right guess** ends the round, and the next player gives the clues.")
+    return tuple(lines)
 
 
 def scoring_lines(view):
     scoring = view["scoring"]
-    easy, medium, hard = scoring["giver"]
-    return (f"**First right guess:** +{points_text(scoring['solver'])}, whatever the difficulty.",
-            f"**Clue Giver, if it's guessed:** easy +{easy}, medium +{medium}, hard +{hard}.",
-            f"**Most guesses used in clues:** +{points_text(scoring['helper'])}, even if nobody gets it. Each guess "
+    band, solver = scoring["band"], scoring["solver"]
+    _easy, solver_medium, solver_hard = scoring["solver_bonus"]
+    _easy, giver_medium, giver_hard = scoring["giver_bonus"]
+    return (f"**Right guess:** +{points_text(solver)} in the first {band} seconds, then 1 less every {band} seconds. "
+            "The guesser and the Clue Giver both score it.",
+            f"**Medium or hard anime:** the guesser +{solver_medium} / +{solver_hard}, the Clue Giver "
+            f"+{giver_medium} / +{giver_hard} on top.",
+            f"**Most guesses used in clues:** +{points_text(scoring['helper'])}, if someone gets it. Each guess "
             "counts once, and ties all score.")
 
 
 def header_text(view):
-    return {"pick": "CHOOSING AN ANIME", "prepare": "PREPARING THE FIRST CLUE", "guess": "GUESS THE ANIME", "result": "THE ANSWER", "recap": "ROUND SCORES",
-            "finished": "FINAL STANDINGS"}.get(view["phase"], "GETTING WARMER")
+    if view["phase"] == "guess" and view.get("hint"):
+        return spaced(view["hint"])
+    return {"pick": "CHOOSING AN ANIME", "prepare": "PREPARING THE FIRST CLUE", "guess": "GUESS THE ANIME",
+            "result": "THE ANSWER", "recap": "ROUND SCORES", "finished": "FINAL STANDINGS"}.get(view["phase"],
+                                                                                              "GETTING WARMER")
 
 
 def info_text(view, join_url=""):
@@ -87,7 +104,11 @@ def _lay_out(clue, px, width, bold):
     stem_font = osd_text._get_ass_font(max(8, int(px)), bold=bold)
     title = _drawable(clue["title"])
     title_font = _font(px, title)
-    words = [(word, False) for word in clue["text"].split()] + [(word, True) for word in title.split()]
+    # "a", "an" and "the" go with the word after them, so a line never ends on a highlighted "a".
+    marked = re.sub(r"\b(a|an|the) (?=\S)", "\\1\u00a0", title, flags=re.IGNORECASE)
+    words = ([(word, False) for word in clue["text"].split()]
+             + [(word.replace("\u00a0", " "), True) for word in marked.split(" ") if word]
+             + [(word, False) for word in (clue.get("after") or "").split()])
     space = _width(stem_font, " ") * 1.15
     lines, line, used = [], [], 0
     for word, is_title in words:
@@ -132,10 +153,11 @@ def draw_clue(draw, x, y, px, laid, ink, end, band=None, center_width=None):
             if suffix:
                 line_width += suffix_gap + _width(stem_font, suffix)
             left += (center_width - line_width) / 2
-        first = next((place for place, (_word, is_title) in enumerate(line) if is_title), None)
-        if band and first is not None:
+        marked = [place for place, (_word, is_title) in enumerate(line) if is_title]
+        if band and marked:
+            first, last = marked[0], marked[-1]
             before = sum(_width(stem_font, word) + space for word, _ in line[:first])
-            size = sum(_width(title_font, word) for word, _ in line[first:]) + space * (len(line) - first - 1)
+            size = sum(_width(title_font, word) for word, _ in line[first:last + 1]) + space * (last - first)
             draw.rectangle((round(left + before - px * .12), round(mid - px * .6), round(left + before + size + px * .12),
                             round(mid + px * .6)), fill=band[0])
         for word, is_title in line:
@@ -165,7 +187,7 @@ def stacked_rows(count, room, min_height, max_height, added=0, progress=1.0):
 class Stage(PartyStage):
     HEADER, INFO, TURN = HEADER, INFO, TURN
     CLOCKED_PHASES = ("result",)
-    SOUNDS = ("clue", "got_it_1", "tada", "nobody")
+    SOUNDS = ("clue", "hint", "got_it_1", "tada", "nobody")
 
     def __init__(self, player):
         super().__init__(player)
@@ -173,13 +195,14 @@ class Stage(PartyStage):
         self.seen = None        # (turn, clues, guesses) as last drawn...
         self.clue_at = self.guess_at = -99.0    # ...and when the latest of each came in
         self.clues_added = self.guesses_added = 0
+        self.heard = None       # (turn, clues, hint, cue): what this turn's sounds have covered so far
 
     def render(self, view, now, revision):
         self.now = now
         turn, clues, up = view["turn"], len(view.get("clues") or ()), len(view.get("references") or ())
         if view["phase"] == "guess":
-            if self.seen is None or self.seen[0] != turn:       # the round opens: the starting anime is just there
-                self.seen = (turn, 0, 1)
+            if self.seen is None or self.seen[0] != turn:       # the round opens with its first clue
+                self.seen = (turn, 0, 0)
                 self.clue_at = self.guess_at = -99.0
                 self.clues_added = self.guesses_added = 0
             if clues > self.seen[1]:
@@ -188,8 +211,22 @@ class Stage(PartyStage):
             if up > self.seen[2]:
                 self.guesses_added = up - self.seen[2]
                 self.guess_at = now
-            self.seen = (turn, clues, max(up, 1))
+            self.seen = (turn, clues, up)
         super().render(view, now, revision)
+
+    def _latest_sound(self, view):
+        """The turn's latest sound while guessing: each clue, or the title hint showing or gaining its letter. It
+        stays the cue until the next one, so the board repainting doesn't play it again."""
+        turn, clues, hint = view["turn"], len(view["clues"]), view.get("hint")
+        if self.heard is None or self.heard[0] != turn:
+            self.heard = (turn, 0, None, None)
+        _turn, heard_clues, heard_hint, cue = self.heard
+        if clues > heard_clues:
+            cue = ("clue", clues)
+        elif hint and hint != heard_hint:
+            cue = ("hint", hint)
+        self.heard = (turn, clues, hint, cue)
+        return cue
 
     def header_text(self, view):
         return header_text(view)
@@ -227,8 +264,7 @@ class Stage(PartyStage):
         elif phase in ("pick", "prepare"):
             self._draw_choosing(canvas, view, area, since)
         elif phase == "guess":
-            count = len(view["clues"])
-            self.frame_sound = ("clue", count) if count else None
+            self.frame_sound = self._latest_sound(view)
             self._draw_round(canvas, view, area)
         elif phase == "result" and view.get("card"):
             self._draw_result(canvas, view, area, since)
@@ -252,7 +288,10 @@ class Stage(PartyStage):
                 continue
             y = top + round((1 - rise) * height * .12)
             self._card(canvas, left + index * (card_w + gap), y, card_w, card_h, face_down=True)
-        text = "Guessing starts with the first clue" if count == 1 else "Get ready to guess"
+        text = "Get ready to guess"
+        if count == 1 and view.get("difficulty"):
+            level = view["difficulty"].lower()
+            text = f"You will be guessing {'an' if level[0] in 'aeiou' else 'a'} {level} difficulty anime"
         font, text = _fit(text, self.fs(34), 10, (x1 - x0) * .8)
         box_w = round(_width(font, text)) + round(font.size * 1.6)
         box = ((x0 + x1 - box_w) // 2, top + card_h + gap, (x0 + x1 + box_w) // 2, top + card_h + gap + line_h)
@@ -296,14 +335,19 @@ class Stage(PartyStage):
         label_h = round(small.size * 1.5)
         card_h = height - 2 * pad - label_h
         card_w = round(card_h * IMAGE_ASPECT)
-        cover = {"id": clue["title"], "title": clue["title"], "cover": clue["cover"]}
         cover_x = ox + width - pad - card_w
-        self._card(layer, cover_x, oy + pad + label_h, card_w, card_h, card=cover)
-        self.hitboxes.append(((x1 - pad - card_w, y0 + pad + label_h, x1 - pad, y1 - pad), cover))
-        label_font, label = _fit("REFERENCE ANIME", small.size, 8, card_w)
-        draw.text((cover_x + card_w / 2, oy + pad + label_h / 2), label, font=label_font, fill=_mid_ink(), anchor="mm")
+        if clue.get("cover"):       # a comparison: its anime's cover beside it
+            cover = {"id": clue["title"], "title": clue["title"], "cover": clue["cover"]}
+            self._card(layer, cover_x, oy + pad + label_h, card_w, card_h, card=cover)
+            self.hitboxes.append(((x1 - pad - card_w, y0 + pad + label_h, x1 - pad, y1 - pad), cover))
+            label_font, label = _fit("REFERENCE ANIME", small.size, 8, card_w)
+            draw.text((cover_x + card_w / 2, oy + pad + label_h / 2), label, font=label_font, fill=_mid_ink(),
+                      anchor="mm")
+        else:                       # a tag sentence: the whole panel
+            cover_x = ox + width
         left, right = ox + pad, cover_x - pad
-        label = f"CLUE {len(view['clues'])} · {view['giver'] or 'CLUE GIVER'}"
+        difficulty = f"{view['difficulty'].upper()} ANIME · " if view.get("difficulty") else ""
+        label = f"{difficulty}CLUE {len(view['clues'])} · {view['giver'] or 'CLUE GIVER'}"
         label_font, label = _fit(label, small.size, 8, right - left)
         draw.text((left, oy + pad + label_h / 2), label, font=label_font,
                   fill=_mid_ink(), anchor="lm")
@@ -328,7 +372,8 @@ class Stage(PartyStage):
         draw.rectangle(box, outline=self._highlight()[0], width=width)
 
     def _draw_history(self, canvas, clues, box, heading, *, ink=None, added=0, progress=1.0):
-        """Earlier comparisons, most recent first, with older rows sliding out at the bottom."""
+        """Earlier clues, most recent first, with older rows sliding out at the bottom. Text only: the titles are
+        highlighted, and a cover on some rows and not others would leave the clues starting in two places."""
         draw = ImageDraw.Draw(canvas)
         x0, y0, x1, y1 = box
         if ink is None:
@@ -347,10 +392,8 @@ class Stage(PartyStage):
         layer = Image.new("RGBA", (x1 - x0, room))
         first_hitbox = len(self.hitboxes)
         row_draw = ImageDraw.Draw(layer)
-        thumb_h = round(row_h * .88)
-        thumb_w = round(thumb_h * IMAGE_ASPECT)
         number_w = round(_width(small, "00")) + round(pad * .6)
-        left = pad + number_w + thumb_w + round(pad * .8)
+        left = pad + number_w + round(pad * .4)
         width = layer.width - pad - left
         # Close to one size for every row, so it reads as a list, without one long clue making them all tiny.
         most, least = min(self.fs(27), row_h * .62), self.fs(12)
@@ -362,7 +405,6 @@ class Stage(PartyStage):
             clue = clues[-index - 1]
             mid = y + row_h / 2
             row_draw.text((pad, mid), str(len(clues) - index), font=count_font, fill=_mid_ink(), anchor="lm")
-            self._thumb(layer, clue, pad + number_w, round(mid - thumb_h / 2), thumb_w, thumb_h)
             size, laid = fit_clue(clue, width, row_h, px, min(px, least), bold=False, rows=2)
             draw_clue(row_draw, left, mid - len(laid[0]) * size * 1.3 / 2, size, laid, ink, clue["end"])
         self._paste_rows(canvas, layer, x0, top, first_hitbox)
@@ -402,7 +444,8 @@ class Stage(PartyStage):
                   fill=_mid_ink(), anchor="lm")
         top = y0 + pad + round(small.size * 1.6)
         room = y1 - round(pad * .6) - top
-        lit = view["clues"][-1]["title"] if view["clues"] and self.now - self.clue_at < CLUE_LIT else None
+        latest = view["clues"][-1] if view["clues"] else None
+        lit = latest["title"] if latest and latest.get("cover") and self.now - self.clue_at < CLUE_LIT else None
         if not rows or room <= 0:
             return
         progress = _smooth((self.now - self.guess_at) / GUESS_IN)
@@ -433,7 +476,7 @@ class Stage(PartyStage):
         uses = "USED" if row["used"] else ""
         uses_w = round(_width(chip_font, uses)) + chip_font.size if uses else 0
         if row["by"] is None:
-            draw.text((left, mid), "WE START HERE", font=chip_font, fill=_mid_ink(), anchor="lm")
+            draw.text((left, mid), "FROM THE CLUE GIVER", font=chip_font, fill=_mid_ink(), anchor="lm")
         else:
             self._name_chip(draw, left, mid, row["by"], chip_font, width=max(chip_font.size * 3, x1 - left - uses_w))
         if uses:
@@ -481,12 +524,15 @@ class Stage(PartyStage):
         x0, y0, x1, _y1 = box
         width = x1 - x0
         scoring, winner, card = view["scoring"], view.get("winner"), view["card"]
+        points = view.get("points") or {}
         helpers = view.get("helpers") or []
         lines = []
         if winner is not None:
-            lines.append(("GUESSED IT", [winner], scoring["solver"]))
+            seconds = view.get("seconds")
+            lines.append((f"GUESSED IT IN {round(seconds)} SEC" if seconds is not None else "GUESSED IT", [winner],
+                          points.get("solver", 0)))
             if view.get("giver"):
-                lines.append((f"CLUE GIVER, {card['difficulty'].upper()}", [view["giver"]], card["points"]))
+                lines.append((f"CLUE GIVER, {card['difficulty'].upper()}", [view["giver"]], points.get("giver", 0)))
         if helpers:
             used = helpers[0]["used"]
             lines.append((f"MOST GUESSES USED ({used})", [helper["name"] for helper in helpers], scoring["helper"]))

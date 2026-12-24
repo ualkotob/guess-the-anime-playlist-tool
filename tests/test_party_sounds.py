@@ -109,7 +109,8 @@ def test_each_raise_on_a_lot_hits_a_step_higher():
 
 @pytest.mark.parametrize("game", ["safe_bet", "majority", "whod_win", "fake_title", "timeline", "higher_lower",
                                   "imposter", "storyteller", "hot_takes", "fan_art", "plot_points", "vibe_check",
-                                  "bidding_war", "witness", "casting", "cash_out", "getting_warmer"])
+                                  "bidding_war", "witness", "casting", "cash_out", "getting_warmer", "ranking",
+                                  "not_this_year"])
 def test_each_board_makes_its_own_effects_ahead(game):
     import importlib
     from _app_scripts.queue_round.party_sounds import NAMES
@@ -241,13 +242,13 @@ def test_imposter_clues_each_pop_up(monkeypatch):
     assert [at - 1 for _name, at in played] == pytest.approx([0, CLUE_STEP, 2 * CLUE_STEP], abs=2 * FRAME)
 
 
-@pytest.mark.parametrize("vote, guess, sounds", [("imposter", "wrong", ["accuse", "caught", "right"]),
-                                                 ("imposter", "right", ["accuse", "caught", "sneaky"]),
+@pytest.mark.parametrize("vote, guess, sounds", [("imposter", "wrong", ["accuse", "caught", "accuse", "clue", "ban"]),
+                                                 ("imposter", "right", ["accuse", "caught", "accuse", "clue", "sneaky"]),
                                                  ("innocent", None, ["accuse", "cleared"]),
-                                                 ("tied", None, ["accuse", "sneaky"])])
+                                                 ("tied", None, ["accuse", "cleared", "accuse", "cleared", "sneaky"])])
 def test_imposter_verdict_and_last_guess_have_their_say(monkeypatch, vote, guess, sounds):
-    """A drum roll under "NAME is…", then: caught, the wrong player, or nobody accused (they got away). A caught
-    Imposter's last guess: the crew's bells if it's wrong, the sly plucks if it's right; getting away isn't heard
+    """A drum roll under "NAME is…", then: caught or cleared. Tied suspects get their own rolls. A caught
+    Imposter's last guess: the wrong-answer sound if it's wrong, the sly plucks if it's right; getting away isn't heard
     twice."""
     import test_imposter_game as T
     from _app_scripts.queue_round.imposter_game import ACCUSE_SECONDS
@@ -275,7 +276,7 @@ def test_imposter_verdict_and_last_guess_have_their_say(monkeypatch, vote, guess
         now = pump(stage, clock, game, now, 1)
         card = game.secret if guess == "right" else next(card for card in game.grid if card != game.secret)
         assert T.act(game, imposter, now, card=card)
-    pump(stage, clock, game, now, 2)
+    pump(stage, clock, game, now, 8 if guess else 2)
     assert names(played) == sounds
     assert played[1][1] - played[0][1] == pytest.approx(ACCUSE_SECONDS, abs=2 * FRAME)
 
@@ -401,9 +402,10 @@ def test_getting_warmer_marks_each_clue_then_who_got_it_and_the_answer(monkeypat
     assert T.guess(game, "seat1", "kon", now)
     now = pump(stage, clock, game, now, 1)
     assert names(played) == ["clue"]
-    for name in ("kon", T.STARTER):
-        assert T.clue(game, name, now)
+    for name in ("kon", None):                    # a comparison, then a tag sentence
+        assert T.clue(game, name, now) if name else T.say(game, now)
         now = pump(stage, clock, game, now, 1.5)
+    now = pump(stage, clock, game, game.deadline - T.HINT_BLANKS, 1)        # the title as blanks
     if solved:
         assert T.guess(game, "seat2", "frieren", now)
     else:
@@ -411,7 +413,7 @@ def test_getting_warmer_marks_each_clue_then_who_got_it_and_the_answer(monkeypat
     now = pump(stage, clock, game, now, 2)
     stage.paint_key = None                         # a repaint of the same moment
     pump(stage, clock, game, now, 2)
-    assert names(played) == ["clue", "clue", "clue"] + (["got_it_1", "tada"] if solved else ["nobody"])
+    assert names(played) == ["clue", "clue", "clue", "hint"] + (["got_it_1", "tada"] if solved else ["nobody"])
 
 
 def test_vibe_check_board_turns_up_then_each_cover_says_how_its_picks_did(monkeypatch):
@@ -558,3 +560,82 @@ def test_cash_out_each_anime_turns_up_counts_down_then_pays_strikes_cashes_out_o
     # 9 coins dealt 2 each to 4 (8 dealt, 1 left on the path); the 1 picked up by the one cashing out; 7 dealt 2 each to 3.
     assert names(played) == ["card_up", *ticks, "coins_8", "card_up", *ticks, "ban",
                              "card_up", *ticks, "cash_1", "coins_6", "card_up", *ticks, "bust"]
+
+
+def test_ranking_each_answer_lands_with_how_it_went_then_the_rest_turn_up_one_by_one(monkeypatch):
+    """Each answer landing in its place: the bells if anyone got it, the low "slot" if not; first place gets the bright
+    chord or the "aww". Then a card sound for each anime filling in the rest. The board repainting never plays one
+    again."""
+    import test_ranking_game as T
+    from _app_scripts.queue_round.ranking_stage import Stage
+
+    game, _names = T.make_game(players=3)
+    stage, played, clock = make_board(monkeypatch, Stage)
+    now = pump(stage, clock, game, T.START_SECONDS, .5)
+    for key, order in {"seat0": [4, 1, 2, 3, 0, 5], "seat1": [4, 2, 1, 3, 0, 5]}.items():
+        assert T.rank(game, key, order, now)
+    now = pump(stage, clock, game, now, 200, until=lambda g: g.phase == "question")
+    for number in range(1, 5):
+        question = game.questions[-1]
+        options = game._options(question)
+        if number % 2:                          # the odd questions: everyone picks the first option, maybe right
+            for key in game._active():
+                assert T.answer(game, key, options[0], now)
+        now = pump(stage, clock, game, now, 200,
+                   until=lambda g, n=number: g.phase in ("final", "recap") or (g.phase == "question" and len(g.questions) > n))
+    now = pump(stage, clock, game, now, 60, until=lambda g: g.phase == "recap")
+    stage.paint_key = None                         # a repaint of the same moment
+    pump(stage, clock, game, now, 1)
+    expected = [("tada" if q.right else "nobody") if q.place == 1 else ("slot_right" if q.right else "slot_none")
+                for q in game.questions]
+    assert names(played) == expected + ["card_up"] * len(game.fill)
+    assert game.questions[1].right == () and "slot_none" in expected
+
+
+def test_not_this_year_passes_clink_higher_and_a_take_sweeps_rolls_and_lands(monkeypatch):
+    """A new anime pops up; each pass a chip's clink, a step higher for each on the pile; a take sweeps the chips up,
+    rolls the year in, then lands: a thud for a lone card, the latch and bells when it joins a run. The count ends on
+    the bright chord. A repaint never plays one again."""
+    import test_not_this_year_game as T
+    from _app_scripts.queue_round.not_this_year_stage import Stage, thud_weight
+
+    game, _names = T.make_game(players=3, turn=10, reveal=5)
+    stage, played, clock = make_board(monkeypatch, Stage)
+    now = pump(stage, clock, game, T.START_SECONDS, 7, until=lambda g: g.phase == "turn")
+    now = pump(stage, clock, game, now, .5)
+    for _ in range(2):
+        assert T.act(game, game._player(), "pass", now)
+        now = pump(stage, clock, game, now, .5)
+    taker = game._player()
+    year = game.cards[game.current].year
+    assert T.act(game, taker, "take", now)
+    now = pump(stage, clock, game, now, 5.5, until=lambda g: g.phase == "turn")
+    weight = thud_weight(year - game.first + 3, 3, 33)
+    assert names(played) == ["card_up", "card_up", "clink_1", "clink_2", "grab_2", "year_roll", f"thud_{weight}",
+                             "card_up"]
+
+    # A card next to one the taker holds joins a run.
+    played.clear()
+    year = game.cards[game.current].year
+    neighbour = next(card.id for card in game.pool.cards if card.year == year + 1)
+    game.taken[game._player()].append(neighbour)
+    assert T.act(game, game._player(), "take", now)
+    now = pump(stage, clock, game, now, 5.5, until=lambda g: g.phase == "turn")
+    assert names(played) == ["year_roll", "run", "card_up"]
+
+    # The count: chips counted out per player, then the chord. A repaint plays nothing again.
+    for key in game.players:
+        game.taken[key] = []
+    game.deck = game.deck[-1:]
+    while game.phase != "count":
+        if game.phase == "turn":
+            assert T.act(game, game._player(), "take", now)
+        now = pump(stage, clock, game, now, 6, until=lambda g: g.phase in ("turn", "count"))
+    played.clear()
+    now = pump(stage, clock, game, now, 30, until=lambda g: g.phase == "recap")
+    counted = [name for name in names(played) if name.startswith("grab_")]
+    assert names(played)[-1] == "tada" and len(counted) == sum(1 for key in game.players if game.chips[key])
+    stage.paint_key = None
+    played.clear()
+    pump(stage, clock, game, now, 1)
+    assert "tada" not in names(played)

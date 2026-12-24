@@ -1281,27 +1281,33 @@ TUTORIAL_CONTENT = [
                         "content": [
                             ("h1", "Getting Warmer [🛠]"),
                             ("p", "Each round, one player (the clue giver) secretly chooses an anime and everyone else guesses it. "
-                                  "The only clues compare it with an anime that's already been guessed, like \"It has more comedy than Naruto.\" "
+                                  "The clues are short sentences, like \"It's set in a school.\" or \"Its world reminds me of Naruto.\" "
                                   "Players: 2 or more."),
                             ("h2", "How a round goes"),
                             ("ul", [
-                                "The clue giver chooses one of three anime from the playlist: one easy (well known), one medium and one hard (obscure).",
+                                "The clue giver chooses one of three anime from the playlist: one easy (well known), one medium and one hard (obscure). "
+                                "Everyone sees which it is.",
                                 "With Re-roll on, the clue giver can swap all three for new ones once a round. The old ones don't come back.",
-                                "The round starts with a well-known anime on the screen, so there's something to compare with straight away.",
                                 "Everyone else guesses by searching for an anime on the player page, as often as they like. Any season of the right show counts.",
-                                "Each wrong guess goes up on the screen, and the clues can use it.",
-                                "The clue giver makes a clue from one of six random phrases and an anime that's up. They get six new phrases after every clue, "
-                                "and no phrase is used twice in a round.",
-                                "If no phrase fits, New phrases swaps them once the clue giver has gone a while without a clue. Settings sets how long.",
+                                "Each wrong guess goes up on the screen.",
+                                "A clue says what the anime is or has, from its AniList genres and tags (\"Its cast includes a detective.\"), "
+                                "turns one round (\"It isn't set in space.\"), or compares it with a guess that's up (\"It has more romance than Toradora!\").",
+                                "The first clue comes before guessing opens, so it's always about the anime itself.",
+                                "The clue giver picks from a few sentences, with three choices for each blank. New ones come after every clue. "
+                                "Until half time they're broad tags; from then on, rarer ones that say more can come up.",
+                                "If nothing fits, New sentences swaps them once the clue giver has gone a while without a clue (Settings sets how long), "
+                                "or straight away once half time has passed.",
+                                "With Title hints on, the title shows as blanks with 30 seconds left, and its first letter with 10 left.",
                                 "The game doesn't check whether a clue is true: that's up to the clue giver.",
                                 "The first right guess ends the round. Then the anime, its theme and all the clues.",
                                 "Each round the next player gives the clues, and everyone does once before anyone does twice.",
                             ]),
                             ("h2", "Scoring"),
                             ("ul", [
-                                "The first right guess scores the same whatever the difficulty.",
-                                "The clue giver scores if someone gets it, and more for a harder anime.",
-                                "Whoever had the most guesses used in clues scores too, even if nobody gets it. Each guess counts once, and ties all score.",
+                                "A right guess in the first 30 seconds is worth 5 points, and 1 less for every 30 seconds after, never below 1. "
+                                "The guesser and the clue giver both score it.",
+                                "A medium or hard anime adds a bonus: a small one for the guesser and a bigger one for the clue giver.",
+                                "If someone gets it, whoever had the most guesses used in comparisons scores too. Each guess counts once, and ties all score.",
                             ]),
                         ],
                     },
@@ -1391,6 +1397,43 @@ TUTORIAL_CONTENT = [
                         ],
                     },
                     {
+                        "title": "Not This Year [🛠]",
+                        "content": [
+                            ("h1", "Not This Year [🛠]"),
+                            ("p", "The card game No Thanks!, where each card is an anime and its number is the year it aired. Nobody is told "
+                                  "the year while the anime is up: whether to take it is a bet on what you know. Players: 3 or more."),
+                            ("h2", "How a deck goes"),
+                            ("ul", [
+                                "A deck is one anime for each of the last 33 years, from the playlist. 9 are set aside unseen and the other 24 "
+                                "turn up one at a time, each with its theme. A year the playlist hasn't got comes from the whole collection.",
+                                "The oldest year costs 3 and each year after it costs 1 more. The ruler at the bottom of the screen shows every "
+                                "year and its cost, and fills in as anime are taken.",
+                                "Everyone starts with chips: 11 each for 3 to 5 players, 9 for 6, 7 for 7, 6 for 8 and 5 from 9 players on. "
+                                "Only you see how many you have, on the player page.",
+                                "On your turn, take the anime with every chip on it, or pay a chip to say \"not this year\" and pass it on. "
+                                "With no chips, you have to take it. A choice is final once you tap it.",
+                                "Whoever takes an anime sees its year with everyone: the year rolls in, then its info shows. "
+                                "They then turn up the next one and decide first.",
+                                "Each turn has 10 seconds (a setting). Time's up passes for you while you have chips, and takes if you don't. "
+                                "A player who's away is played the same way, so nobody wins by leaving.",
+                                "Each deck mixes well-known anime with deeper cuts, so most years have to be worked out from the cover, "
+                                "the theme and what's been taken.",
+                                "Players who join during a deck play from the next one. Set the number of decks in the settings, or leave it "
+                                "at 0 to play until the host ends the game.",
+                            ]),
+                            ("h2", "Scoring"),
+                            ("ul", [
+                                "Years in a row are a run, and a run costs only its oldest year. Your score is each run's cost added up, minus your "
+                                "chips. Lowest wins. There are no running totals: keep track yourself.",
+                                "At the end of a deck, the years set aside are shown, then everyone's chips, from the highest score down to the winner.",
+                                "Each deck pays 2 points (a setting) for each quarter of the other players you beat: 8 for beating everyone. "
+                                "A deck the host ends early pays nothing.",
+                            ]),
+                            ("tip", "Taking an anime early, with few chips on it, is worth it when it joins a run. Watch the ruler: a year next "
+                                    "to someone's run is one they'll take cheaply, so leaving chips on it helps them."),
+                        ],
+                    },
+                    {
                         "title": "Plot Points [🛠]",
                         "content": [
                             ("h1", "Plot Points [🛠]"),
@@ -1412,6 +1455,31 @@ TUTORIAL_CONTENT = [
                             ("ul", [
                                 "Each word a guesser finds scores.",
                                 "The Clue Giver scores for each quarter of possible word matches, rounded up. Late arrivals count only if they pick.",
+                            ]),
+                        ],
+                    },
+                    {
+                        "title": "Ranking [🛠]",
+                        "content": [
+                            ("h1", "Ranking [🛠]"),
+                            ("p", "Everyone secretly ranks the same anime for a prompt, like \"Best to fall asleep to\". The rankings add up to "
+                                  "the room's ranking, and then everyone guesses it. Players: 2 or more."),
+                            ("h2", "How a round goes"),
+                            ("ul", [
+                                "Each round deals 8 anime from the playlist: 5 well known, 2 middling and 1 obscure, all from different shows.",
+                                "Everyone ranks their top 6 on the player page: tap the anime in order, best first, then Submit. "
+                                "A ranking can change until time's up, and the clock ends early once everyone has submitted.",
+                                "A finished ranking counts even if it wasn't submitted. A round needs two rankings.",
+                                "First in a ranking is worth the most to an anime, and the totals make the room's ranking. Players never see the totals.",
+                                "Then the questions: \"Which anime came 4th?\" or \"Where did this anime place?\", one at a time. "
+                                "Each answer flies into its place on the screen, with its theme.",
+                                "The last question is always \"Which anime came first?\": first place is saved for last. "
+                                "Then the rest of the ranking fills in, and the player page shows where you ranked each one.",
+                                "When anime tie, the game quietly settles it the way most players answered, so only one answer is ever right.",
+                            ]),
+                            ("h2", "Scoring"),
+                            ("ul", [
+                                "Each right answer scores. Your own ranking scores nothing by itself, so there's no reason not to rank honestly.",
                             ]),
                         ],
                     },

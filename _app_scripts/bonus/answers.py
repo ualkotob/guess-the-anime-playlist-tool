@@ -514,8 +514,8 @@ def _push_web_scores(*, to_sid=None):
 def _push_web_toggles():
     """Push current toggle states to all web host clients."""
     from _app_scripts.queue_round import (bidding_war, cash_out, casting, crossover, fake_title, fan_art,
-                                          getting_warmer, higher_lower, hot_takes, imposter, majority, party, plot_points, safe_bet,
-                                          storyteller, timeline, vibe_check, whod_win, witness)
+                                          getting_warmer, higher_lower, hot_takes, imposter, majority, not_this_year, party, plot_points,
+                                          ranking, safe_bet, storyteller, timeline, vibe_check, whod_win, witness)
 
     # Kept in sync even while stopped so preset changes reach the buzz gate.
     web_server.set_multi_buzz(bool(state.playback.bonus_settings.get(
@@ -608,6 +608,10 @@ def _push_web_toggles():
         "cash_out_active": cash_out.active(),
         "getting_warmer_queued": getting_warmer.queued(),
         "getting_warmer_active": getting_warmer.active(),
+        "ranking_queued": ranking.queued(),
+        "ranking_active": ranking.active(),
+        "not_this_year_queued": not_this_year.queued(),
+        "not_this_year_active": not_this_year.active(),
         "difficulty":    state.metadata.playlist.get("difficulty", 2),
         "auto_bonus_start": state.controls.auto_bonus_start,
         "auto_reveal_start": state.controls.auto_reveal_start or "",
@@ -846,6 +850,7 @@ def _ask_host_password():
     password.trace_add("write", lambda *_: save_button.configure(
         state="normal" if password.get().strip() else "disabled"))
     entry.bind("<Return>", save)
+    entry.bind("<KP_Enter>", save)
     window.bind("<Escape>", lambda _event: window.destroy())
     with modal_guard.blocking_shortcuts():
         windowing.get_window_position_and_setup(window, offset_x=100, offset_y=100)

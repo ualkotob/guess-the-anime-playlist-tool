@@ -2,13 +2,13 @@
 
 The hand-written categories are plain text in safe_bet_category_list.py; studio and theme-artist categories are
 made from the metadata (any studio or artist with enough well-known anime). An answer counts when any season or
-spin-off of the show fits (its franchise, as the answer search groups them), except for a type or a low score,
-which check the very anime named. Tags count at any rank for answers, but a category is only offered when enough
+spin-off of the show fits (its franchise, as the answer search groups them). Release dates, title initials, types
+and low scores check the very anime named. Tags count at any rank for answers, but a category is only offered when enough
 well-known anime have it clearly (ranked 60%+, no spoiler), so the reveal's examples are good ones.
 
 Every offer has an easy one: a category the list marks easy (one most players can name plenty for, such as
 isekai or sports anime) that enough well-known anime fit. The other two are of different kinds: tags and genres,
-data, years, studios and theme artists.
+data, years, title letters, studios and theme artists.
 """
 
 from collections import defaultdict
@@ -24,25 +24,30 @@ TAG_RANK = 60               # a tag counts towards offering a category when AniL
 WELL_KNOWN = 100_000        # MAL members that make an anime well known
 RECENT_KNOWN = 20_000       # ...for the latest season, which hasn't had long to gather them
 OFFER_MINIMUM = 8           # well-known franchises a category needs before it's offered
+LETTER_MINIMUM = 30         # a title letter needs enough familiar answers for the restricted search
 GENERATED_MINIMUM = 8       # ...and a studio or artist needs, to get a category of its own
 EASY_KNOWN = 30            # well-known franchises a category marked easy needs, to be offered as the easy one
 OFFERS = 3
 THEME = "theme"             # the tags-and-genres kind: every offer has one
-KINDS = (THEME, "data", "year", "studio", "artist")
-SECTION_KINDS = {"data": "data", "years": "year"}      # other sections are tags and genres
+KINDS = (THEME, "data", "year", "letter", "studio", "artist")
+SECTION_KINDS = {"data": "data", "years": "year", "letters": "letter"}      # other sections are tags and genres
 RULE_KINDS = ("tag", "genre", "theme", "demographic", "studio", "artist", "source", "type", "episodes", "score",
-              "popular", "years", "year", "season")
-ENTRY_KINDS = ("type",)     # these check the anime named, not its franchise (so does a score under)
+              "popular", "years", "year", "season", "letter")
+ENTRY_KINDS = ("type", "years", "year", "season", "letter")     # these check the anime named (so does a score under)
 HIDDEN_KINDS = ("years", "year", "season", "type")     # the search hides the year and kind for these
 SEASONS = ("winter", "spring", "summer", "fall")
 SEASON_SETTLED = 30         # days into a season before it's "the latest season" (until then, the one before)
 EXAMPLES = 6                # best-known fitting anime the reveal can show
 
 
+def title_initial(title):
+    return majority_search.normalize(title)[:1]
+
+
 @dataclass(frozen=True)
 class Category:
     text: str
-    kind: str               # theme, data, year, studio or artist: the offers are of different kinds
+    kind: str               # offers are of different kinds
     rule: tuple = ()        # alternatives, each a tuple of must-haves (kind, value)
     words: tuple = ()       # normalized words the namer's search won't find anime by on their own
     known: int = 0          # well-known franchises that fit (set when the pool is built)
@@ -65,6 +70,18 @@ class Category:
         return any(kind in ENTRY_KINDS or (kind == "score" and value.endswith("-"))
                    for alternative in self.rule for kind, value in alternative)
 
+    @property
+    def specific_search(self):
+        """Title initials require a search identifying a particular anime or franchise."""
+        return any(kind == "letter" for alternative in self.rule for kind, _value in alternative)
+
+    def answer_title(self, anime):
+        """Show the title that satisfies a letter prompt on accepted answers and examples."""
+        letters = {value for alternative in self.rule for kind, value in alternative if kind == "letter"}
+        if letters and title_initial(anime.title) not in letters and title_initial(anime.alt) in letters:
+            return anime.alt
+        return anime.title
+
 
 # ── the list ─────────────────────────────────────────────────────────────
 def _parse_rule(text, line_number):
@@ -81,7 +98,8 @@ def _parse_rule(text, line_number):
                     or (kind == "popular" and not value.isdigit())
                     or (kind == "years" and not re.fullmatch(r"(\d{4})?-(\d{4})?", value))
                     or (kind == "year" and value not in ("last", "this"))
-                    or (kind == "season" and value != "latest")):
+                    or (kind == "season" and value != "latest")
+                    or (kind == "letter" and not re.fullmatch(r"[a-z]", value))):
                 raise ValueError(f"Safe Bet category line {line_number}: “{must.strip()}” isn't a value it takes")
             musts.append((kind, value))
         alternatives.append(tuple(musts))
@@ -162,7 +180,8 @@ def _number(value, kind=int):
 
 def entry_of(anime, mal_data, anilist_data=None):
     """An anime's facts for the categories, from its MAL and AniList details."""
-    entry = Entry(anime, anime.members, anime.year, _number(mal_data.get("score"), float),
+    release_year = majority_search._year({"aired": mal_data.get("aired"), "release": mal_data.get("release")}) or anime.year
+    entry = Entry(anime, anime.members, release_year, _number(mal_data.get("score"), float),
                   _number(mal_data.get("popularity")), _number(mal_data.get("episodes")))
     found = set()
     for kind, name in (("genre", "genres"), ("theme", "themes"), ("demographic", "demographics"),
@@ -176,6 +195,10 @@ def entry_of(anime, mal_data, anilist_data=None):
             found.add((kind, str(mal_data[kind]).casefold()))
     if mal_data.get("season"):
         found.add(("season", " ".join(str(mal_data["season"]).casefold().split())))
+    for title in (anime.title, anime.alt):
+        initial = title_initial(title)
+        if "a" <= initial <= "z":
+            found.add(("letter", initial))
     for song in mal_data.get("songs") or ():
         if isinstance(song, dict) and str(song.get("type") or "").upper() in ("OP", "ED"):
             for artist in song.get("artist") or ():
@@ -244,14 +267,24 @@ class Index:
         knows, standing alone or asked about by itself)."""
         if category.per_entry:
             entry = self.entries.get(anime.id)
-            return None if entry is None else entry_fits(category, entry)
+            return entry_fits(category, entry) if self.checkable(category, anime) else None
         members = self.franchises.get(anime.franchise)
         if not members:
             return None
         return any(entry_fits(category, entry) for entry in members)
 
     def checkable(self, category, anime):
-        return (anime.id in self.entries) if category.per_entry else bool(self.franchises.get(anime.franchise))
+        if not category.per_entry:
+            return bool(self.franchises.get(anime.franchise))
+        entry = self.entries.get(anime.id)
+        if entry is None:
+            return False
+        kinds = {kind for alternative in category.rule for kind, _value in alternative}
+        if kinds.intersection({"year", "years", "season"}) and not entry.year:
+            return False
+        if "season" in kinds and not any(kind == "season" for kind, _value in entry.facets):
+            return False
+        return True
 
     def known(self, category, minimum=WELL_KNOWN):
         """How many well-known franchises clearly fit."""
@@ -386,6 +419,7 @@ def build_pool(today=None, past=None, catalog=None, index=None):
     for category in [dated(category, today) for category in load_categories()] + index.generated():
         recent = any(kind == "season" for alternative in category.rule for kind, _value in alternative)
         known = index.known(category, RECENT_KNOWN if recent else WELL_KNOWN)
-        if known >= OFFER_MINIMUM:
+        minimum = LETTER_MINIMUM if category.specific_search else OFFER_MINIMUM
+        if known >= minimum:
             categories.append(replace(category, known=known, easy=category.easy and known >= EASY_KNOWN))
     return Pool(categories, index, dict(past or {}))

@@ -64,10 +64,12 @@ CARD_ASPECT = 1 / (1 / IMAGE_ASPECT + CAPTION_RATIO)
 
 
 class Art:
-    __slots__ = ("image",)
+    __slots__ = ("image", "cache_key")
 
     def __init__(self, image):
         self.image = image
+        # Tiles can outlive the source art. Keep a unique token without retaining the full image.
+        self.cache_key = object()
 
 
 def _fetch_cover(url):
@@ -375,7 +377,7 @@ class PartyStage:
             scale = min(width / art.image.width, height / art.image.height)
             size = (max(1, round(art.image.width * scale)), max(1, round(art.image.height * scale)))
             return art.image.resize(size, Image.Resampling.BILINEAR)
-        key = (id(art), width, height)
+        key = (art.cache_key, width, height)
         tile = self.tiles.get(key)
         if tile is None:
             tile = ImageOps.contain(art.image, (max(1, width), max(1, height)), Image.Resampling.LANCZOS)
@@ -430,7 +432,7 @@ class PartyStage:
                 font = _font(max(10, iw // 9))
                 draw.multiline_text((ix + iw / 2, iy + ih / 2), "\n".join(lines), font=font,
                                     fill=MUTED, anchor="mm", align="center")
-        elif face_down and ih > 10:
+        elif face_down and ih > 10 and iw > 10:     # (a card mid-flip can be a sliver)
             inset = max(3, iw // 12)
             draw.rectangle((ix + inset, iy + inset, ix + iw - inset - 1, iy + ih - inset - 1),
                            outline=(255, 255, 255, 90), width=max(1, border // 2))

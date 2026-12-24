@@ -20,6 +20,7 @@ except ImportError:
     _requests = None
 
 from core.game_state import state
+from _app_scripts.file import last_played
 from ..playback import cache_download, transport
 import _app_scripts.ui.windowing as windowing
 import _app_scripts.file.tooltip as tooltip
@@ -451,6 +452,25 @@ def open_fixed_lightning_manager():
                                 font=("Arial", 9), bg="black", fg=fg_color,
                                 justify="left", anchor="w", wraplength=280)
         details_label.pack(fill="x", padx=5, pady=5)
+        history_label = tk.Label(details_frame, font=("Arial", 9), bg="black", fg="#b0b0b0",
+                                 justify="left", anchor="w", wraplength=280)
+        selected_history = [None]
+
+        def update_history_label():
+            history = last_played.fixed_history(*selected_history[0]) if selected_history[0] else None
+            if history and history["count"]:
+                if history_label.cget("text") != history["display"]:
+                    history_label.config(text=history["display"])
+                if not history_label.winfo_manager():
+                    history_label.pack(fill="x", padx=5, pady=(0, 5), before=details_label)
+            else:
+                history_label.pack_forget()
+
+        def refresh_history():
+            if not history_label.winfo_exists():
+                return
+            update_history_label()
+            state.widgets.root.after(1000, refresh_history)
 
         def on_select(event):
             """Handle round selection"""
@@ -476,8 +496,11 @@ def open_fixed_lightning_manager():
 
                 details_text = f"Name: {round_info['name']}\nCreator: {creator}\nRounds: {rounds_count}\nTotal Duration: {duration_str}\nCreated: {date_created}\nModified: {date_modified}\n\n{desc}"
                 details_label.config(text=details_text)
+                selected_history[0] = (round_info['name'], round_info['creator'])
+                update_history_label()
 
         rounds_listbox.bind('<<ListboxSelect>>', on_select)
+        refresh_history()
 
         def on_double_click(event):
             """Handle double-click to open edit rounds menu"""
@@ -549,6 +572,7 @@ def open_fixed_lightning_manager():
 
             cancel_btn = tk.Button(button_frame, text="Cancel", font=("Arial", 10, "bold"), bg="black", fg="white", command=on_cancel, width=10)
             cancel_btn.pack(side="left", padx=5)
+            windowing.bind_form_submit(dialog, on_ok, include_text=True)
 
             # Focus name field
             name_entry.focus_set()
@@ -1963,7 +1987,7 @@ def open_round_field_editor(round_info, round_index, refresh_callback, parent_wi
                     return "break"
 
                 def _mt_autocomplete(event, _combo=combo, _names=track_basenames):
-                    if event.keysym in ("Up", "Down", "Return", "Escape", "Tab"):
+                    if event.keysym in ("Up", "Down", "Return", "KP_Enter", "Escape", "Tab"):
                         return
                     typed = _combo.get().lower()
                     if not typed:
@@ -2010,7 +2034,17 @@ def open_round_field_editor(round_info, round_index, refresh_callback, parent_wi
                 combo.bind('<Destroy>', _mt_destroy_popup)
                 suggest_list.bind('<ButtonRelease-1>', _mt_apply_suggestion)
                 suggest_list.bind('<Return>', _mt_apply_suggestion)
+                suggest_list.bind('<KP_Enter>', _mt_apply_suggestion)
                 suggest_list.bind('<Escape>', lambda e: (_mt_hide_suggestions(), combo.focus_set(), "break")[2])
+
+                def _mt_submit(_list=suggest_list, _visible=_mt_suggest_visible, _apply=_mt_apply_suggestion):
+                    if _visible[0] and _list.size():
+                        if not _list.curselection():
+                            _list.selection_set(0)
+                        _apply()
+                    save_round()
+
+                windowing.bind_submit(combo, _mt_submit)
 
                 def clear_track(v=var, _combo=combo, _names=track_basenames):
                     v.set("")
@@ -2051,6 +2085,8 @@ def open_round_field_editor(round_info, round_index, refresh_callback, parent_wi
                 stream_btn.pack(side="left")
 
                 field_widgets[field_name] = ("video_url", entry)
+
+        windowing.bind_form_submit(scrollable_frame, lambda: save_round(), include_text=True)
 
     type_dropdown.bind('<<ComboboxSelected>>', lambda e: rebuild_fields())
 

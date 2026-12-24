@@ -72,7 +72,8 @@ class Session(PartySession):
         if key is None or key != game.namer or game.phase not in ("ready", "run") or category is None:
             return []
         turn, count = game.turn, len(game.answers)
-        found = majority_search.CATALOG.search(query, ignore=category.words)
+        catalog = majority_search.CATALOG
+        found = catalog.search_specific(query) if category.specific_search else catalog.search(query, ignore=category.words)
         named = game.named_franchises()
         results = []
         for anime in found:
@@ -92,12 +93,13 @@ class Session(PartySession):
 
     def _clip_card(self, view):
         game = self.game
-        if view["phase"] not in ("run", "result", "recap"):
+        if view["phase"] not in ("run", "success", "result", "recap"):
             return None
         cards = [anime.id for anime in reversed(game.answers)]
         if game.mistake:
             cards.insert(0, game.mistake.id)
-        cards.extend(anime.id for anime in game.examples)
+        if view["phase"] in ("result", "recap"):
+            cards.extend(anime.id for anime in game.examples)
         return self._first_theme(cards)
 
 

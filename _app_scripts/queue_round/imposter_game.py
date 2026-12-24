@@ -21,6 +21,8 @@ CLUE_STEP = 2.4         # each clue's moment in the spotlight, before it moves t
 VOTES_LINGER = 1.5      # every vote on its player, before the accusation
 ACCUSE_SECONDS = 2.8    # "Ramun_Flame is…"
 VERDICT_SECONDS = 3.5   # "…the Imposter!"
+GUESS_BUILD_SECONDS = 2.8  # suspense before the selected anime is shown
+GUESS_REVEAL_SECONDS = 3.2  # spotlight the guess before judging it
 ANSWER_SECONDS = 7      # the secret anime, and how the round went
 RECENT_THEMES = 25      # themes not used again for this many rounds
 KIND_WEIGHTS = {"tag": 5, "studio": 3, "year": 1, "artist": 1, "source": 0.6}     # how often each kind of theme comes up
@@ -40,9 +42,10 @@ class Settings:
     tiebreak: bool = False  # a tie for the lead at the end plays on, a round at a time, until someone's ahead
     found: int = 1          # an innocent who voted for the imposter
     caught: int = 2         # every innocent, when the imposter is caught and guesses wrong
-    guessed: int = 2        # a caught imposter who guesses the anime
+    guessed: int = 3        # a caught imposter who guesses the anime
     escaped: int = 4        # an imposter who isn't caught
     unseen: int = 5         # ...without a single vote
+    tie_accuses_imposter: bool = True  # a tied highest vote catches the Imposter if they are among the leaders
 
 
 @dataclass(frozen=True)
@@ -67,7 +70,7 @@ class Theme:
 class Game(PartyGame):
     ACTION_PHASES = ("clue", "vote", "guess")     # the host can add time to these
     MIN_PLAYERS = MIN_PLAYERS
-    ROUND_PHASES = ("waiting", "clue", "reveal", "vote", "verdict", "guess")
+    ROUND_PHASES = ("waiting", "clue", "reveal", "vote", "verdict", "guess", "guess_build", "guess_reveal")
     OPENING_PHASES = ("clue",)
 
     def __init__(self, cards, themes, settings, *, rng=None, past=None):
@@ -84,8 +87,11 @@ class Game(PartyGame):
         self.clues = {}             # player -> their word
         self.votes = {}             # player -> who they voted for
         self.reveal_index = -1      # the clue in the spotlight
-        self.verdict_stage = None   # "tokens", "accuse", then "verdict"
-        self.accused = None         # who got the most votes, alone; None on a tie or no votes
+        self.verdict_stage = None   # "tokens", "accuse", "verdict", possibly "escape"
+        self.suspects = []           # tied leaders in their shuffled reveal order
+        self.cleared = []            # suspects already revealed to be innocent
+        self.accused = None         # the suspect currently being revealed
+        self.accused_tied = False
         self.caught = False
         self.guess = None           # the card a caught imposter picked
         self.results = {}           # player -> points this round
@@ -150,7 +156,9 @@ class Game(PartyGame):
         self.imposter = self.rng.choice(self.round_players)        # truly random: anyone, any round
         self.clues, self.votes, self.results = {}, {}, {}
         self.reveal_index, self.verdict_stage = -1, None
+        self.suspects, self.cleared = [], []
         self.accused, self.caught, self.guess, self.outcome = None, False, None, None
+        self.accused_tied = False
         self.turn += 1
         self._mark_played(eligible)
         self._set_phase("clue", now, setting="clue")
@@ -194,7 +202,7 @@ class Game(PartyGame):
                 return False
             self.guess = event["card"]
             self.seats[key].played = True
-            self._answer(now)
+            self._set_phase("guess_build", self._clock(now), GUESS_BUILD_SECONDS)
             return True
         else:
             return False
@@ -227,6 +235,10 @@ class Game(PartyGame):
             self._next_verdict_stage(now)
         elif self.phase == "guess":
             self._answer(now)               # out of time: no guess
+        elif self.phase == "guess_build":
+            self._set_phase("guess_reveal", now, GUESS_REVEAL_SECONDS)
+        elif self.phase == "guess_reveal":
+            self._answer(now)
         elif self.phase == "answer":
             self._set_phase("recap", now, RECAP_SECONDS)
         elif self.phase == "recap":
@@ -252,18 +264,36 @@ class Game(PartyGame):
         counts = Counter(self.votes.values())
         top = max(counts.values(), default=0)
         leaders = [key for key, count in counts.items() if count == top]
-        self.accused = leaders[0] if top and len(leaders) == 1 else None      # a tie accuses nobody
-        self.caught = self.accused == self.imposter
+        self.suspects = leaders if len(leaders) == 1 or self.settings.tie_accuses_imposter else []
+        self.accused_tied = len(self.suspects) > 1
+        if self.accused_tied:
+            self.rng.shuffle(self.suspects)
+        self.cleared = []
+        self.accused, self.caught = None, False
         self.verdict_stage = "tokens"
         self._set_phase("verdict", now, tokens_seconds(len(self.votes)))
 
+    def _accuse_next(self, now):
+        self.accused = self.suspects[len(self.cleared)] if len(self.cleared) < len(self.suspects) else None
+        self.verdict_stage = "accuse"
+        self._set_phase("verdict", now, ACCUSE_SECONDS)
+
     def _next_verdict_stage(self, now):
         if self.verdict_stage == "tokens":
-            self.verdict_stage = "accuse"
-            self._set_phase("verdict", now, ACCUSE_SECONDS)
+            self._accuse_next(now)
         elif self.verdict_stage == "accuse":
+            self.caught = self.accused is not None and self.accused == self.imposter
+            if self.accused is not None and not self.caught:
+                self.cleared.append(self.accused)
             self.verdict_stage = "verdict"
             self._set_phase("verdict", now, VERDICT_SECONDS)
+        elif self.verdict_stage == "verdict" and self.accused_tied and not self.caught:
+            if len(self.cleared) < len(self.suspects):
+                self._accuse_next(now)
+            else:
+                self.accused = None
+                self.verdict_stage = "escape"
+                self._set_phase("verdict", now, VERDICT_SECONDS)
         elif self.caught and self.imposter in self._active():
             self._set_phase("guess", now, setting="guess")      # a last chance at the anime
         else:
@@ -300,6 +330,8 @@ class Game(PartyGame):
     def finish(self, now):
         if self.phase == "finished":
             return
+        if self.phase in ("guess_build", "guess_reveal"):
+            self._answer(now)  # the last guess is already locked in
         self.paused = False
         self.pause_time = None
         self._set_phase("finished", now)
@@ -328,6 +360,7 @@ class Game(PartyGame):
             "clues": {name[key]: word for key, word in self.clues.items()},
             "votes": {name[key]: name[suspect] for key, suspect in self.votes.items()},
             "accused": name.get(self.accused) if self.accused else None,
+            "accusations": [name[key] for key in self.cleared] + ([name[self.accused]] if self.caught else []),
             "outcome": self.outcome,
             "guess": self.cards[self.guess].title if self.guess else None,
             "points": {name[key]: points for key, points in self.results.items() if points},
@@ -341,10 +374,13 @@ class Game(PartyGame):
         active = self._active()
         dealt = key in self.round_players
         name = {player: self.seats[player].name for player in self.seats}
-        shown_phase = self.phase in ("clue", "reveal", "vote", "verdict", "guess", "answer", "recap")
+        after_verdict = ("guess", "guess_build", "guess_reveal", "answer", "recap")
+        shown_phase = self.phase in ("clue", "reveal", "vote", "verdict") or self.phase in after_verdict
         answered = self.phase in ("answer", "recap", "finished") and self.outcome is not None
-        verdict_done = (self.phase == "verdict" and self.verdict_stage == "verdict") or self.phase in ("guess", "answer",
-                                                                                                         "recap")
+        accusation_shown = (self.phase == "verdict" and self.verdict_stage != "tokens") or self.phase in after_verdict
+        suspect_judged = self.phase == "verdict" and self.verdict_stage == "verdict"
+        verdict_done = (self.phase in after_verdict or self.phase == "verdict" and self.verdict_stage == "escape"
+                        or suspect_judged and (self.caught or not self.accused_tied))
         order = self.clue_order()
         revealed = len(order) if self.phase not in ("clue", "reveal") else max(0, self.reveal_index + (self.phase == "reveal"))
         players = [{"seat": self.rotation.index(player), "name": name[player],
@@ -355,7 +391,7 @@ class Game(PartyGame):
         if dealt and shown_phase:
             role = "imposter" if key == self.imposter else "innocent"
         votes = ([{"voter": name[voter], "suspect": name[suspect]} for voter, suspect in self.votes.items()]
-                 if self.phase in ("verdict", "guess", "answer", "recap") else [])
+                 if self.phase == "verdict" or self.phase in after_verdict else [])
         return {
             **self._base_view(now, key),
             "theme": self.theme.label if self.theme and shown_phase else None,
@@ -369,11 +405,12 @@ class Game(PartyGame):
             "votes": votes,
             "own_clue": self.clues.get(key), "own_vote": name.get(self.votes.get(key)) if key in self.votes else None,
             "verdict_stage": self.verdict_stage if self.phase == "verdict" else None,
-            "accused": name.get(self.accused) if self.phase in ("verdict", "guess", "answer", "recap") and self.accused
-            else None,
+            "accused": name.get(self.accused) if accusation_shown and self.accused else None,
+            "accused_tied": accusation_shown and self.accused_tied,
+            "cleared": [name[player] for player in self.cleared] if accusation_shown else [],
             "imposter": name[self.imposter] if self.imposter and (verdict_done or self.phase == "finished") else None,
-            "caught": self.caught if verdict_done else None,
-            "guess": self.guess if answered else None,
+            "caught": self.caught if verdict_done or suspect_judged else None,
+            "guess": self.guess if answered or self.phase == "guess_reveal" else None,
             "outcome": self.outcome if answered else None,
             "awards": [{"name": name[player], "points": points} for player, points in self.results.items()
                        if points and answered],
@@ -381,6 +418,7 @@ class Game(PartyGame):
             "can_vote": dealt and key in active and self.phase == "vote",
             "can_guess": key == self.imposter and self.phase == "guess",
             "clued": len(self.clues), "voted": len(self.votes),
+            "tie_accuses_imposter": self.settings.tie_accuses_imposter,
             "scoring": {name: getattr(self.settings, name) for name in ("found", "caught", "guessed", "escaped", "unseen")},
             "waiting_for": [name[player] for player in self.round_players if player in active
                             and ((self.phase == "clue" and player not in self.clues)

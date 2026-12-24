@@ -43,6 +43,7 @@ HTML = r"""
   #safe-bet .sb-count { margin: 12px 0 0; display: flex; align-items: baseline; gap: 8px }
   #safe-bet .sb-count strong { font-size: 2.2em; line-height: 1 }
   #safe-bet .sb-count span { color: #aaa }
+  #safe-bet .sb-count[data-success="true"] strong, #safe-bet .sb-count[data-success="true"] span { color: #ffc428 }
   #safe-bet .sb-name { margin-top: 12px }
   #safe-bet .sb-label { margin: 0 0 6px; color: #bbb; font-size: .9em }
   #safe-bet .sb-input { width: 100%; box-sizing: border-box; padding: 12px; background: #222; border: 1px solid #444;
@@ -117,7 +118,7 @@ HTML = r"""
 <script>
 (() => {
   const MOST_BET = __MOST_BET__;
-  const KINDS = { theme: 'Tags and genres', data: 'Facts and figures', year: 'Years', studio: 'Studio', artist: 'Theme songs' };
+  const KINDS = { theme: 'Tags and genres', data: 'Facts and figures', year: 'Release dates', letter: 'Title letters', studio: 'Studio', artist: 'Theme songs' };
   const panel = document.getElementById('safe-bet');
   const { chip, setText } = Party;
   const categoryBox = panel.querySelector('.sb-category');
@@ -161,7 +162,9 @@ HTML = r"""
     numberInput.value = numberInput.value.replace(/\D/g, '').slice(0, 2);
     renderBetButtons();
   });
-  numberInput.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); lock(); } });
+  numberInput.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); if (!event.repeat) lock(); }
+  });
   numberInput.addEventListener('focus', () => numberInput.select());     // typing a bet replaces the number
   function lock() {
     const value = betNumber();
@@ -218,7 +221,8 @@ HTML = r"""
     }));
     const query = search.value.trim();
     searchHint.hidden = !(animeSearch.pending || (query && animeSearch.resultsFor === query && !animeSearch.results.length));
-    setText(searchHint, animeSearch.pending ? 'Searching…' : query.replace(/[^0-9a-z]/gi, '').length < 3
+    setText(searchHint, animeSearch.pending ? 'Searching…' : view?.category?.specific_search
+      ? 'Enter a more specific title or known alias.' : query.replace(/[^0-9a-z]/gi, '').length < 3
       ? 'Keep typing.' : 'Nothing found. The category’s own words don’t find anime on their own: add a word from the title.');
     animeSearch.mark();
   }
@@ -245,7 +249,7 @@ HTML = r"""
   }
 
   function renderCategory() {
-    const category = ['bet', 'ready', 'run', 'result', 'recap'].includes(view.phase) ? view.category : null;
+    const category = ['bet', 'ready', 'run', 'success', 'result', 'recap'].includes(view.phase) ? view.category : null;
     categoryBox.hidden = !category;
     if (!category) return;
     const key = JSON.stringify(category);
@@ -292,24 +296,28 @@ HTML = r"""
   setInterval(() => { if (view && (view.phase === 'ready' || goUntil)) renderCountdown(); }, 100);
 
   function renderCount() {
-    const shown = ['run', 'result'].includes(view.phase);
+    const shown = ['run', 'success', 'result'].includes(view.phase);
     countBox.hidden = !shown;
     if (!shown) return;
+    countBox.dataset.success = view.phase === 'success';
     setText(countBox.querySelector('strong'), String(view.count));
-    setText(countBox.querySelector('span'), 'anime named');
+    setText(countBox.querySelector('span'), view.phase === 'success' ? 'anime named · every bet beaten!' : 'anime named');
   }
 
   function renderName(fresh) {
     nameBox.hidden = !view.can_search;
     if (!view.can_search) return;
     search.disabled = !socket.connected;
-    setText(nameLabel, view.can_name ? 'Search for an anime that fits, then tap it. One that doesn’t fit ends your turn.'
-      : 'Type your first search now. You can tap an anime from GO.');
+    const specific = view.category?.specific_search;
+    setText(nameLabel, view.can_name ? (specific
+      ? 'Type a specific English or Japanese title or known alias. One wrong anime ends your turn.'
+      : 'Search for an anime that fits, then tap it. One that doesn’t fit ends your turn.')
+      : 'Type your first search now. You can submit an anime from GO.');
     renderResults();
   }
 
   function renderAnswers() {
-    const shown = ['run', 'result'].includes(view.phase) && (view.answers.length || view.mistake);
+    const shown = ['run', 'success', 'result'].includes(view.phase) && (view.answers.length || view.mistake);
     answersBox.hidden = !shown;
     if (!shown) return;
     const key = JSON.stringify([view.answers, view.mistake]);
@@ -387,7 +395,8 @@ HTML = r"""
       item('Each round, one player is the ', bold('namer'), ': they secretly pick a category from three, then name as many anime as they can that fit it.'),
       ...(view.reroll ? [item('Once a round, the namer can ', bold('re-roll'), ' for three new categories. The old ones don’t come back.')] : []),
       item('Everyone else ', bold('bets'), ' how many they’ll name. Bets stay secret until the end of the turn, and you can change yours until betting ends.'),
-      item('The namer finds each anime by searching for it. Any season or spin-off of a show that fits counts, once per show. The category’s own words don’t find anime on their own.'),
+      item('The namer searches for each anime. A franchise counts once. Dates, title letters, types and low scores check the selected anime; other categories can match any season or spin-off. Category words alone cannot find answers.'),
+      item('Dates use the ', bold('first airing or release'), '. For title letters, either the English or Japanese title counts. The search requires a specific title or known alias.'),
       item('After a ', bold('3, 2, 1'), ' countdown, the namer has ', bold(view.answer_seconds + ' seconds'), ' for each answer: every right one starts the clock again. The ', bold('first wrong answer'), ' ends the turn, and so does the clock running out, or ', bold('naming more than every bet'), '.'),
       item('The namer changes every round, round the table. Join any time before betting closes.'));
     panel.querySelector('.sb-scoring').replaceChildren(
@@ -420,6 +429,8 @@ HTML = r"""
       case 'run':
         if (view.role === 'namer') return (view.count ? '' : 'Go! ') + 'Each right answer starts the clock again.';
         return namer + ' is naming.';
+      case 'success': return view.role === 'namer' ? 'Your last answer was correct. You beat every bet!'
+        : namer + ' beat every bet with a correct answer!';
       case 'result': return view.status || '';
       case 'recap': return 'Round ' + view.round;
       default: return '';
@@ -444,7 +455,7 @@ HTML = r"""
       bet: view.role === 'namer' ? 'Get ready to name' : view.own_bet !== null ? 'Bet placed'
         : view.can_bet ? 'Place your bet' : 'Bets are in',
       ready: view.role === 'namer' ? 'Get ready…' : 'Get ready',
-      run: view.role === 'namer' ? 'Name them!' : 'Naming', result: 'The reveal', recap: 'Round scores',
+      run: view.role === 'namer' ? 'Name them!' : 'Naming', success: 'Beat every bet!', result: 'The reveal', recap: 'Round scores',
       finished: 'Final standings' };
     setText(panel.querySelector('.pp-title'), titles[view.phase] || 'Safe Bet');
     setText(panel.querySelector('.pp-info'), infoText());

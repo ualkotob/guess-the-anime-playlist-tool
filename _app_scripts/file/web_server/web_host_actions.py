@@ -35,6 +35,7 @@ import _app_scripts.directory.stats as stats_ops
 import _app_scripts.search.search as search_ops
 import _app_scripts.file.scoreboard_control as scoreboard_control
 import _app_scripts.file.session_stats as session_stats
+from _app_scripts.file import last_played
 import _app_scripts.file.metadata.metadata_fetch as metadata_fetch
 import _app_scripts.file.metadata.metadata_display as metadata_display
 import _app_scripts.information.information_popup as information_popup
@@ -337,10 +338,10 @@ def _handle_host_action(action: str, data: dict):
                         'toggle_higher_lower', 'toggle_majority', 'toggle_fake_title', 'toggle_fan_art',
                         'toggle_hot_takes', 'toggle_whod_win', 'toggle_safe_bet', 'toggle_plot_points',
                         'toggle_vibe_check', 'toggle_bidding_war', 'toggle_witness', 'toggle_casting',
-                        'toggle_cash_out', 'toggle_getting_warmer'):
+                        'toggle_cash_out', 'toggle_getting_warmer', 'toggle_ranking', 'toggle_not_this_year'):
             from _app_scripts.queue_round import (bidding_war, cash_out, casting, crossover, fake_title, fan_art, getting_warmer,
-                                                  higher_lower, hot_takes, imposter, majority, plot_points, safe_bet, storyteller,
-                                                  timeline, vibe_check, whod_win, witness)
+                                                  higher_lower, hot_takes, imposter, majority, not_this_year, plot_points, ranking,
+                                                  safe_bet, storyteller, timeline, vibe_check, whod_win, witness)
             game = {'toggle_storyteller': storyteller, 'toggle_timeline': timeline, 'toggle_imposter': imposter,
                     'toggle_crossover': crossover,
                     'toggle_higher_lower': higher_lower,
@@ -348,7 +349,8 @@ def _handle_host_action(action: str, data: dict):
                     'toggle_hot_takes': hot_takes, 'toggle_whod_win': whod_win, 'toggle_safe_bet': safe_bet,
                     'toggle_plot_points': plot_points, 'toggle_vibe_check': vibe_check,
                     'toggle_bidding_war': bidding_war, 'toggle_witness': witness, 'toggle_casting': casting,
-                    'toggle_cash_out': cash_out, 'toggle_getting_warmer': getting_warmer}[action]
+                    'toggle_cash_out': cash_out, 'toggle_getting_warmer': getting_warmer,
+                    'toggle_ranking': ranking, 'toggle_not_this_year': not_this_year}[action]
             game.toggle_queue(lambda message, error=False: web_server.push_party_queue_message(
                 data.get('_sid'), message, error=error))
         elif action in ('stop_queues', 'stop_lightning'):
@@ -425,7 +427,8 @@ def _handle_host_action(action: str, data: dict):
                 end = vid.get("end") or vid.get("duration") or 0
                 dur = web_search._fmt_seconds(round(end - start)) if end else web_search._fmt_seconds(vid.get("duration") or 0)
                 short_title = youtube_ui.shorten_youtube_title(full_title).strip()
-                videos.append({"id": vid_id, "title": short_title or full_title, "full_title": full_title, "duration": dur, "_date": _vid_date(vid)})
+                videos.append({"id": vid_id, "title": short_title or full_title, "full_title": full_title, "duration": dur, "_date": _vid_date(vid),
+                               "play_history": last_played.youtube_history(vid_id)})
             videos.sort(key=lambda v: v.pop("_date"), reverse=True)
             queued_id = (state.playback.youtube_queue or {}).get("url")
             web_server.push_youtube_list(videos, queued_id)
@@ -445,7 +448,8 @@ def _handle_host_action(action: str, data: dict):
                 end = vid.get("end") or vid.get("duration") or 0
                 dur = web_search._fmt_seconds(round(end - start)) if end else web_search._fmt_seconds(vid.get("duration") or 0)
                 short_title = youtube_ui.shorten_youtube_title(full_title).strip()
-                videos.append({"id": vid_id, "title": short_title or full_title, "full_title": full_title, "duration": dur, "_date": _arc_date(vid)})
+                videos.append({"id": vid_id, "title": short_title or full_title, "full_title": full_title, "duration": dur, "_date": _arc_date(vid),
+                               "play_history": last_played.youtube_history(vid_id)})
             videos.sort(key=lambda v: v.pop("_date"), reverse=True)
             queued_id = (state.playback.youtube_queue or {}).get("url")
             web_server.push_archived_youtube_list(videos, queued_id)
@@ -481,6 +485,7 @@ def _handle_host_action(action: str, data: dict):
                     "name": r.get("name", ""),
                     "duration": web_search._fmt_seconds(r.get("total_duration", 0)),
                     "description": r.get("description", ""),
+                    "play_history": last_played.fixed_history(r.get("name"), r.get("creator")),
                 })
             queued_name = (state.lightning.fixed_lightning_queue or {}).get("name")
             web_server.push_fixed_lightning_list(rounds, queued_name)

@@ -82,7 +82,7 @@ def _apply_search_results(token, results, term, update, add):
                         right_click_func=_search_right_click, title="SEARCH RESULTS")
 
 
-def search(update=False, ask=True, add=False, *, on_results=None):
+def search(update=False, ask=True, add=False, *, on_results=None, on_display=None):
     global search_term, _search_token
     if ask and state.controls.disable_shortcuts:
         search_term_ask = simpledialog.askstring("Search Themes", "Search Term:", initialvalue=search_term, parent=state.widgets.root)
@@ -96,9 +96,13 @@ def search(update=False, ask=True, add=False, *, on_results=None):
 
     def apply_results(results):
         global search_results
+        if token != _search_token or term != search_term:
+            return
         if on_results is None:
             _apply_search_results(token, results, term, update, add)
-        elif token == _search_token and term == search_term:
+            if on_display is not None:
+                on_display(results)
+        else:
             search_results = results
             on_results(results)
 

@@ -267,6 +267,25 @@ def create_popout_controls(title="Popout Controls"):
     search_var = tk.StringVar(value=search_ops.search_term if search_ops.search_term else POPOUT_SEARCH_DEFAULT)
     search_results_var = tk.StringVar(value="")
     search_results_map: dict = {}
+    shown_search_query = [None]
+
+    def _queue_search():
+        selected = search_results_map.get(search_results_var.get())
+        if selected in search_ops.search_results:
+            index = search_ops.search_results.index(selected) + 1
+            if playlist.get("infinite"):
+                search_ops.add_search_playlist(index)
+                search_var.set(POPOUT_SEARCH_DEFAULT)
+                search_results_var.set("")
+                search_results_map.clear()
+                dropdown = _refs.get("search_dropdown")
+                if dropdown:
+                    dropdown["values"] = []
+            else:
+                search_ops.set_search_queue(index)
+        button = popout_buttons_by_name.get("SEARCH QUEUE")
+        if button:
+            lists.button_seleted(button, bool(search_ops.search_queue))
 
     # ── shared YouTube state ─────────────────────────────────────────────────
     yt_var = tk.StringVar(value="")
@@ -435,7 +454,9 @@ def create_popout_controls(title="Popout Controls"):
                     insertbackground="white",
                 )
                 def _on_key(event=None, _sv=search_var, _rv=search_results_var,
-                            _rm=search_results_map, _entry=w):
+                            _rm=search_results_map, _entry=w, submit=False):
+                    if event and event.keysym in ("Return", "KP_Enter", "Tab", "Escape"):
+                        return
                     q = _sv.get().strip()
                     search_ops.search_term = "" if q == POPOUT_SEARCH_DEFAULT else q
 
@@ -450,9 +471,16 @@ def create_popout_controls(title="Popout Controls"):
                             dd["values"] = titles
                         _rv.set(titles[0] if titles else "")
 
+                    def completed(results):
+                        show_results(results)
+                        shown_search_query[0] = q
+                        if submit and results and _entry.winfo_exists() and _sv.get().strip() == q:
+                            _queue_search()
+
                     # Old results belong to the previous query while the worker runs.
+                    shown_search_query[0] = None
                     show_results([])
-                    search_ops.search(ask=False, on_results=show_results)
+                    search_ops.search(ask=False, on_results=completed)
                 def _on_focus_in(e, _sv=search_var):
                     global popout_searching
                     popout_searching = _w('popout_searching', True)
@@ -466,6 +494,16 @@ def create_popout_controls(title="Popout Controls"):
                 w.bind("<FocusIn>",   _on_focus_in)
                 w.bind("<FocusOut>",  _on_focus_out)
                 w.bind("<KeyRelease>", _on_key)
+                def _submit_search(_entry=w, _search=_on_key):
+                    query = _entry.get().strip()
+                    if not query or query == POPOUT_SEARCH_DEFAULT:
+                        return
+                    if (search_ops.search_term == query and shown_search_query[0] == query
+                            and search_results_var.get() in search_results_map):
+                        _queue_search()
+                    else:
+                        _search(submit=True)
+                windowing.bind_submit(w, _submit_search)
                 widget = w
 
             # ─ Search results dropdown ───────────────────────────────────────
@@ -488,25 +526,6 @@ def create_popout_controls(title="Popout Controls"):
 
             # ─ Search queue button ───────────────────────────────────────────
             elif item_id == "SEARCH QUEUE":
-                def _queue_search(_rv=search_results_var, _rm=search_results_map):
-                    sel = _rv.get()
-                    if sel and sel in _rm:
-                        fn = _rm[sel]
-                        if playlist.get("infinite"):
-                            if fn in search_ops.search_results:
-                                search_ops.add_search_playlist(search_ops.search_results.index(fn) + 1)
-                            search_var.set(POPOUT_SEARCH_DEFAULT)
-                            _rv.set("")
-                            _rm.clear()
-                            dd = _refs.get("search_dropdown")
-                            if dd:
-                                dd["values"] = []
-                        else:
-                            if fn in search_ops.search_results:
-                                search_ops.set_search_queue(search_ops.search_results.index(fn) + 1)
-                    b = popout_buttons_by_name.get("SEARCH QUEUE")
-                    if b:
-                        lists.button_seleted(b, bool(search_ops.search_queue))
                 btn_text = "ADD NEXT" if playlist.get("infinite") else "QUEUE NEXT"
                 w = tk.Button(
                     popout_controls, text=btn_text,

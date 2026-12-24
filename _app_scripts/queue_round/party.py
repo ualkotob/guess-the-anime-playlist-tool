@@ -1,19 +1,20 @@
-"""Whichever party game (Storyteller, Timeline, Imposter, Crossover, Higher or Lower, Majority, Fake Title, Fan Art, Hot Takes, Who'd Win?, Safe Bet, Plot Points, Vibe Check, Bidding War, Witness, Casting, Cash Out, Getting Warmer) is queued or running, for transport, the menu and the UI.
+"""Whichever party game (Storyteller, Timeline, Imposter, Crossover, Higher or Lower, Majority, Fake Title, Fan Art, Hot Takes, Who'd Win?, Safe Bet, Plot Points, Vibe Check, Bidding War, Witness, Casting, Cash Out, Getting Warmer, Ranking, Not This Year) is queued or running, for transport, the menu and the UI.
 
 Only one party game is queued or played at a time; these calls go to that one.
 """
 
 from core.game_state import state
 from _app_scripts.queue_round import (bidding_war, cash_out, casting, crossover, fake_title, fan_art, getting_warmer,
-                                      higher_lower, hot_takes, imposter, majority, plot_points, safe_bet, storyteller, timeline,
-                                      vibe_check, whod_win, witness)
+                                      higher_lower, hot_takes, imposter, majority, not_this_year, plot_points, ranking, safe_bet,
+                                      storyteller, timeline, vibe_check, whod_win, witness)
 from _app_scripts.queue_round.party_session import PartyMode, online  # noqa: F401  (re-exported for the menu)
 
 
 # Retired modes stay registered so they can be played when the host chooses to show them.
 MODES = (storyteller.MODE, timeline.MODE, imposter.MODE, crossover.MODE, higher_lower.MODE, majority.MODE,
          fake_title.MODE, fan_art.MODE, hot_takes.MODE, whod_win.MODE, safe_bet.MODE, plot_points.MODE,
-         vibe_check.MODE, bidding_war.MODE, witness.MODE, casting.MODE, cash_out.MODE, getting_warmer.MODE)
+         vibe_check.MODE, bidding_war.MODE, witness.MODE, casting.MODE, cash_out.MODE, getting_warmer.MODE,
+         ranking.MODE, not_this_year.MODE)
 
 
 def game_options():

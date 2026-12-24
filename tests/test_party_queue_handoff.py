@@ -96,7 +96,7 @@ def test_retired_party_games_can_be_shown_and_queued_from_the_web(monkeypatch, p
         return {row["key"]: row for row in catalog.game_options()}
 
     menu = menu_builder.get_flat_registry()
-    retired_keys = ("cash_out", "crossover", "vibe_check")
+    retired_keys = ("cash_out", "crossover", "vibe_check", "whod_win")
     assert all(key not in choices() for key in retired_keys)
     assert "storyteller" in choices()
     for key in retired_keys:
@@ -109,11 +109,11 @@ def test_retired_party_games_can_be_shown_and_queued_from_the_web(monkeypatch, p
     for key in retired_keys:
         assert menu[key]["condition"]() and menu[key + "_settings"]["condition"]()
     assert [row.title for row in projected_list.rows_for("party", list(retired_keys))] == [
-        "Cash Out (retired)", "Crossover (retired)", "Vibe Check (retired)"]
+        "Cash Out (retired)", "Crossover (retired)", "Vibe Check (retired)", "Who'd Win? (retired)"]
     web_host_actions._handle_host_action("toggle_crossover", {"_sid": "host"})
     assert mode.queued() and choices()["crossover"]["status"] == "queued"
     web_host_actions._handle_host_action("set_show_retired_party_games", {"show": False})
-    assert "crossover" in choices() and "vibe_check" not in choices() and "cash_out" not in choices()
+    assert "crossover" in choices() and all(key not in choices() for key in ("cash_out", "vibe_check", "whod_win"))
     web_host_actions._handle_host_action("toggle_crossover", {"_sid": "host"})
     assert not mode.queued() and "crossover" not in choices()
     assert saved == [True, False] and len(pushed) == 2

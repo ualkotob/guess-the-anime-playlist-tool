@@ -278,6 +278,38 @@ class Catalog:
                 found += [anime for anime in self._local(corrected) if anime not in found]
         if len(found) < REMOTE_BELOW and len(query) >= 3:
             found += [anime for anime in self._anilist(query) if anime not in found]
+        return self._limit_results(found)
+
+    def search_specific(self, text):
+        """Exact titles and aliases, or a specific partial title identifying a single franchise.
+
+        Used for Safe Bet's letter prompts, where broad browsing would give answers away. Check ambiguity
+        against the complete local catalogue before applying the normal result limit.
+        """
+        query = normalize(text)
+        if not query:
+            return []
+        exact, partial = [], []
+        long_enough = len(query.replace(" ", "")) >= 4
+        for anime, names in self._index():
+            if not self._visible(anime):
+                continue
+            if any(name == query for name, _words, _initials in names):
+                exact.append(anime)
+            elif long_enough and any(name.startswith(query) or f" {query}" in name for name, _words, _initials in names):
+                partial.append(anime)
+        if exact:
+            exact.sort(key=lambda anime: -anime.members)
+            franchises = {anime.franchise for anime in exact}
+            related = [anime for anime in partial if anime.franchise in franchises] if len(franchises) == 1 else []
+            found = exact + sorted(related, key=lambda anime: -anime.members)
+        elif len({anime.franchise for anime in partial}) == 1:
+            found = sorted(partial, key=lambda anime: -anime.members)
+        else:
+            return []
+        return self._limit_results(found)
+
+    def _limit_results(self, found):
         results, per = [], {}
         for anime in found:
             if not self._visible(anime):

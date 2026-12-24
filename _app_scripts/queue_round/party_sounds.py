@@ -3,7 +3,7 @@
 Every effect is made here in code (no sound files), each for a moment on a board:
   tick_3, tick_2, tick_1   Safe Bet's countdown: marimba blips rising A5, B5, C#6 (any number works, lower)...
   go                       ...resolving up to a D major stab with a kick and a clap under it
-  ban                      Majority's red X: a dark diminished stab sagging on a slam
+  ban                      Majority's red X and Imposter's missed guess: a dark diminished stab sagging on a slam
   result                   Who'd Win's bar slamming to the final split: a taiko-like drum, a crack, a hall
   stamp                    Fake Title's FAKE or ANOTHER ANIME stamp: a rubber stamp pressed onto a desk
   real_stamp               the REAL stamp: the same stamp, then a rising two-bell "ding-ding"
@@ -13,7 +13,7 @@ Every effect is made here in code (no sound files), each for a moment on a board
   clue                     Imposter's clue popping up into the spotlight (a bloop, and air that slows with it)...
   accuse                   ..."NAME is…": a low drum, then a snare roll swelling under the wait...
   caught, cleared, sneaky  ...the verdict: a hit and a power chord; a sad trombone; plucks creeping away
-  right                    the Imposter's last guess was wrong: the two bells
+  right                    a correct answer: the two bells
   card_up,                 Storyteller's card rising into the spotlight, the same pop as a clue...
     storyteller_card         ...glittering gold as it settles, for the storyteller's own
   win, sweep, tie          Hot Takes' result: a ding and applause; a punch, a bonk and the room going wild; one
@@ -27,6 +27,11 @@ Every effect is made here in code (no sound files), each for a moment on a board
   cash, cash_1, cash_2...  ...a till's ka-ching as players cash out, then the same clinks for each coin they pick up off
                              the path (cash_<picked up>)
   bust                     ...the bust: the ban's dark stab over a cave-in (a boom, a rumble, rocks falling)
+  clink_1, clink_2...      Not This Year's passes: a chip dropped on the pile, a whole tone higher for each on it
+  grab_1, grab_2...        ...a take: the pile swept up, a clink for each chip (and each player's chips at the count)
+  year_roll                ...the year rolling in on the plate: odometer ticks, a click per digit, a hit and a bell
+  run, thud_1...thud_3     ...the card joining a run: a latch and the two bells; landing alone: a thud, heavier
+                             the dearer its year
 Each is levelled to a set loudness, and has its own body above 200 Hz so it carries on a TV's or a laptop's
 speakers. A board makes its own effects in the background as it opens (each takes about a tenth of a second).
 """
@@ -821,6 +826,112 @@ def _bust():
     return _finish(_reverb(total, 1.4, 0.26, 3500), -11, -1)
 
 
+# ── Not This Year ───────────────────────────────────────────────────────────
+_CLINK = ("C6", "D6", "E6", "F#6", "G#6", "A#6", "C7", "D7", "E7", "F#7", "G#7", "A#7")     # whole tones, climbing
+CLINK_STEPS = len(_CLINK)       # clink_1 to clink_12: the pile's size after the pass; past that, the top one
+GRAB_STEPS = 12                 # grab_1 to grab_12: chips swept up (or counted out); more sounds like 12
+THUD_STEPS = 3                  # thud_1 to thud_3: a lone card landing, heavier the dearer its year
+
+
+def _chip_clink(step):
+    """A pass: a chip dropped onto the pile, a whole tone higher for each chip already on it, so a string of passes
+    sounds like it's building to something. A small thud of the pile under the coin's ring."""
+    seconds = 0.5
+    freq = _note(_CLINK[min(step, CLINK_STEPS) - 1])
+    t = _axis(seconds)
+    ring = _clink(freq, 260 + step, seconds, level=1.0)
+    ring += _clink(freq * 1.5, 270 + step, seconds, level=0.35)      # a second chip on the pile answering
+    thud = _osc(180 + 90 * np.exp(-t / 0.01)) * _env(len(t), 0.0005, 0.03) * 0.35
+    out = ring + thud
+    out = _taper(np.tanh(2.6 * out / np.abs(out).max()), 0.1)    # driven a little, so a small chip still carries
+    return _finish(_reverb(_stereo(out), 0.5, 0.14, 7500), -13, -1)
+
+
+def _grab(count):
+    """A take: the pile swept up into the taker's hand, a quick rattle of the chips sliding together, a clink for
+    each (crowded together for a big pile), then the hand closing on them. Over in under 0.6 s, before the year rolls."""
+    count = max(1, min(count, GRAB_STEPS))
+    seconds = 0.6
+    total = np.zeros(int(seconds * RATE))
+    rng = np.random.default_rng(280)
+    span = min(0.32, 0.04 * count)
+    for index in range(count):
+        at = span * (index / max(count - 1, 1)) ** 0.8      # the first chip on the cue, as the hand reaches the pile
+        _place(total, _clink(rng.uniform(2600, 3900), 281 + index, 0.25, level=0.8 if index == 0 else 0.55), at)
+    slide = _biquad(_noise(seconds, 300), "bp", 3200, 0.8) * _env(len(total), 0.01, 0.12, hold=span) * 0.25
+    t = _axis(seconds)
+    close = _osc(150 + 60 * np.exp(-t / 0.01)) * _env(len(t), 0.0005, 0.04) * 0.5
+    closing = np.zeros_like(total)
+    _place(closing, close[:int(0.2 * RATE)], 0.06 + span)
+    return _finish(_reverb(_stereo(_taper(total + slide + closing, 0.05)), 0.5, 0.12, 7000), -13, -1)
+
+
+def _odometer_tick(seed, level):
+    n = int(0.02 * RATE)
+    tick = _biquad(_noise(0.02, seed), "bp", 2400, 2.0) * _env(n, 0.0002, 0.003)
+    return tick * level
+
+
+def _year_roll():
+    """The year rolling in on the plate: a clack as it starts, an odometer's fast ticks while the digits spin, a solid
+    click as each of the first three lands, then a bright hit as the last one does (timed to the screen: 0.3, 0.6, 0.9,
+    1.2 s)."""
+    seconds = 2.0
+    total = np.zeros(int(seconds * RATE))
+    lands = (0.3, 0.6, 0.9, 1.2)
+    start_t = _axis(0.12)
+    start = _osc(700 + 500 * np.exp(-start_t / 0.004)) * _env(len(start_t), 0.0003, 0.015) * 0.6
+    start += _biquad(_noise(0.12, 330), "bp", 2000, 1.2) * _env(len(start_t), 0.0002, 0.012) * 1.1
+    _place(total, start, 0.0)
+    at = 0.0
+    index = 0
+    while at < lands[-1] - 0.02:
+        _place(total, _odometer_tick(320 + index % 12, 0.35 + 0.25 * (at / lands[-1])), at)
+        at += 0.045
+        index += 1
+    t = _axis(0.15)
+    for number, land in enumerate(lands[:-1]):
+        click = _osc(900 + 200 * number, 0.15) * _env(len(t), 0.0003, 0.02) * 0.5
+        click += _biquad(_noise(0.15, 340 + number), "bp", 1800, 1.5) * _env(len(t), 0.0002, 0.01) * 0.9
+        _place(total, click, land)
+    hit_t = _axis(0.8)
+    hit = _osc(160 * np.exp(-hit_t / 0.08) + 70) * _env(len(hit_t), 0.0005, 0.12) * 0.7
+    hit += _biquad(_noise(0.8, 350), "bp", 1200, 0.9) * _env(len(hit_t), 0.0003, 0.03) * 1.2
+    _place(total, hit, lands[-1])
+    _place(total, _bell(_note("A6"), 0.8) * 0.35, lands[-1])
+    return _finish(_reverb(_stereo(_taper(total, 0.2)), 0.8, 0.16, 6500), -12, -1)
+
+
+def _run():
+    """A run: the card sliding in behind its run with a latch's two clicks, then the two bells of a right answer."""
+    seconds = 1.8
+    total = np.zeros(int(seconds * RATE))
+    t = _axis(0.12)
+    for index, at in enumerate((0.0, 0.07)):
+        latch = _biquad(_noise(0.12, 360 + index), "bp", 2600 - 500 * index, 2.0) * _env(len(t), 0.0002, 0.012) * 1.4
+        latch += _osc(1400 - 300 * index, 0.12) * _env(len(t), 0.0003, 0.015) * 0.3
+        _place(total, latch, at)
+    _place(total, _right_bells(), 0.14)
+    return _finish(_reverb(_stereo(_taper(total, 0.2)), 0.9, 0.18, 7000), -11, -1)
+
+
+def _thud(weight):
+    """A lone card landing in a collection: a card slapped down on a table, deeper and heavier the dearer its year
+    (1: a light tap, 3: a heavy thump). Not a bad sound, just weight: a lone card is a fair choice."""
+    weight = max(1, min(weight, THUD_STEPS))
+    seconds = 0.6 + 0.15 * weight
+    t = _axis(seconds)
+    pitch = (210, 150, 105)[weight - 1]
+    body = _osc(pitch + pitch * 0.8 * np.exp(-t / 0.012)) * _env(len(t), 0.0005, 0.05 + 0.03 * weight) * (0.55 + 0.1 * weight)
+    # The table's knock, well above the body: what a small speaker keeps of the weight.
+    knock = _osc(480 - 40 * weight + 300 * np.exp(-t / 0.01)) * _env(len(t), 0.0005, 0.03 + 0.01 * weight) * 0.45 * weight
+    slap = (_biquad(_noise(seconds, 370 + weight), "bp", 900 - 150 * weight, 1.0) * _env(len(t), 0.0003, 0.02)
+            * (1.1 + 0.4 * weight))
+    body = body + knock
+    out = np.tanh((1.5 + weight) * (body + slap) / np.abs(body + slap).max())
+    return _finish(_reverb(_stereo(_taper(out)), 0.6, 0.14, 4500), -12, -1)
+
+
 _BUILD = {
     "go": _go, "ban": _ban, "result": _result, "stamp": _stamp, "real_stamp": _real_stamp,
     "right": _right, "nobody": _nobody,
@@ -832,17 +943,22 @@ _BUILD = {
     "hint": _hint, "tada": _tada,
     "gavel": _gavel,
     "cash": _cash, "bust": _bust,
+    "year_roll": _year_roll, "run": _run,
 }
 NAMES = ("tick_3", "tick_2", "tick_1", *_BUILD, *(f"got_it_{place}" for place in range(1, GOT_IT_STEPS + 1)),
          *(f"bid_{step}" for step in range(1, BID_STEPS + 1)),
          *(f"coins_{count}" for count in range(1, COINS_STEPS + 1)),
-         *(f"cash_{count}" for count in range(1, CASH_STEPS + 1)))
+         *(f"cash_{count}" for count in range(1, CASH_STEPS + 1)),
+         *(f"clink_{step}" for step in range(1, CLINK_STEPS + 1)),
+         *(f"grab_{count}" for count in range(1, GRAB_STEPS + 1)),
+         *(f"thud_{weight}" for weight in range(1, THUD_STEPS + 1)))
 
 
 def build(name):
     """An effect's samples: stereo floats at RATE. A countdown number is tick_<number>; Fan Art's right guesses are
     got_it_<place>; Bidding War's bids are bid_<raise>; Cash Out's deals are coins_<coins> and its pickups
-    cash_<coins>."""
+    cash_<coins>; Not This Year's passes are clink_<chips on the pile>, its takes grab_<chips> and its lone cards
+    thud_<weight>."""
     if name.startswith("tick_"):
         return _tick(int(name[5:]))
     if name.startswith("got_it_"):
@@ -853,6 +969,12 @@ def build(name):
         return _coins(int(name[6:]))
     if name.startswith("cash_"):
         return _cash_pickup(int(name[5:]))
+    if name.startswith("clink_"):
+        return _chip_clink(int(name[6:]))
+    if name.startswith("grab_"):
+        return _grab(int(name[5:]))
+    if name.startswith("thud_"):
+        return _thud(int(name[5:]))
     return _BUILD[name]()
 
 

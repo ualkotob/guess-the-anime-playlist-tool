@@ -47,6 +47,31 @@ def test_titles_are_found_by_either_name_alternative_titles_initials_and_small_t
     assert normalize("  Frieren: Beyond — Journey’s End ") == "frieren beyond journey s end"
 
 
+def test_specific_search_accepts_exact_titles_aliases_and_identifying_partial_titles(catalog, monkeypatch):
+    monkeypatch.setattr(catalog, "_anilist", lambda _query: pytest.fail("specific search must remain local"))
+    assert catalog.search_specific("s") == []
+    assert catalog.search_specific("nar") == []
+    assert titles(catalog.search_specific("naruto")) == ["Naruto", "Naruto Shippuden"]
+    assert titles(catalog.search_specific("NARUT")) == ["Naruto", "Naruto Shippuden"]
+    assert titles(catalog.search_specific("AoT")) == ["Attack on Titan"]
+    assert titles(catalog.search_specific("shingeki")) == ["Attack on Titan"]
+    assert titles(catalog.search_specific("frieren")) == ["Frieren: Beyond Journey's End"]
+    assert catalog.search_specific("atack on titan") == []
+    assert catalog.search_specific("redo of healer") == []
+
+
+def test_specific_search_checks_all_franchises_before_limiting_results(monkeypatch):
+    shows = {str(key): {"title": f"School Story {key}", "type": "TV", "cover": "https://example.com/a.jpg",
+                        "series": ["School Story"], "members": 1_000_000} for key in range(1, 10)}
+    shows["10"] = {"title": "School Mystery", "type": "TV", "cover": "https://example.com/b.jpg", "members": 100}
+    monkeypatch.setattr(state.metadata, "anime_metadata", shows)
+    catalog = Catalog()
+    assert catalog.search_specific("scho") == []
+    assert catalog.search_specific("school") == []
+    assert titles(catalog.search_specific("school mystery")) == ["School Mystery"]
+    assert len(catalog.search_specific("school story")) == 3
+
+
 def test_answers_group_by_franchise(catalog):
     naruto, shippuden = catalog.search("naruto")
     assert naruto.franchise == shippuden.franchise == "series:naruto"

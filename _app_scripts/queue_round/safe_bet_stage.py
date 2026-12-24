@@ -47,8 +47,9 @@ def rules_lines(view):
         "anime as they can that fit it.",
         "Everyone else **bets** how many they'll name. Bets stay secret until the end of the turn, and you can "
         "change yours until betting ends.",
-        "The namer finds each anime by searching for it. Any season or spin-off of a show that fits counts, once "
-        "per show.",
+        "Search for each anime. One answer per franchise; dates, title letters, types and low scores check "
+        "the selected anime.",
+        "Dates use the **first release**. For title letters, English or Japanese titles count; use a specific title or alias.",
         f"After a **3, 2, 1** countdown, the namer has **{view['answer_seconds']} seconds** for each answer: every "
         "right one starts the clock again. The **first wrong answer** ends the turn, and so does the clock running "
         "out, or **naming more than every bet**.",
@@ -72,7 +73,7 @@ def header_text(view):
     phase = view["phase"]
     if phase == "pick":
         return "CHOOSING A CATEGORY"
-    if phase in ("bet", "ready", "run", "result") and view.get("category"):
+    if phase in ("bet", "ready", "run", "success", "result") and view.get("category"):
         return view["category"]["text"].upper()
     if phase == "recap":
         return "ROUND SCORES"
@@ -98,6 +99,8 @@ def info_text(view, join_url=""):
         return f"BETS ARE IN · {namer} STARTS NAMING ON GO"
     if phase == "run":
         return f"{namer} IS NAMING · ONE WRONG ANSWER ENDS IT"
+    if phase == "success":
+        return f"{namer} BEAT EVERY BET!"
     if phase == "result":
         count = view["count"]
         return f"{ENDINGS.get(view.get('ending'), 'DONE')} · {count} NAMED"
@@ -127,8 +130,8 @@ def flips_done(view):
 
 class Stage(PartyStage):
     HEADER, INFO, TURN = HEADER, INFO, TURN
-    CLOCKED_PHASES = ("run",)   # the answer timer starts again with each new answer
-    SOUNDS = ("tick_3", "tick_2", "tick_1", "go")
+    CLOCKED_PHASES = ("run", "success")   # the answer timer starts again with each new answer
+    SOUNDS = ("tick_3", "tick_2", "tick_1", "go", "tada")
 
     def header_text(self, view):
         return header_text(view)
@@ -138,17 +141,17 @@ class Stage(PartyStage):
 
     def _scene(self, view):
         # Each answer starts a scene of its own while naming, so the newest one pops in.
-        return view["turn"], view["phase"], view["count"] if view["phase"] == "run" else 0
+        return view["turn"], view["phase"], view["count"] if view["phase"] in ("run", "success") else 0
 
     def _cover_cards(self, view):
-        if view["phase"] == "run":
+        if view["phase"] in ("run", "success"):
             return view["answers"][-SHOWN_ANSWERS:]
         if view["phase"] == "result":
             return ([view["mistake"]] if view.get("mistake") else []) + view["examples"]
         return []
 
     def _reserved_bottom(self, view, h):
-        return round(h * STRIP_SHARE) if view["phase"] in ("pick", "bet", "ready", "run") else 0
+        return round(h * STRIP_SHARE) if view["phase"] in ("pick", "bet", "ready", "run", "success") else 0
 
     def _animation(self, view, since):
         phase = view["phase"]
@@ -160,7 +163,7 @@ class Stage(PartyStage):
         if phase == "ready":
             number, into = countdown(view)
             parts.append((number, int(into / COUNT_POP * 12) if into < COUNT_POP else -1))
-        elif phase == "run":
+        elif phase in ("run", "success"):
             parts.append(int(since / POP * 12) if since < POP else -1)
             parts.append(since < GO_SECONDS and not view["count"])
         elif phase == "result":
@@ -186,10 +189,13 @@ class Stage(PartyStage):
             self.frame_sound = (f"tick_{number}", number)      # each number its own pitch, rising to GO
             self._draw_countdown(canvas, right, str(number), 1 + POP_GROW * (1 - _smooth(into / COUNT_POP)))
             self._draw_strip(canvas, view)
-        elif phase == "run":
+        elif phase in ("run", "success"):
             left, right = self._columns(area)
             self._draw_count(canvas, view, left, since)
-            if since < GO_SECONDS and not view["count"]:
+            if phase == "success":
+                self.frame_sound = ("tada", 0)
+                self._draw_answers(canvas, view, right, since)
+            elif since < GO_SECONDS and not view["count"]:
                 self.frame_sound = ("go", 0)
                 self._draw_countdown(canvas, right, "GO!", 1 + POP_GROW * (1 - _smooth(since / COUNT_POP)))
             else:
@@ -285,8 +291,19 @@ class Stage(PartyStage):
         # The count fills the room between the chip and its label, even as it grows with a new answer.
         room = (x0 + pad, chip_mid + px * .62 + pad * .6, x1 - pad, label_base - label_font.size * .75 - pad * .6)
         pop = 1 + POP_GROW * (1 - _smooth(since / POP)) if view["count"] else 1
-        self._number(draw, room, str(view["count"]), ink, min(round(height * .3), round(width * .42)), pop)
+        success = view["phase"] == "success"
+        self._number(draw, room, str(view["count"]), GOLD if success else ink,
+                     min(round(height * .3), round(width * .42)), pop)
         draw.line((x0 + pad, split, x1 - pad, split), fill=mid, width=max(1, self.border // 2))
+
+        if success:
+            cx = (x0 + x1) / 2
+            cy = (split + y1) / 2
+            for text, offset, scale, color in (("BEAT EVERY BET!", -.65, 1.45, GOLD),
+                                                 ("Last answer correct", .85, .8, ink)):
+                font, text = _fit(text, px * scale, 10, width - 2 * pad)
+                draw.text((cx, cy + offset * px), text, font=font, fill=color, anchor="mm")
+            return
 
         # The search box, as the namer sees it, and the results under it.
         top = split + pad
