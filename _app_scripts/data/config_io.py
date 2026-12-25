@@ -27,9 +27,9 @@ import _app_scripts.playlists.infinite as infinite
 import _app_scripts.bonus.bonus as bonus
 import _app_scripts.queue_round.lightning_rounds.lightning_settings as lightning_settings
 import _app_scripts.queue_round.lightning_rounds.trivia_round as trivia_round
-from _app_scripts.queue_round import (bidding_war, cash_out, casting, crossover, fake_title, fan_art, getting_warmer,
-                                      higher_lower, hot_takes, imposter, majority, not_this_year, plot_points, ranking, safe_bet,
-                                      storyteller, timeline, vibe_check, whod_win, witness)
+from _app_scripts.queue_round import (abridged, bidding_war, bingo, cash_out, casting, crossover, fake_title, fan_art, getting_warmer,
+                                      higher_lower, hot_takes, imposter, majority, not_this_year, overlap, plot_points, ranking,
+                                      safe_bet, storyteller, timeline, vibe_check, whod_win, witness)
 from core.app_logging import log_exception
 from core.game_state import state
 from core.paths import (
@@ -316,6 +316,9 @@ def save_config():
         "getting_warmer_settings": getting_warmer.settings_config(),
         "ranking_settings": ranking.settings_config(),
         "not_this_year_settings": not_this_year.settings_config(),
+        "overlap_settings": overlap.settings_config(),
+        "bingo_settings": bingo.settings_config(),
+        "abridged_settings": abridged.settings_config(),
         "popout_layout": state.popout.layout if state.popout.layout is not None else [],
         "metadata_last_updated": state.update_timestamps.metadata_last_updated,
         "censors_last_updated": state.update_timestamps.censors_last_updated,
@@ -400,6 +403,9 @@ def load_config():
             getting_warmer.load_settings(config.get("getting_warmer_settings"))
             ranking.load_settings(config.get("ranking_settings"))
             not_this_year.load_settings(config.get("not_this_year_settings"))
+            overlap.load_settings(config.get("overlap_settings"))
+            bingo.load_settings(config.get("bingo_settings"))
+            abridged.load_settings(config.get("abridged_settings"))
             _loaded_playlist = copy.deepcopy(playlist_ops.BLANK_PLAYLIST)
             _saved_playlist = config.get("playlist")
             if isinstance(_saved_playlist, dict):

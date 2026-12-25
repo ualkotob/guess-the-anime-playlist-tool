@@ -11,6 +11,7 @@ A round nobody plays is skipped, uncounted: no fakes written, or no votes."""
 from collections import Counter
 from dataclasses import dataclass
 import difflib
+import random
 import re
 import unicodedata
 
@@ -21,7 +22,10 @@ from _app_scripts.queue_round.party_game import ALL_IN_SECONDS, RECAP_SECONDS, P
 TITLE = "Fake Title"
 MIN_PLAYERS = 2
 DECK_MINIMUM = 5        # covers a game needs
+SAMPLE_FAKES = ("Iron Lily", "Moon Over Tokyo", "Star Road", "Cherry Gate", "The Last Lighthouse",
+                "Paper Moon Girls", "Rain City Rhapsody", "Blue Hour Academy")     # the lobby's made-up titles
 HOUSE_MINIMUM = 3       # fewer fakes than this, and real titles of other obscure anime fill in
+SAMPLE_RECENT = 30      # the lobby's sample cover: one of the covers the last games on the playlist showed latest
 TITLE_LENGTH = 80       # characters in a fake title
 # The reveal, in seconds: the titles someone picked, the least picked first, then the real title, each in turn:
 REVEAL_LEAD = 0.6       # the titles as they were voted on, before the first comes up
@@ -137,7 +141,8 @@ class Game(PartyGame):
         self.decoys = [title for title in dict.fromkeys(decoys) if clean_title(title)]   # other obscure titles
         deck = list(self.cards)
         self.rng.shuffle(deck)      # dealt from the end: covers the last games on this playlist used go first in line
-        self.deck = party_history.freshest_last(deck, str, past or {})
+        self.past = past or {}      # {card: age} of the covers the last games on this playlist showed
+        self.deck = party_history.freshest_last(deck, str, self.past)
         self.tokens = {}            # card -> a random name for its censored cover, so it doesn't give the anime away
         self.card = self.upcoming = None
         self.upcoming = self._draw()    # the next cover, drawn early so its censored image is ready in time
@@ -150,6 +155,8 @@ class Game(PartyGame):
         self.results = {}
         self.scored = False
         self.skipped = 0            # covers the host skipped this round
+        self.samples = None         # the lobby's sample cover and fakes (see rules_samples)
+        self.sample_card = None     # its card, out of the deck
 
     def _round_limit(self):
         return self.settings.rounds
@@ -367,8 +374,27 @@ class Game(PartyGame):
         return f"memory:censored:{self.token(card_id)}"
 
     def coming(self):
-        """The cards whose censored covers should be ready: this one, the next, and the one after (a skip)."""
-        return [card for card in (self.card, self.upcoming, *self.deck[-1:]) if card is not None]
+        """The cards whose censored covers should be ready: this one, the next, and the one after (a skip); in the
+        lobby, the sample too."""
+        sample = self.sample_card if self.phase == "lobby" else None
+        return [card for card in (self.card, self.upcoming, *self.deck[-1:], sample) if card is not None]
+
+    def rules_samples(self):
+        """For the lobby's pictures, picked once: a cover the last games on this playlist showed lately, so its title
+        is no new spoiler (with none, one from the far end of the deck), taken out of the deck so it doesn't come up
+        this game (unless every other cover's used); and two made-up titles."""
+        if self.samples is None:
+            self.samples = {}
+            seen = sorted((card for card in self.deck if card in self.past), key=self.past.get)[:SAMPLE_RECENT]
+            spare = seen or self.deck[:max(1, len(self.deck) // 3)]
+            if spare:
+                rng = random.Random()
+                self.sample_card = rng.choice(spare)
+                self.deck.remove(self.sample_card)
+                card = self.cards[self.sample_card]
+                fakes = [title for title in SAMPLE_FAKES if title.casefold() != card.title.casefold()]
+                self.samples = {"card": self.card_view(card.id), "title": card.title, "fakes": rng.sample(fakes, 2)}
+        return self.samples
 
     def card_view(self, card_id, censored=True):
         """A card for the board and the phones: its censored cover under a random name while the round's on,
@@ -418,6 +444,7 @@ class Game(PartyGame):
             "own_option": own_option,
             "own_vote": self.votes.get(key),
             "dealt": dealt,     # in this round (not someone who joined after it was dealt)
+            "rules_samples": self.rules_samples() if key is None and phase == "lobby" else None,
             "can_write": dealt and phase == "write",
             "can_vote": dealt and phase == "vote",
             "can_skip": bool(host) and phase == "write",

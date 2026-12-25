@@ -3,8 +3,10 @@
 from dataclasses import replace
 from uuid import uuid4
 
+from core.game_state import state
 from _app_scripts.file.web_server import web_server  # noqa: F401  (tests reach the web server through here)
 from _app_scripts.queue_round import party_session
+from _app_scripts.queue_round.bidding_war_goals import RANK
 from _app_scripts.queue_round.party_session import (  # noqa: F401  (re-exported for callers and tests)
     BGM_FADE, CLIP_FADE_IN, CLIP_FADE_OUT, CLIP_SPAN, FINAL_SECONDS, PartyMode, PartySession, join_address, online,
 )
@@ -29,12 +31,22 @@ def _deck_args():
     return (party_session.difficulty_ranges(),)
 
 
+def _strong_tags(entry):
+    """An AniList entry's tags its voters rank RANK or more and that aren't spoilers, best first."""
+    tags = [tag for tag in (entry or {}).get("tags") or () if isinstance(tag, dict) and tag.get("name")
+            and not tag.get("spoiler") and (tag.get("rank") or 0) >= RANK]
+    return tuple(str(tag["name"]) for tag in sorted(tags, key=lambda tag: -(tag.get("rank") or 0)))
+
+
 def _build_deck(playlist, ranges):
+    anilist = state.metadata.anilist_metadata
     groups = [[] for _ in ranges]
     for data, title, first_entry, themes in party_session.collect_anime(playlist):
         tier = party_session.tier_of(data, ranges)
+        anilist_id = data.get("anilist")
+        tags = _strong_tags(anilist.get(str(anilist_id)) if anilist_id else None)
         groups[tier].append((party_session.year_of(data),
-                             Card(uuid4().hex, title, data["cover"], tier, 0, themes, first_entry)))
+                             Card(uuid4().hex, title, data["cover"], tier, 0, themes, first_entry, tags)))
 
     cards = []
     for group in groups:

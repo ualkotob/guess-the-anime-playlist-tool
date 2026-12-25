@@ -11,6 +11,7 @@ import math
 
 from PIL import ImageDraw
 
+from _app_scripts.queue_round import party_lobby
 from _app_scripts.queue_round.party_stage import (
     CARD_ASPECT, RECAP_DONE, TOKEN_PX, WHITE, PartyStage, _fit, _font, _smooth, _width,
 )
@@ -120,7 +121,87 @@ class Stage(PartyStage):
     def _cover_cards(self, view):
         tops = [column["cards"][-1] for column in view["timeline"]]
         behind = [card for column in view["timeline"] for card in column["cards"][-1 - STACK_SHOWN:-1]]
-        return tops + behind + ([view["card"]] if view.get("card") else [])
+        samples = view.get("rules_samples") or {}
+        return (tops + behind + ([view["card"]] if view.get("card") else [])
+                + (samples["timeline"] + [samples["card"]] if samples else []))
+
+    # ── the lobby ─────────────────────────────────────────────────────────
+    def lobby_rules(self, view):
+        """How to play in two pictures: the anime to place over the timeline with everyone's picks, and the anime
+        in its place with the picks scored."""
+        samples = view.get("rules_samples") or {}
+        if not samples:
+            return None
+        scoring = view["scoring"]
+        rows = [("pts", scoring["correct"], "**The right gap**")]
+        if scoring["close"]:
+            rows.append(("pts", scoring["close"], "**One gap off**"))
+        return party_lobby.Rules(
+            goal="Place each anime on the **timeline** by the **year it aired**.",
+            steps=(("Each turn, **one anime** is dealt to everyone, its theme playing. Pick the **gap** where it "
+                    "fits.", lambda canvas, box: self._rules_timeline(canvas, box, view, samples, answered=False)),
+                   ("When time's up, its **year** shows and it drops into place. Anime from the same year **stack "
+                    "up**.", lambda canvas, box: self._rules_timeline(canvas, box, view, samples, answered=True))),
+            scoring=tuple(rows), ending=party_lobby.game_end(view))
+
+    def _rules_timeline(self, canvas, box, view, samples, answered):
+        """The board itself in the box, for a sample turn: the picks in their gaps, then the answer."""
+        correct = samples["correct"]
+        names = party_lobby.SAMPLE_NAMES[:3]
+        far = 0 if correct > 1 else len(samples["timeline"])
+        gaps = (correct, correct + 1 if view["scoring"]["close"] else far, far)
+        outcomes = ["correct", "close" if view["scoring"]["close"] else None, None]
+        timeline = [{"year": card["year"], "cards": [card]} for card in samples["timeline"]]
+        board = {"phase": "reveal", "reveal_stage": "tokens", "timeline": timeline,
+                 "card": {key: value for key, value in samples["card"].items() if key not in ("year", "season")},
+                 "ballots": [], "picks": [{"name": name, "gap": gap} for name, gap in zip(names, gaps)],
+                 "active_players": len(names), "scoring": view["scoring"]}
+        if answered:
+            points = {"correct": view["scoring"]["correct"], "close": view["scoring"]["close"]}
+            board.update(reveal_stage="answer", inserted=correct, stacked=False, card=samples["card"],
+                         timeline=timeline[:correct] + [{"year": samples["card"]["year"], "cards": [samples["card"]]}]
+                         + timeline[correct:],
+                         picks=[{"name": name, "gap": gap, "points": points.get(outcome, 0), "outcome": outcome}
+                                for name, gap, outcome in zip(names, gaps, outcomes)],
+                         correct=[correct], close=[gap for gap in (correct - 1, correct + 1) if 0 <= gap <= len(timeline)],
+                         awards=[{"name": name, "points": points[outcome], "outcome": outcome}
+                                 for name, outcome in zip(names, outcomes) if outcome])
+        layout = self._rules_layout(box, len(timeline) + 1, big=not answered)
+        saved = self.tokens_end, self.frame_sound           # (a picture plays no sound and times nothing)
+        try:
+            if answered:            # landed, before the result panel (the picks say who scored)
+                self._draw_answer(canvas, board, box, (LAND_TIME + RESULT_AT) / 2, layout)
+            else:
+                self._draw_placing(canvas, board, box, 99.0, layout)
+        finally:
+            self.tokens_end, self.frame_sound = saved
+
+    def _rules_layout(self, box, slots, big):
+        """A lobby picture's board, as _layout gives it but on one row with the anime to place beside the years
+        rather than over them (the boxes are wide and short), as big as fits: the same size with or without it."""
+        x0, y0, x1, y1 = box
+        width, height = x1 - x0, y1 - y0
+        big_ratio, side_ratio, band_ratio = 1.3, .3, .6         # in card widths: the anime, its gap, the picks
+        row_ratio = 1 / CARD_ASPECT + PLATE_RATIO + MARKER_RATIO + band_ratio + .05
+        timeline_ratio = slots * (1 + GAP_RATIO) + GAP_RATIO
+        card_w = max(20, int(min(height * .96 / row_ratio, width / (big_ratio + side_ratio + timeline_ratio))))
+        card_h, gap_w = round(card_w / CARD_ASPECT), round(card_w * GAP_RATIO)
+        plate_h, marker = max(10, round(card_w * PLATE_RATIO)), max(12, round(card_w * MARKER_RATIO))
+        row_h = round(card_w * row_ratio)
+        top = y0 + (height - row_h) // 2
+        rail_y = top + card_h + plate_h + round(card_w * .05) + marker // 2
+        band_top = rail_y + marker // 2 + max(2, marker // 6)
+        big_w = round(card_w * big_ratio)
+        big_h = round(big_w / CARD_ASPECT + max(14, round(big_w * PLATE_RATIO * .8)))
+        lead = (big_w + round(card_w * side_ratio)) if big else 0
+        left = x0 + (width - lead - round(card_w * timeline_ratio)) // 2
+        big_box = (left, top + (card_h + plate_h - big_h) // 2, big_w, big_h)
+        return {
+            "card_w": card_w, "card_h": card_h, "gap_w": gap_w, "pitch": card_w + gap_w, "marker": marker,
+            "plate_h": plate_h, "per_row": slots, "center": left + lead + card_w * timeline_ratio / 2,
+            "rows": [{"card_y": top, "rail_y": rail_y, "band_top": band_top, "band_h": top + row_h - band_top}],
+            "big": big_box, "top": (big_box[0], big_box[1], big_box[0] + big_w, big_box[1] + big_h), "area": box,
+        }
 
     def _reserved_bottom(self, view, h):
         return round(h * .17) if view["phase"] in ("place", "reveal") else 0
@@ -351,9 +432,9 @@ class Stage(PartyStage):
         self.hitboxes.append(((x, y, x + w, y + h), card))
 
     # ── phases ────────────────────────────────────────────────────────────
-    def _draw_placing(self, canvas, view, area, since):
+    def _draw_placing(self, canvas, view, area, since, layout=None):
         """The card to place on top, the timeline below; picks wait in the strip, then fly to their gaps."""
-        layout = self._layout(view, area)
+        layout = layout or self._layout(view, area)
         timeline = view["timeline"]
         columns, gaps = self._places(layout, len(timeline))
         draw = ImageDraw.Draw(canvas)
@@ -385,10 +466,10 @@ class Stage(PartyStage):
             for name, label, rect in tokens:
                 self._token_chip(draw, rect, name, label)
 
-    def _draw_answer(self, canvas, view, area, since):
+    def _draw_answer(self, canvas, view, area, since, layout=None):
         """The card drops into its place, a new year opening up or onto its year's stack; the gaps
         around it light up and the points appear."""
-        layout = self._layout(view, area)
+        layout = layout or self._layout(view, area)
         timeline, inserted, stacked = view["timeline"], view["inserted"], view.get("stacked")
         before = [column for index, column in enumerate(timeline) if stacked or index != inserted]
         old_columns, old_gaps = self._places(layout, len(before))

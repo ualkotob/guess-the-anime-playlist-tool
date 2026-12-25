@@ -34,7 +34,7 @@ _LEGACY_YOUTUBE = re.compile(r"\((https?://(?:www\.)?(?:youtube\.com|youtu\.be)/
 _MEDIA = re.compile(r"(?:^|\s)([^\s]+\.(?:webm|mp4|mkv|avi|mov))$", re.I)
 _NON_PLAY = ("[SCOREBOARD]", "[BONUS?", "[STORYTELLER", "[TIMELINE", "[IMPOSTER", "[CROSSOVER", "[HIGHER OR LOWER", "[MAJORITY", "[FAKE TITLE", "[FAN ART", "[HOT TAKES", "[WHO'D WIN", "[SAFE BET", "[PLOT POINTS",
              "[VIBE CHECK", "[BIDDING WAR", "[WITNESS", "[CASTING", "[CASH OUT", "[GETTING WARMER",
-             "[RANKING", "[NOT THIS YEAR")   # party games don't interrupt the playlist order
+             "[RANKING", "[NOT THIS YEAR", "[BINGO", "[ABRIDGED", "[OVERLAP")   # party games don't interrupt the playlist order
 _SESSION_FIELDS = ("type", "filename", "id", "slug", "timestamp", "lightning_mode", "fixed_playlist",
                    "url", "playlist_name", "creator")
 _MIN_RUN = 6

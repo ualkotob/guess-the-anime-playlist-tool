@@ -2,29 +2,32 @@
 spotlight, at the left), everyone's collection (a row each, at the right), and the year ruler along the bottom, the
 deduction board: every year in the deck's window with its cost, filled in as anime are taken.
 
-The spotlight is the cover in a card frame (its title under it only if the setting's on) over a sealed year plate,
-"? ? ? ?", with the chips on it beside it, piled in stacks. From five chips the card starts to glow, hotter as the
+The spotlight is the cover in a card frame with its title under it, over a sealed year plate, "? ? ? ?", with the chips on it beside it, piled in stacks. From five chips the card starts to glow, hotter as the
 pile grows. A collection shows each run as a stack: its oldest card in front with its year on a white strip down its
 right edge, each later year a card tucked behind showing only its own grey strip, so the years cascade. Every stack
 carries its cost on a gold badge: the only numbers there are until the count.
 
-A pass flies a chip from the passer's row to the pile with a clink a step higher each time, and stamps NOT THIS YEAR
-across their row. A take sweeps the pile to the taker, rolls the year in digit by digit, drops the title in under the
+A pass flies a chip from the passer's row to the pile with a clink a step higher each time, and stamps PASS across
+their row (the pass was once called "not this year", which players read as a claim about the year). A take sweeps the pile to the taker, rolls the year in digit by digit, drops the title in under the
 cover and lights the year on the ruler; then the card flies to its place in their collection, with a RUN! burst
 when it joins a run, or a thud, heavier the dearer the year, when it lands alone. The info popup rises into the room
 kept for it at the bottom once the year has landed. At the end, the years set aside flip into the ruler, then
 everyone's chips come out, from the highest score down to the winner, each row adding up: cards − chips = score.
+
+With Show the years on (to learn the rules), the plate and the value badge show the year and cost while the anime is
+up, its slot on the ruler is outlined, and a take has nothing to roll in: the card flies straight after the grab.
 """
 
 import math
 
 from PIL import Image, ImageDraw, ImageFilter
 
+from _app_scripts.queue_round import party_lobby
 from _app_scripts.queue_round.not_this_year_deck import YEARS, cost
-from _app_scripts.queue_round.not_this_year_game import COUNT_EACH, OUT_TIME, YEAR_AT
+from _app_scripts.queue_round.not_this_year_game import COUNT_EACH, OPEN_YEAR_AT, OUT_TIME, YEAR_AT, year_at
 from _app_scripts.queue_round.party_stage import (
-    CAPTION_RATIO, IMAGE_ASPECT, MUTED, RECAP_DONE, WHITE, PartyStage, _fit, _font, _for_text, _mid_ink, _smooth,
-    _width,
+    CAPTION_RATIO, IMAGE_ASPECT, MUTED, RECAP_DONE, WHITE, PartyStage, _fit, _font, _for_text, _mid_ink,
+    _panel_colors, _smooth, _width,
 )
 
 
@@ -35,13 +38,15 @@ STRIP_SHARE = 0.17      # of the screen's height kept free at the bottom: the la
 DEAL_IN = 0.4           # a new anime sliding into the spotlight
 STARTER_IN = 0.3        # a new deck's "NAME STARTS" popping in
 FLIGHT = 0.45           # a passed chip flying to the pile
-STAMP_TIME = 1.2        # NOT THIS YEAR on the passer's row, fading at the end
+STAMP_TIME = 1.2        # PASS on the passer's row, fading at the end
 GRAB_END = 0.6          # a take: the pile sweeps to the taker...
 ROLL_AT = 0.6           # ...the year rolls in...
 DIGIT_AT = tuple(round(YEAR_AT - .3 * step, 2) for step in (3, 2, 1, 0))     # ...each digit landing in turn, the last at
                         # YEAR_AT: the year is out, the title drops in, the ruler lights, the popup rises
 FLY_AT = 2.1            # the card flies to its place in the taker's collection...
 LANDED = 2.6            # ...and lands: RUN! or a thud
+OPEN_FLY_AT = 0.7       # with the years shown, nothing rolls in: the card flies as the pile's swept up...
+OPEN_LANDED = 1.2       # ...and lands
 BURST_TIME = 0.35       # RUN! pops in...
 BURST_WIDE = 1.6        # the burst's width to its height
 BURST_HOLD = 1.6        # ...stays this long after it lands, then fades over BURST_FADE
@@ -80,16 +85,28 @@ def thud_weight(cost, lowest, years):
     return min(THUD_STEPS, 1 + (cost - lowest) * THUD_STEPS // years)
 
 
+def beats(view):
+    """A take's beats: (when the year starts rolling in, when it's out, when the card flies, when it lands). With the
+    years shown there's nothing to roll in (None)."""
+    if view.get("open_years"):
+        return None, OPEN_YEAR_AT, OPEN_FLY_AT, OPEN_LANDED
+    return ROLL_AT, YEAR_AT, FLY_AT, LANDED
+
+
 def rules_lines(view):
     first = view["first_year"]
     last = first + view["years"] - 1
+    shown = view.get("open_years")
     return (
         f"Each card is an anime, and its number is **the year it aired**: {first} costs **{view['lowest']}**, "
-        f"{last} costs **{view['lowest'] + view['years'] - 1}**. The year stays hidden until someone takes it.",
-        "On your turn, **take it** (the anime and every chip on it) or pay a chip to say **not this year**. "
+        f"{last} costs **{view['lowest'] + view['years'] - 1}**. "
+        + ("**The years are shown** while each anime is up, to learn the rules. The full game hides them until "
+           "someone takes it." if shown else "The year stays hidden until someone takes it."),
+        "On your turn, **take it** (the anime and every chip on it) or **pay a chip to pass** it on. "
         "With no chips, you have to take it.",
         f"The first turn on each anime gets **{view['scoring']['first_turn_extra']} extra seconds**.",
-        "Whoever takes it sees its year with everyone, and turns up the next one.",
+        "Whoever takes it turns up the next one." if shown
+        else "Whoever takes it sees its year with everyone, and turns up the next one.",
         "**A run of years in a row costs only its oldest.** "
         f"{view['set_aside']} years are set aside unseen, so a run can have a gap nobody can fill.",
     )
@@ -99,9 +116,11 @@ def scoring_lines(view):
     points = view["scoring"]["points"]
     return (
         "**Your score:** each run's oldest card added up, minus your chips. **Lowest wins.**",
-        "Chips are secret until the count. No running totals: keep track yourself, as at the table.",
-        f"**Each deck:** +{points_text(points)} for each quarter of the other players you beat "
-        f"(ahead of everyone: +{points_text(4 * points)}). Ties share their places' points, rounded down.",
+        "Chips are secret until the count. "
+        + ("While the years are shown, each player's page keeps their score so far." if view.get("open_years")
+           else "No running totals: keep track yourself, as at the table."),
+        f"**Each deck:** first place +{points_text(points)}, last place nothing, and the places between evenly "
+        "spread, to the nearest point. Ties share their places' points, rounded down.",
     )
 
 
@@ -118,14 +137,17 @@ def info_text(view, join_url="", since=0.0):
     if phase == "waiting":
         return need or "NEXT DECK SOON"
     if phase == "deal":
-        return f"{chips_text(view['chips_each'])} EACH · CHIPS ARE SECRET"
+        chips = chips_text(view["chips_each"])
+        if view.get("years_hidden_now"):
+            return f"{chips} EACH · A YEAR NOW SHOWS ONLY WHEN IT'S TAKEN"
+        return f"{chips} EACH · " + ("EACH YEAR SHOWS WHILE IT'S UP" if view.get("open_years") else "CHIPS ARE SECRET")
     if phase == "turn":
         away = next((row for row in view["players"] if row["turn"] and row["away"]), None)
         if away:
             return f"{away['name'].upper()} IS AWAY: PASSES WHILE THEY HAVE CHIPS"
-        return "TAKE IT, OR PAY A CHIP: NOT THIS YEAR"
+        return "TAKE IT, OR PAY A CHIP TO PASS"
     if phase == "reveal":
-        if since >= YEAR_AT:
+        if since >= year_at(view.get("open_years")):
             return None         # the info popup has this space
         last = view.get("last") or {}
         chips = last.get("chips", 0)
@@ -143,12 +165,15 @@ def header_text(view, since=0.0):
         return f"{view['turn_player'].upper()}'S TURN"
     if phase == "reveal":
         last = view.get("last") or {}
-        if since >= YEAR_AT and last.get("year"):
-            return f"{last['year']}!"
         taker = last.get("name", "").upper()
-        return f"TIME'S UP: {taker} TAKES IT" if last.get("auto") else f"{taker} TAKES IT"
+        took = f"{taker} TAKES {last['year']}" if view.get("open_years") and last.get("year") else f"{taker} TAKES IT"
+        if since >= YEAR_AT and last.get("year") and not view.get("open_years"):
+            return f"{last['year']}!"
+        return f"TIME'S UP: {took}" if last.get("auto") else took
     if phase == "deal":
-        return "GET READY"
+        if view.get("years_hidden_now"):
+            return "YEARS HIDDEN NOW"
+        return "YEARS SHOWN" if view.get("open_years") else "GET READY"
     return {"lobby": "NOT THIS YEAR", "waiting": "NEXT DECK", "count": "THE COUNT", "recap": "STANDINGS",
             "finished": "FINAL STANDINGS"}.get(phase, "NOT THIS YEAR")
 
@@ -193,6 +218,8 @@ class Stage(PartyStage):
         for row in view.get("players") or ():
             cards += row.get("cards") or []
         cards += [card for card in view.get("out") or () if isinstance(card, dict)]
+        samples = view.get("rules_samples") or {}
+        cards += [card for card in (samples.get("hidden"), *samples.get("run", ())) if card]
         return cards
 
     def _animation(self, view, since):
@@ -203,8 +230,9 @@ class Stage(PartyStage):
             ticking = self._ticking(view)
             return (int(since * 20) if since < STAMP_TIME else -1), ticking
         if phase == "reveal":
-            fading = 0 <= since - LANDED - BURST_HOLD < BURST_FADE + .05    # (RUN! fading out)
-            return int(since * 20) if since < LANDED + BURST_TIME or fading else -1
+            landed = beats(view)[3]
+            fading = 0 <= since - landed - BURST_HOLD < BURST_FADE + .05    # (RUN! fading out)
+            return int(since * 20) if since < landed + BURST_TIME or fading else -1
         if phase == "count":
             count = len(view.get("order") or ())
             # Each player's chips, then the places and points (count + 1): each animates for a moment.
@@ -312,9 +340,10 @@ class Stage(PartyStage):
             return "card_up", 0
         if phase == "reveal":
             last = view.get("last") or {}
-            if since < ROLL_AT:
+            roll_at, _year_at, _fly_at, landed = beats(view)
+            if since < (roll_at if roll_at is not None else landed):
                 return (f"grab_{min(last.get('chips', 0), GRAB_STEPS)}", 0) if last.get("chips") else None
-            if since < LANDED:
+            if since < landed:
                 return "year_roll", 1
             if last.get("joined"):
                 return "run", 2
@@ -354,15 +383,20 @@ class Stage(PartyStage):
         for row in view.get("players") or ():
             cards = row.get("cards") or []
             if (view["phase"] == "reveal" and last.get("kind") == "take" and row["name"] == last.get("name")
-                    and since < LANDED):
+                    and since < beats(view)[3]):
                 cards = [card for card in cards if card["year"] != last.get("year")]
             held[row["name"]] = cards
         return held
 
     def _lit(self, view, since):
+        """The ruler's outlined year: on a take, once its year is out, in the taker's colour; with the years shown,
+        the anime up now's (white), so everyone sees where it would go."""
         last = view.get("last") or {}
-        if view["phase"] == "reveal" and since >= YEAR_AT:
+        if view["phase"] == "reveal" and since >= beats(view)[1]:
             return last.get("year"), last.get("name")
+        current = view.get("current") or {}
+        if view["phase"] == "turn" and view.get("open_years") and current.get("year"):
+            return current["year"], None
         return None
 
     def _out_years(self, view, since):
@@ -564,6 +598,78 @@ class Stage(PartyStage):
                 groups.append([card])
         return groups
 
+    # ── the lobby ─────────────────────────────────────────────────────────
+    def lobby_rules(self, view):
+        """How to play in three pictures: an anime up with its year hidden (or shown, with Show the years), the
+        choice on your turn, and a run of years adding only its oldest."""
+        samples = view.get("rules_samples") or {}
+        hidden, run = samples.get("hidden"), samples.get("run") or []
+        if not hidden or not run:
+            return None
+        shown = view.get("open_years")
+        first = view["first_year"]
+        return party_lobby.Rules(
+            goal="Have the **lowest score**: your anime's **points**, minus your **chips**.",
+            steps=(("An anime comes up. **Its year shows**, and so do its **points**." if shown else
+                    "An anime comes up. Its **year is hidden**, so nobody knows its **points**.",
+                    lambda canvas, box: self._rules_up(canvas, box, hidden, first, shown)),
+                   (f"Everyone starts with **{view['chips_each']} chips**. **Pass:** pay one. "
+                    "**Take it:** get the anime and its chips.",
+                    lambda canvas, box: self._rules_turn(canvas, box, hidden, first, shown)),
+                   ("**Newer anime** are worth **more points**. **Years in a row** count only the oldest."
+                    if len(run) > 1 else "**Newer anime** are worth **more points**.",
+                    lambda canvas, box: self._rules_run(canvas, box, run, first, view["lowest"]))),
+            scoring=(("places", "**After each deck**, lowest score first:", view["scoring"]["points"]),),
+            ending=party_lobby.game_end(view))
+
+    def _rules_up(self, canvas, box, card, first, shown):
+        """An anime up: its cover over the year plate, its value badge a question mark (or its cost)."""
+        x0, y0, x1, y1 = box
+        k = party_lobby.scale(self)
+        avail = y1 - y0
+        w = min(round((x1 - x0) * .5), round((avail - 14 * k) / (1 / IMAGE_ASPECT + .3)))
+        h = round(w / IMAGE_ASPECT)
+        plate_h, gap = round(w * .3), round(10 * k)
+        x, y = round((x0 + x1 - w) / 2), round(y0 + (avail - h - gap - plate_h) / 2)
+        self._card(canvas, x, y, w, h, card=card)
+        self._plate(canvas, (x, y + h + gap, x + w, y + h + gap + plate_h), card["year"] if shown else None,
+                    4 if shown else 0)
+        self._cost_badge(canvas, x, y, round(w * .62), cost(card["year"], first) if shown else "?")
+
+    def _rules_turn(self, canvas, box, card, first, shown):
+        """The turn's choice: the anime with two chips on it, and the player page's two buttons."""
+        x0, y0, x1, y1 = box
+        k = party_lobby.scale(self)
+        mid_y = (y0 + y1) / 2
+        card_w = min(round((x1 - x0) * .34), round((y1 - y0 - 62 * k) * IMAGE_ASPECT))
+        card_h = round(card_w / IMAGE_ASPECT)
+        cx, cy = x0 + round(20 * k), y0 + max(0, round((y1 - y0 - card_h - 58 * k) / 2))    # the card over its chips
+        self._card(canvas, cx, cy, card_w, card_h, card=card)
+        self._cost_badge(canvas, cx, cy, round(card_w * .62), cost(card["year"], first) if shown else "?")
+        self._pile(canvas, cx + card_w / 2, cy + card_h + 44 * k, 2, 24 * k)
+        bx0, bx1 = cx + card_w + round(34 * k), x1 - round(6 * k)
+        bh, gap = min(round(92 * k), round((y1 - y0 - 20 * k) / 2)), round(10 * k)
+        draw = ImageDraw.Draw(canvas)
+        party_lobby.button(self, draw, (bx0, round(mid_y - bh - gap), bx1, round(mid_y - gap)), "TAKE IT",
+                           "+ the 2 chips")
+        party_lobby.button(self, draw, (bx0, round(mid_y + gap), bx1, round(mid_y + gap + bh)), "PASS",
+                           "−1 chip onto it")
+
+    def _rules_run(self, canvas, box, run, first, lowest):
+        """A run of two years as a stack, and its points."""
+        x0, y0, x1, y1 = box
+        k = party_lobby.scale(self)
+        h = min(round((y1 - y0) * .55), round(175 * k))
+        width = self._stack_width(h, len(run))
+        px, gap = round(32 * k), round(22 * k)
+        x = round((x0 + x1 - width) / 2)
+        y = y0 + max(round((y1 - y0) * .08), round((y1 - y0 - h - gap - px * 1.25) / 2))     # the stack over its sum
+        self._run_stack(canvas, x, y, h, run, first, lowest)
+        years = " + ".join(str(card["year"]) for card in run)
+        ink = _panel_colors(False)[1]
+        party_lobby.rich(ImageDraw.Draw(canvas), (x0, y + h + gap, x1, y1),
+                         f"{years}  →  **{cost(run[0]['year'], first)} points**", px, ink, align="center")
+
     # ── the spotlight ─────────────────────────────────────────────────────
     def _draw_spotlight(self, canvas, view, box, since):
         """The anime up now over its year plate, the chips on it beside it. Returns where things are, for the
@@ -592,6 +698,8 @@ class Stage(PartyStage):
         last = view.get("last") or {}
         pile = view.get("pile", 0)
         taking = phase == "reveal"
+        _roll_at, year_out, fly_at, landed = beats(view)
+        shown = view.get("open_years") and (current or {}).get("year")     # the year's on show while it's up
         if taking:          # the pile sweeps away to the taker
             pile = 0 if since >= GRAB_END * .5 else last.get("chips", 0)
         card_box = (cx, top, cx + card_w, top + card_h)
@@ -599,7 +707,7 @@ class Stage(PartyStage):
         self._glow(canvas, card_box, heat, box)
         draw = ImageDraw.Draw(canvas)
         badge_h = min(card_h, round(self.fs(120)))
-        if current and taking and since >= FLY_AT:
+        if current and taking and since >= fly_at:
             # It has flown to the taker's row: its place stays empty until the next one deals in.
             self._card(canvas, cx, top, card_w, card_h, empty=True, thick=True)
         elif current:
@@ -608,23 +716,26 @@ class Stage(PartyStage):
             self._card(canvas, cx, top - drop, card_w, card_h, card=current, thick=True,
                        caption=current.get("title") or "", caption_inverse=True, fast=appear < 1)
             self.hitboxes.append(((cx, top, cx + card_w, top + card_h), current))
-            value = cost(last["year"], view["first_year"]) if taking and since >= YEAR_AT else "?"
+            value = (cost(current["year"], view["first_year"]) if shown
+                     else cost(last["year"], view["first_year"]) if taking and since >= year_out else "?")
             self._cost_badge(canvas, cx, top - drop, badge_h, value)
         else:
             self._card(canvas, cx, top, card_w, card_h, face_down=True, thick=True)
             self._cost_badge(canvas, cx, top, badge_h, "?")
         plate = (cx, top + card_h + pad, cx + card_w, top + card_h + pad + plate_h)
-        if taking:
-            landed = sum(since >= at for at in DIGIT_AT)
-            rolling = landed if since >= ROLL_AT and landed < 4 else None
-            self._plate(canvas, plate, last.get("year"), landed, rolling, since, done=landed == 4)
+        if shown:
+            self._plate(canvas, plate, current["year"], 4, done=True)
+        elif taking:
+            digits = sum(since >= at for at in DIGIT_AT)
+            rolling = digits if since >= ROLL_AT and digits < 4 else None
+            self._plate(canvas, plate, last.get("year"), digits, rolling, since, done=digits == 4)
         else:
             self._plate(canvas, plate, None, 0)
         draw = ImageDraw.Draw(canvas)
         middle = cx + card_w + pile_w / 2
         count_font = _font(round(self.fs(72)))
         label_y = top + card_h - self.fs(4)
-        if taking and since >= LANDED:
+        if taking and since >= landed:
             change = last["cost_change"]
             value = f"{change:+d}".replace("-", "−") if change else "0"
             label_font, label = _fit("COST CHANGE", self.fs(22), 8, pile_w - pad)
@@ -848,7 +959,7 @@ class Stage(PartyStage):
 
     # ── the moments ───────────────────────────────────────────────────────
     def _draw_pass(self, canvas, view, positions, spots, since):
-        """A pass: a chip flies from the passer's row to the pile, and NOT THIS YEAR stamps across their row."""
+        """A pass: a chip flies from the passer's row to the pile, and PASS stamps across their row."""
         last = view.get("last") or {}
         if last.get("kind") != "pass" or not view.get("passes") or since >= STAMP_TIME:
             return
@@ -861,7 +972,7 @@ class Stage(PartyStage):
         px = round(min((ry1 - ry0) * .42, self.fs(40)))
         fade = 1 - _smooth((since - (STAMP_TIME - .4)) / .4)
         pop = 1 + .3 * (1 - _smooth(since / .2))
-        text = "TIME'S UP" if last.get("auto") else "NOT THIS YEAR"     # (a pass the clock made for them)
+        text = "TIME'S UP" if last.get("auto") else "PASS"     # (a pass the clock made for them)
         self._stamp(canvas, text, ((rx0 + rx1) / 2 + self.fs(40), mid), fill, ink, round(px * pop),
                     alpha=fade)
         if since < FLIGHT + .27:
@@ -881,13 +992,14 @@ class Stage(PartyStage):
                 at = (since - index * .06) / GRAB_END
                 if 0 < at <= 1:
                     self._flight(canvas, spots["pile"], (stacks_x, mid), at, spots["radius"] * .75, trail=1)
-        if chips and since < LANDED:
+        _roll_at, _year_at, fly_at, landed = beats(view)
+        if chips and since < landed:
             self._stamp(canvas, f"+{chips_text(chips)}", ((rx0 + rx1) / 2 + self.fs(120), mid), BADGE_GOLD, BLACK,
                         round(min((ry1 - ry0) * .38, self.fs(34))), angle=-4)
         card = last.get("card")
         year = last.get("year")
-        if card and FLY_AT <= since < LANDED:       # the card flies from the spotlight to its place in the row
-            t = _smooth((since - FLY_AT) / (LANDED - FLY_AT))
+        if card and fly_at <= since < landed:       # the card flies from the spotlight to its place in the row
+            t = _smooth((since - fly_at) / (landed - fly_at))
             sx0, sy0, sx1, sy1 = spots["card"]
             tx, ty, th = targets.get(year) or (end_x, cy, cover_h)
             w = round((sx1 - sx0) + (th * IMAGE_ASPECT - (sx1 - sx0)) * t)
@@ -896,16 +1008,16 @@ class Stage(PartyStage):
             y = round(sy0 + (ty - sy0) * t - math.sin(t * math.pi) * self.fs(60))
             self._card(canvas, x, y, max(8, w), max(8, h), card=card, fast=True)
             self._cost_badge(canvas, x, y, min(h, self.fs(180)), cost(year, view["first_year"]))
-        if since < LANDED:
+        if since < landed:
             return
-        appear = min(1.0, (since - LANDED) / BURST_TIME)
+        appear = min(1.0, (since - landed) / BURST_TIME)
         if last.get("joined"):
             # Beside the row's last stack, clear of the run it names, then it fades so the row can be read.
             run = last.get("run") or []
             radius = round(min((ry1 - ry0) * .62, self.fs(80)))
             half = radius * BURST_WIDE
             bx = max(stacks_x + half, min(end_x + self.fs(16) + half, rx1 - half - self.fs(8)))
-            fade = 1 - (since - LANDED - BURST_HOLD) / BURST_FADE
+            fade = 1 - (since - landed - BURST_HOLD) / BURST_FADE
             self._burst(canvas, (bx, mid), radius, "RUN!", f"{run[0]}–{run[-1]}", appear, alpha=min(1.0, fade))
 
     def _draw_set_aside(self, canvas, view, box, since):

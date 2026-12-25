@@ -5,6 +5,7 @@ A round with fewer than two clues, or fewer than two votes, is skipped, uncounte
 
 from collections import Counter, deque
 from dataclasses import dataclass
+import random
 
 from _app_scripts.queue_round import party_history
 from _app_scripts.queue_round.party_game import (  # noqa: F401  (the clue rules, re-exported)
@@ -15,6 +16,7 @@ from _app_scripts.queue_round.party_game import (  # noqa: F401  (the clue rules
 TITLE = "Imposter"
 MIN_PLAYERS = 3
 GRID = 15               # 3 rows of 5: suits a widescreen TV with clues at either side
+SAMPLE_GRID = 5         # the lobby's grid: a row of 5
 CLUES_ALL_IN = 3        # grace once every clue is in
 VOTES_ALL_IN = 5        # ...and once every vote is in (votes can still change)
 CLUE_STEP = 2.4         # each clue's moment in the spotlight, before it moves to its player's place
@@ -57,6 +59,7 @@ class Card:
     series: str = ""        # one card per series on a grid
     tracks: tuple[str, ...] = ()
     metadata_entry: str | None = None
+    clues: tuple[str, ...] = ()     # one-word tags and genres it has, for the lobby's sample clues
 
 
 @dataclass(frozen=True)
@@ -96,6 +99,45 @@ class Game(PartyGame):
         self.guess = None           # the card a caught imposter picked
         self.results = {}           # player -> points this round
         self.outcome = None         # "caught", "guessed", "escaped" or "unseen"
+        self.samples = None         # the lobby's sample grid and clues (see rules_samples)
+
+    def rules_samples(self):
+        """For the lobby's pictures, picked once: a theme, five of its anime from different series (the best known
+        it has) with the secret among them, two clues for the secret from its own tags, and the Imposter's bluff from
+        another one's."""
+        if self.samples is None:
+            rng = random.Random()
+            self.samples = {}
+            themes = list(self.themes)
+            rng.shuffle(themes)
+            for theme in themes:
+                said = {word.casefold() for word in words_of(f"{theme.value} {theme.label}")}
+
+                def usable(card):
+                    return [word for word in card.clues if word.casefold() not in said
+                            and clue_problem(word, card.title) is None]
+                cards = [self.cards[card_id] for card_id in theme.cards if card_id in self.cards]
+                rng.shuffle(cards)
+                cards.sort(key=lambda card: card.tier)
+                grid, series = [], set()
+                for card in cards:
+                    if card.series not in series and len(grid) < SAMPLE_GRID:
+                        grid.append(card)
+                        series.add(card.series)
+                secrets = [card for card in grid if len(usable(card)) >= 2]
+                if len(grid) < SAMPLE_GRID or not secrets:
+                    continue
+                secret = secrets[0]
+                clues = rng.sample(usable(secret)[:4], 2)
+                bluffs = [word for card in grid if card is not secret for word in usable(card)
+                          if word.casefold() not in {clue.casefold() for clue in usable(secret)}]
+                if not bluffs:
+                    continue
+                rng.shuffle(grid)
+                self.samples = {"theme": theme.label, "grid": [self.card_view(card.id) for card in grid],
+                                "secret": secret.id, "clues": clues + [rng.choice(bluffs)]}
+                break
+        return self.samples
 
     def _round_limit(self):
         return self.settings.rounds
@@ -425,6 +467,7 @@ class Game(PartyGame):
                                  or (self.phase == "vote" and player not in self.votes))],
             "playing": self.secret if self.phase in ("answer", "recap") else None,     # its theme plays at the answer
             "last_turn": self.phase == "recap" and self._limits_reached(),
+            "rules_samples": self.rules_samples() if key is None and self.phase == "lobby" else None,
             "seats": [{"name": self.seats[player].name} for player in self.rotation
                       if player in active and self.phase == "lobby"],
             "standings": self._standings_view(key, Counter(self.results) if self.phase in ("answer", "recap") else None),

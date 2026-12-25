@@ -110,7 +110,7 @@ def test_each_raise_on_a_lot_hits_a_step_higher():
 @pytest.mark.parametrize("game", ["safe_bet", "majority", "whod_win", "fake_title", "timeline", "higher_lower",
                                   "imposter", "storyteller", "hot_takes", "fan_art", "plot_points", "vibe_check",
                                   "bidding_war", "witness", "casting", "cash_out", "getting_warmer", "ranking",
-                                  "not_this_year"])
+                                  "not_this_year", "bingo", "abridged", "overlap"])
 def test_each_board_makes_its_own_effects_ahead(game):
     import importlib
     from _app_scripts.queue_round.party_sounds import NAMES

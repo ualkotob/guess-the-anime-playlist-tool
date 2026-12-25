@@ -9,7 +9,7 @@ from _app_scripts.queue_round.not_this_year_deck import (
 from _app_scripts.queue_round.not_this_year_game import (
     AWAY_SECONDS, DEAL_SECONDS, FIRST_TURN_EXTRA, Game, Settings, chips_for, count_seconds,
 )
-from _app_scripts.queue_round.party_game import START_SECONDS
+from _app_scripts.queue_round.party_game import START_SECONDS, place_points
 
 
 FIRST = 1994
@@ -308,7 +308,7 @@ def test_newcomers_watch_the_deck_and_play_from_the_next():
 
 # ── the count ─────────────────────────────────────────────────────────────
 def test_the_count_scores_runs_by_their_oldest_minus_chips_and_lowest_wins():
-    game, _ = make_game(players=4, points=2)
+    game, _ = make_game(players=4, points=8)
     keys = list(game.players)
     plan = [(0, FIRST), (0, FIRST + 1), (0, FIRST + 2),         # one run: 3
             (1, FIRST + 10), (1, FIRST + 12),                    # two cards: 13 + 15
@@ -325,16 +325,16 @@ def test_the_count_scores_runs_by_their_oldest_minus_chips_and_lowest_wins():
     scores = {key: game.results[key]["score"] for key in keys}
     assert scores == {keys[0]: 3 - 11, keys[1]: 28 - 11, keys[2]: 33 - 11, keys[3]: 8 - 11}
     assert [game.results[key]["place"] for key in keys] == [1, 3, 4, 2]
-    assert [game.results[key]["points"] for key in keys] == [8, 4, 0, 6]     # 2 a quarter of the 3 others beaten
+    assert [game.results[key]["points"] for key in keys] == [8, 3, 0, 5]     # 8, 5, 3, 0 by place
     assert game.order == [keys[2], keys[1], keys[3], keys[0]]                  # highest first, the winner last
     assert sum(game.chips.values()) == 44
 
 
 @pytest.mark.parametrize("points, chips, places, awards", [
-    (2, [10, 9, 9, 8, 7], [1, 2, 2, 4, 5], [8, 5, 5, 2, 0]),
-    (1, [10, 9, 9, 8, 7], [1, 2, 2, 4, 5], [4, 2, 2, 1, 0]),
-    (2, [10, 9, 8, 7, 7], [1, 2, 3, 4, 4], [8, 6, 4, 1, 1]),
-    (2, [8, 8, 8, 8, 8], [1, 1, 1, 1, 1], [4, 4, 4, 4, 4]),
+    (8, [10, 9, 9, 8, 7], [1, 2, 2, 4, 5], [8, 5, 5, 2, 0]),
+    (4, [10, 9, 9, 8, 7], [1, 2, 2, 4, 5], [4, 2, 2, 1, 0]),
+    (8, [10, 9, 8, 7, 7], [1, 2, 3, 4, 4], [8, 6, 4, 1, 1]),
+    (8, [8, 8, 8, 8, 8], [1, 1, 1, 1, 1], [4, 4, 4, 4, 4]),
 ])
 def test_ties_average_occupied_places_points_rounding_down(points, chips, places, awards):
     game, _ = make_game(players=5, points=points)
@@ -344,6 +344,25 @@ def test_ties_average_occupied_places_points_rounding_down(points, chips, places
     assert [game.results[key]["points"] for key in game.players] == awards
     game.advance(game.deadline)
     assert [game.seats[key].score for key in game.players] == awards
+
+
+@pytest.mark.parametrize("top", [8, 4, 12])
+@pytest.mark.parametrize("players", range(2, 21))
+def test_place_points_repeat_only_when_there_are_more_places_than_points(players, top):
+    others = players - 1
+    paid = [place_points(players - place, others, top) for place in range(1, players + 1)]
+    assert paid[0] == top and paid[-1] == 0
+    assert paid == sorted(paid, reverse=True)
+    assert len(set(paid)) == min(players, top + 1)                  # as few repeats as the points allow
+    assert all(abs(points - top * (players - place) / others) <= .5 for place, points in enumerate(paid, 1))
+
+
+def test_places_score_differently():
+    game, _ = make_game(players=6)
+    game.chips = dict(zip(game.players, [11, 10, 9, 8, 7, 6]))
+    game._count(game.clock_start)
+    assert [game.results[key]["place"] for key in game.players] == [1, 2, 3, 4, 5, 6]
+    assert [game.results[key]["points"] for key in game.players] == [8, 6, 5, 3, 2, 0]
 
 
 def test_points_arrive_after_the_count_and_a_deck_ended_early_pays_nothing():
@@ -517,3 +536,102 @@ def test_a_take_tells_the_player_page_when_the_screen_lands_its_year():
     assert game.view(start + 3, taker)["year_in"] == 0
     assert game.view(start, taker)["last"]["yours"] and not game.view(start, other)["last"]["yours"]
     assert not game.view(start)["last"]["yours"]                  # (the screen's view)
+
+
+# ── Show the years: a way to learn the rules ──────────────────────────────
+def to_next_deal(game):
+    """From the count through the standings to the next deck's deal."""
+    for _ in range(6):
+        if game.phase == "deal":
+            return
+        game.advance(game.deadline if game.deadline is not None else game.clock_start)
+    assert game.phase == "deal"
+
+
+def test_with_the_years_shown_each_anime_shows_its_year_and_cost_and_a_take_needs_no_hold():
+    game, _ = make_game(players=3, open_years=True)
+    assert game.view(game.clock_start)["open_years"]
+    up(game)
+    now = game.clock_start + 1
+    for key in (None, "seat0"):
+        view = game.view(now, key)
+        assert view["open_years"] and view["current"]["year"] == game.cards[game.current].year
+    taker = game._player()
+    assert act(game, taker, "take")
+    assert game.view(game.clock_start, taker)["year_in"] == 0       # nothing rolls in on the screen: no wait
+    assert play_deck(game) == "count" and game.deck_record()["open_years"]
+
+
+def test_show_the_years_holds_for_the_deck_and_a_change_starts_with_the_next():
+    game, _ = make_game(players=3, open_years=True)
+    assert game.change_settings(game.clock_start, open_years=False)    # the host turns it off mid-deck...
+    up(game)
+    assert "year" in game.view(game.clock_start)["current"]           # ...this deck still shows them
+    play_deck(game)
+    assert game.view(game.clock_start)["open_years"]                  # (the count is still this deck's)
+    game.advance(game.deadline)
+    assert not game.view(game.clock_start)["open_years"]              # between decks: the next one's
+    to_next_deal(game)
+    view = game.view(game.clock_start)
+    assert not view["open_years"] and view["years_hidden_now"]        # the deal says the years are hidden now
+    up(game)
+    assert "year" not in game.view(game.clock_start)["current"]
+    assert not game.view(game.clock_start)["years_hidden_now"]
+
+
+def test_a_deck_with_the_years_hidden_from_the_start_says_nothing_about_it():
+    game, _ = make_game(players=3)
+    view = game.view(game.clock_start)
+    assert game.phase == "deal" and not view["open_years"] and not view["years_hidden_now"]
+
+
+def make_stage(monkeypatch, size=(1920, 1080)):
+    from types import SimpleNamespace
+    from PIL import Image
+    from _app_scripts.playback import osd_text
+    from _app_scripts.queue_round import party_stage
+    from _app_scripts.queue_round.not_this_year_stage import Stage
+    from mpv_fake import Player as FakeMpv
+
+    labels = {}
+    monkeypatch.setattr(osd_text, "set_countdown", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(osd_text, "set_floating_text", lambda name, value, **_kwargs: labels.__setitem__(name, value))
+    monkeypatch.setattr(osd_text, "osd_command", lambda *_args: None)
+    monkeypatch.setattr(party_stage, "_fetch_cover", lambda _url: party_stage.Art(Image.new("RGBA", (70, 100), "red")))
+    frames = []
+    return Stage(SimpleNamespace(_p=FakeMpv(frames), get_osd_size=lambda: size)), frames, labels
+
+
+def test_the_screen_shows_the_year_up_now_and_a_take_skips_the_roll(monkeypatch):
+    stage, frames, labels = make_stage(monkeypatch)
+    game, _ = make_game(players=3, open_years=True)
+    stage.render(game.view(game.clock_start), game.clock_start, game.revision)
+    assert labels[stage.HEADER] == "YEARS SHOWN"
+    up(game)
+    now = game.clock_start + 1
+    year = game.cards[game.current].year
+    view = game.view(now)
+    stage.render(view, now, game.revision)
+    assert stage._lit(view, 1) == (year, None)                        # its slot on the ruler is outlined
+    taker = game.seats[game._player()].name.upper()
+    assert act(game, game._player(), "take")
+    start = game.clock_start
+    sounds = []
+    for at in (.1, .9, 1.3):
+        stage.render(game.view(start + at), start + at, game.revision)
+        sounds.append(stage.frame_sound and stage.frame_sound[0])
+        assert labels[stage.HEADER] == f"{taker} TAKES {year}"
+    assert "year_roll" not in sounds and sounds[-1] in ("run", "thud_1", "thud_2", "thud_3")
+    assert len(frames) >= 4
+
+
+def test_the_screen_says_when_the_years_are_hidden_from_now_on(monkeypatch):
+    stage, _frames, labels = make_stage(monkeypatch)
+    game, _ = make_game(players=3, open_years=True)
+    game.change_settings(game.clock_start, open_years=False)
+    play_deck(game)
+    game.advance(game.deadline)
+    to_next_deal(game)
+    stage.render(game.view(game.clock_start), game.clock_start, game.revision)
+    assert labels[stage.HEADER] == "YEARS HIDDEN NOW"
+    assert labels[stage.INFO].endswith("A YEAR NOW SHOWS ONLY WHEN IT'S TAKEN")

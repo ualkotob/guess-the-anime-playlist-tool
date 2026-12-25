@@ -513,9 +513,9 @@ def _push_web_scores(*, to_sid=None):
 
 def _push_web_toggles():
     """Push current toggle states to all web host clients."""
-    from _app_scripts.queue_round import (bidding_war, cash_out, casting, crossover, fake_title, fan_art,
-                                          getting_warmer, higher_lower, hot_takes, imposter, majority, not_this_year, party, plot_points,
-                                          ranking, safe_bet, storyteller, timeline, vibe_check, whod_win, witness)
+    from _app_scripts.queue_round import (abridged, bidding_war, bingo, cash_out, casting, crossover, fake_title, fan_art,
+                                          getting_warmer, higher_lower, hot_takes, imposter, majority, not_this_year, overlap, party,
+                                          plot_points, ranking, safe_bet, storyteller, timeline, vibe_check, whod_win, witness)
 
     # Kept in sync even while stopped so preset changes reach the buzz gate.
     web_server.set_multi_buzz(bool(state.playback.bonus_settings.get(
@@ -600,6 +600,10 @@ def _push_web_toggles():
         "vibe_check_active": vibe_check.active(),
         "bidding_war_queued": bidding_war.queued(),
         "bidding_war_active": bidding_war.active(),
+        "abridged_queued": abridged.queued(),
+        "abridged_active": abridged.active(),
+        "bingo_queued": bingo.queued(),
+        "bingo_active": bingo.active(),
         "witness_queued": witness.queued(),
         "witness_active": witness.active(),
         "casting_queued": casting.queued(),
@@ -612,6 +616,8 @@ def _push_web_toggles():
         "ranking_active": ranking.active(),
         "not_this_year_queued": not_this_year.queued(),
         "not_this_year_active": not_this_year.active(),
+        "overlap_queued": overlap.queued(),
+        "overlap_active": overlap.active(),
         "difficulty":    state.metadata.playlist.get("difficulty", 2),
         "auto_bonus_start": state.controls.auto_bonus_start,
         "auto_reveal_start": state.controls.auto_reveal_start or "",

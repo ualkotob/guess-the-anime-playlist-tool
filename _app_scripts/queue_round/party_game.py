@@ -40,6 +40,15 @@ def quarter_points(successes, total, points):
     return ((4 * successes + total - 1) // total) * points if total else 0
 
 
+def place_points(beaten, others, top):
+    """Points for finishing ahead of beaten of the others: top for first, none for last, and the places between spread
+    evenly, to the nearest point (halves up). The user's rule (2026-12-25): places never share points unless they have
+    to, so only when there are more places than point values (with 8 for first, from 10 players)."""
+    if not others:
+        return 0
+    return (2 * top * beaten + others) // (2 * others)
+
+
 def quarter_points_text(points):
     """The four scoring bands, shared by the rules on the TV and player pages."""
     return (f"None: 0 · Up to 25%: +{points} · Over 25% to 50%: +{2 * points} · "
@@ -99,6 +108,7 @@ class PartyGame:
     SHUFFLE_SEATS = True        # a game with a TURN_ROLE deals the seats in a new order when it starts
     DROP_IN_PHASES = ()         # phases where a fixed round roster can admit more players
     DROP_IN_ACTION_PHASES = ()  # phases where an arrival may need time after an all-in countdown
+    TEAM_RULES = False          # the game has rules of its own for teams: a Teams switch in its lobby
 
     def __init__(self, settings, *, rng=None):
         self.id = uuid4().hex
@@ -133,6 +143,16 @@ class PartyGame:
         self.used_keys = []         # what the game has shown (anime, themes), for the playlist's history
         self.rerolled = False       # the chooser has swapped this turn's choices for new ones (games with re-rolls)
         self.deal = 0               # changes with every re-roll, so a choice tapped on the old ones doesn't land
+        # Teams (party_teams, through the session): who's on which, and for a game with team rules, whether they're on.
+        self.teams = {}             # seat key -> team name
+        self.team_order = []        # team names in order
+        self.team_play = False      # the lobby's Teams switch (TEAM_RULES games): the team rules are on
+        self.team_turns = Counter()     # team -> turns it has had (team play)
+        self.team_last = {}         # team -> its last player to take a turn
+        self.turns_taken = Counter()    # player -> turns they've taken (team play)
+        self.last_team = None
+        self.turn_team = None       # the team whose turn it is (team play)
+        self.open_turn = False      # ...a team of one: every team can play this turn
 
     # ── hooks ─────────────────────────────────────────────────────────────
     @property
@@ -146,7 +166,7 @@ class PartyGame:
         raise NotImplementedError
 
     def _next_turn(self, now, status=""):
-        if self.ending_after_round:
+        if self.ending_after_round and self._teams_even():
             self.finish(now)
             return
         self.status = status
@@ -406,6 +426,8 @@ class PartyGame:
 
     def _target_reached(self):
         target = getattr(self.settings, "target", 0)
+        if self.team_rules():
+            return bool(target) and any(total >= target for total in self._team_totals().values())
         return bool(target) and any(seat.score >= target for seat in self.seats.values())
 
     def _past_limits(self):
@@ -414,6 +436,9 @@ class PartyGame:
         return bool(limit and self.rounds >= limit) or self._target_reached()
 
     def _tied_for_lead(self):
+        if self.team_rules():
+            scores = sorted(self._team_totals().values(), reverse=True)
+            return len(scores) > 1 and scores[0] == scores[1]
         scores = sorted((seat.score for _key, seat in self._ranked()), reverse=True)
         return len(scores) > 1 and scores[0] == scores[1]
 
@@ -423,8 +448,8 @@ class PartyGame:
                 and self._past_limits() and self._tied_for_lead())
 
     def _limits_reached(self):
-        """Whether to finish at the end of the round."""
-        return self.ending_after_round or (self._past_limits() and not self._in_tiebreak())
+        """Whether to finish at the end of the round (with team rules, only once every team has had as many turns)."""
+        return (self.ending_after_round or (self._past_limits() and not self._in_tiebreak())) and self._teams_even()
 
     @property
     def can_end_after_round(self):
@@ -487,7 +512,9 @@ class PartyGame:
                       key=lambda item: (-item[1].score, item[1].name.casefold()))
 
     def standings_record(self):
-        return [{"name": seat.name, "score": seat.score} for _, seat in self._ranked()]
+        teams = self.show_teams()
+        return [{"name": seat.name, "score": seat.score, **({"team": self.teams[key]} if teams and key in self.teams else {})}
+                for key, seat in self._ranked()]
 
     def seat_list(self):
         """Every seat for the host's player list, in turn order."""
@@ -503,6 +530,8 @@ class PartyGame:
         if self.phase != phase or current is None or self.remaining(now) == 0:
             return None
         eligible = self._active().intersection(self._turn_role_players())
+        if self.team_rules() and not self.open_turn:      # handed to a teammate
+            eligible = {key for key in eligible if self.teams.get(key) == self.turn_team}
         return {"label": label, "seat": self.rotation.index(current),
                 "eligible": [index for index, key in enumerate(self.rotation) if key in eligible and key != current]}
 
@@ -526,8 +555,125 @@ class PartyGame:
     def _standings_view(self, key, turn_points=None):
         turn_points = turn_points or Counter()
         seat = self.seats.get(key)
+        teams = self.show_teams()
         return [{"name": player.name, "score": player.score, "you": player is seat,
-                 "round_points": turn_points[player_key]} for player_key, player in self._ranked()]
+                 "round_points": turn_points[player_key],
+                 "team": self.teams.get(player_key, "") if teams else None} for player_key, player in self._ranked()]
+
+    # ── teams ─────────────────────────────────────────────────────────────
+    def set_teams(self, teams, order, play=None):
+        """Who's on which team (seat key -> name), from the session each frame; play is the lobby's Teams switch."""
+        play = self.team_play if play is None or not self.TEAM_RULES else bool(play)
+        if teams != self.teams or list(order) != self.team_order or play != self.team_play:
+            self.teams, self.team_order, self.team_play = dict(teams), list(order), play
+            self._touch()
+
+    def team_rules(self):
+        """The game's own team rules are in play: it has them, the host left the switch on, and there are teams."""
+        return self.TEAM_RULES and self.team_play and bool(self.teams)
+
+    def show_teams(self):
+        """Standings go by team: there are teams, and the game has no team rules or they're on."""
+        return bool(self.teams) and (not self.TEAM_RULES or self.team_play)
+
+    def team_of(self, key):
+        return self.teams.get(key)
+
+    def _team_totals(self):
+        totals = Counter()
+        for key, seat in self._ranked():
+            if key in self.teams:
+                totals[self.teams[key]] += seat.score
+        return totals
+
+    def _teams_present(self):
+        """Teams with someone here, in order."""
+        present = {self.teams[key] for key in self._active() if key in self.teams}
+        return [team for team in self.team_order if team in present] + sorted(present.difference(self.team_order))
+
+    def _teams_even(self):
+        """Every team here has had as many turns (always, without team rules)."""
+        if not self.team_rules():
+            return True
+        counts = [self.team_turns[team] for team in self._teams_present()]
+        return not counts or min(counts) == max(counts)
+
+    def _team_turn_player(self, eligible):
+        """Team play: who takes the next turn. The team with the fewest turns goes next (a tie: the next after the last
+        team to go, in team order); in it, whoever's had the fewest turns (a tie: the next round the table after that
+        team's last one). None when nobody here has a team."""
+        members = {}
+        for key in self.rotation:
+            if key in eligible and key in self.teams:
+                members.setdefault(self.teams[key], []).append(key)
+        order = [team for team in self._teams_present() if team in members]
+        if not order:
+            return None
+        if self.last_team in order:
+            start = order.index(self.last_team) + 1
+            order = order[start:] + order[:start]
+        elif self.last_team in self.team_order:     # the last team to go has nobody here now
+            later = [team for team in order
+                     if team in self.team_order and self.team_order.index(team) > self.team_order.index(self.last_team)]
+            order = later + [team for team in order if team not in later]
+        team = min(order, key=lambda one: self.team_turns[one])
+        players = members[team]
+        last = self.team_last.get(team)
+        if last in self.rotation:
+            after = [key for key in self.rotation[self.rotation.index(last) + 1:] + self.rotation if key in players]
+            players = list(dict.fromkeys(after))
+        return min(players, key=lambda one: self.turns_taken[one])
+
+    def _begin_team_turn(self, player):
+        """Team play: the turn is this player's team's. A team of one has nobody to play for them: the turn's open to
+        every team."""
+        if not self.team_rules() or player not in self.teams:
+            self.turn_team, self.open_turn = None, False
+            return
+        team = self.teams[player]
+        self.turn_team = team
+        self.team_turns[team] += 1
+        self.team_last[team] = player
+        self.turns_taken[player] += 1
+        self.last_team = team
+        self.open_turn = not any(self.teams.get(key) == team for key in self._active() if key != player)
+
+    def plays_this_turn(self, key):
+        """Team play: whether this player can play the turn (their team's, or an open one); always, otherwise."""
+        if not self.team_rules() or self.turn_team is None or self.open_turn:
+            return True
+        return self.teams.get(key) == self.turn_team
+
+    def _teams_view(self, turn_points=None):
+        """Each team with its total, this round's points and its players (best first), when standings go by team: in
+        team order in the lobby, best first after."""
+        if not self.show_teams():
+            return []
+        turn_points = turn_points or Counter()
+        rows = {}
+        for key, seat in self._ranked():
+            team = self.teams.get(key, "")
+            row = rows.setdefault(team, {"name": team, "score": 0, "round_points": 0, "players": []})
+            row["score"] += seat.score
+            row["round_points"] += turn_points[key]
+            row["players"].append(seat.name)
+        ordered = [rows[team] for team in self.team_order if team in rows] + [row for team, row in rows.items()
+                                                                              if team not in self.team_order]
+        if self.phase != "lobby":
+            ordered.sort(key=lambda row: (row["name"] == "", -row["score"]))
+        return ordered
+
+    def _team_fields(self, key):
+        """The view's team fields: the teams' standings, the player's own team, and the turn's team."""
+        team = self.teams.get(key)
+        mates = [self.seats[other].name for other in self.rotation if other != key and team and self.teams.get(other) == team
+                 and other in self.seats]
+        return {"team_play": self.team_rules(), "team_rules": self.TEAM_RULES,
+                "teams": self._teams_view(),
+                "your_team": {"name": team, "mates": mates} if team and self.show_teams() else None,
+                "turn_team": self.turn_team if self.team_rules() else None,
+                "open_turn": self.open_turn and self.team_rules(),
+                "plays_turn": self.plays_this_turn(key) if key is not None else None}
 
     def player_view(self, now, key, host=False):
         """One player's view for the player page; host says whether they're a host (most games don't mind)."""
@@ -550,4 +696,5 @@ class PartyGame:
                      "text": end_text(self._round_limit(), getattr(self.settings, "target", 0), self.ROUND_NOUN,
                                       bool(getattr(self.settings, "tiebreak", False)))},
             "tiebreak": self.phase not in ("lobby", "finished") and self._in_tiebreak(),
+            **self._team_fields(key),
         }

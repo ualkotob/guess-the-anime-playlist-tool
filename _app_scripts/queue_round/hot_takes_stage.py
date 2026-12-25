@@ -14,6 +14,7 @@ import math
 
 from PIL import Image, ImageDraw, ImageFont
 
+from _app_scripts.queue_round import party_lobby
 from _app_scripts.queue_round.hot_takes_game import STARS
 from _app_scripts.queue_round.party_stage import (
     IMAGE_ASPECT, RECAP_DONE, WHITE, PartyStage, _drawable, _fit, _font, _mid_ink, _rich_lines, _draw_rich_line,
@@ -30,6 +31,7 @@ WIN_SCALE = 1.06            # the winner's panel, at the result...
 LOSE_SCALE = 0.8            # ...and the loser's
 SWEEP_SCALE = 0.72          # a swept loser's (every vote went the other way): it shrinks further...
 KNOCK = 7                   # ...and tips over this far (degrees), away from the winner, as if knocked down
+RULES_ANSWER = 360          # the lobby's answers are drawn as on a panel this wide (at 1080p)
 EDGE = 3                    # clear pixels round a tipping panel, for its edges to blend into
 GOLD = (255, 196, 40, 255)
 QUOTE_GOLD = (255, 225, 100, 255)   # a line's big quote marks (as on the phones)
@@ -173,7 +175,9 @@ class Stage(PartyStage):
 
     def _cover_cards(self, view):
         card = self._cover(view)
-        return [card] if card else []
+        samples = view.get("rules_samples") or {}
+        sample = {"id": samples["cover"], "title": samples["anime"], "cover": samples["cover"]} if samples else None
+        return [card for card in (card, sample) if card]
 
     def _reserved_bottom(self, view, h):
         # Kept the whole round, so the board never moves under the strip.
@@ -265,6 +269,70 @@ class Stage(PartyStage):
             _draw_rich_line(draw, left + pad, y, line, fonts, space, ink)
             y += round(body_px * 1.3)
 
+    # ── the lobby ─────────────────────────────────────────────────────────
+    def lobby_rules(self, view):
+        """How to play in three pictures: a prompt, two answers head to head, and the vote's result."""
+        samples = view.get("rules_samples") or {}
+        if not samples:
+            return None
+        scoring = view["scoring"]
+        one = view.get("prompts_each", 1) == 1
+        rows = [("pts", scoring["win"], "**Winning** a matchup")]
+        if scoring["sweep"] != scoring["win"]:
+            rows.append(("pts", scoring["sweep"], "**A clean sweep**: winning every vote"))
+        if scoring["loser"]:
+            rows.append(("pts", scoring["loser"], "**Losing**, with at least one vote"))
+        rows.append(("pts", scoring["tie"], "**A tie**, to each writer"))
+        return party_lobby.Rules(
+            goal="Write the **funniest answers** to anime prompts, and win the **votes**.",
+            steps=(("Everyone gets **a prompt** about anime, like this one, and writes a **funny answer**." if one else
+                    "Everyone gets **two prompts** about anime, like this one, and writes a **funny answer** to each.",
+                    lambda canvas, box: self._rules_prompt(canvas, box, samples)),
+                   ("Answers go **head to head** here, without names. Everyone else **votes** for the one they "
+                    "like best.", lambda canvas, box: self._rules_answers(canvas, box, samples, None)),
+                   ("The answer with **more votes** wins. Take **every vote** for a **clean sweep**."
+                    if scoring["sweep"] != scoring["win"] else "The answer with **more votes** wins.",
+                    lambda canvas, box: self._rules_answers(canvas, box, samples, scoring))),
+            scoring=tuple(rows), ending=party_lobby.game_end(view))
+
+    def _rules_prompt(self, canvas, box, matchup):
+        x0, y0, x1, y1 = box
+        height = min(y1 - y0, round((x1 - x0) * .6))
+        top = y0 + (y1 - y0 - height) // 2
+        cover_w = round(height * IMAGE_ASPECT)
+        gap = round(height * .06)
+        self._draw_prompt(canvas, {"matchup": matchup, "phase": "vote"},
+                          {"cover": (x0, top, cover_w, height), "prompt": (x0 + cover_w + gap, top, x1, top + height)},
+                          most=4, cap=self.fs(40))     # smaller than a round's: a long prompt reads whole
+
+    def _rules_answers(self, canvas, box, matchup, scoring):
+        """The two answers side by side with OR between them, drawn as the screen's would be, scaled down; with
+        scoring, the result: the first won two votes to one, the winner framed in gold and the loser shrunk back,
+        who voted for each under it."""
+        x0, y0, x1, y1 = box
+        k = party_lobby.scale(self)
+        middle = round((x1 - x0) * .1)
+        width = (x1 - x0 - middle) // 2
+        size = min(1, width / (RULES_ANSWER * k))       # the answers' text as on a panel this much bigger
+        names = party_lobby.SAMPLE_NAMES
+        boxes = [(x0, y0, x0 + width, y1), (x1 - width, y0, x1, y1)]
+        if scoring is None:
+            for answer, panel in zip(matchup["answers"], boxes):
+                self._draw_answer(canvas, answer, panel, matchup, False, 0, None, scale=size)
+            self._draw_badge(canvas, ((x0 + x1) / 2, (y0 + y1) / 2), middle * .46, False)
+            return
+        row, gap = round(26 * k), max(2, self.border) * 2
+        bottom = y1 - row - gap
+        result = {**matchup, "tie": False, "sweep": False, "forfeit": False}
+        outcomes = ({"name": names[0], "votes": [names[2], names[3]], "points": scoring["win"], "winner": True},
+                    {"name": names[1], "votes": [names[4]], "points": scoring["loser"], "winner": False})
+        for side, (answer, outcome, (left, top, right, _bottom)) in enumerate(zip(matchup["answers"], outcomes, boxes)):
+            factor = WIN_SCALE if outcome["winner"] else LOSE_SCALE
+            panel = self._resized((left, top, right, bottom), factor, side, outcome["winner"])
+            panel = (panel[0], max(y0, panel[1]), panel[2], min(bottom, panel[3]))
+            self._draw_answer(canvas, {**answer, **outcome}, panel, result, True, 1,
+                              (panel[0], panel[3] + gap, panel[2], panel[3] + gap + 2 * row), scale=size * factor)
+
     # ── a matchup ─────────────────────────────────────────────────────────
     @staticmethod
     def _layout(area):
@@ -281,7 +349,7 @@ class Stage(PartyStage):
                 "answers": [(x0, top, x0 + answer_w, y1), (x1 - answer_w, top, x1, y1)],
                 "middle": (x0 + answer_w, top, x1 - answer_w, y1)}
 
-    def _draw_prompt(self, canvas, view, layout):
+    def _draw_prompt(self, canvas, view, layout, most=3, cap=None):
         draw = ImageDraw.Draw(canvas)
         matchup = view["matchup"]
         x, y, w, h = layout["cover"]
@@ -296,7 +364,7 @@ class Stage(PartyStage):
                   TAG_COLORS.get(matchup["type"], WHITE))
         text_box = (x0 + pad, y0 + pad + tag_h, x1 - pad, y1 - pad)
         px, rows = self._wrapped(matchup["text"], text_box[2] - text_box[0], text_box[3] - text_box[1],
-                                 self.fs(54), 3)
+                                 cap or self.fs(54), most)
         self._draw_lines(draw, rows, px, text_box, ink, align="left")
 
     @staticmethod

@@ -8,9 +8,12 @@ anime (and a caught Imposter's guess).
 
 from PIL import Image, ImageDraw
 
+from _app_scripts.queue_round import party_lobby
 from _app_scripts.queue_round.imposter_game import CLUE_STEP, GUESS_REVEAL_SECONDS
 from _app_scripts.queue_round.party_game import TOKEN_MOVE_TIME, TOKEN_WAIT, token_flight, token_step
-from _app_scripts.queue_round.party_stage import RECAP_DONE, WHITE, GridStage, _fit, _font, _mid_ink, _smooth
+from _app_scripts.queue_round.party_stage import (
+    CARD_ASPECT, RECAP_DONE, WHITE, GridStage, _fit, _font, _mid_ink, _smooth,
+)
 
 
 HEADER = "Imposter"
@@ -94,7 +97,7 @@ class Stage(GridStage):
         return view["turn"], view["phase"], view.get("verdict_stage"), view.get("spotlight"), view.get("accused")
 
     def _cover_cards(self, view):
-        return view.get("grid") or []
+        return list(view.get("grid") or []) + list((view.get("rules_samples") or {}).get("grid", ()))
 
     def _animation(self, view, since):
         phase, stage = view["phase"], view.get("verdict_stage")
@@ -118,6 +121,76 @@ class Stage(GridStage):
             self._draw_table(canvas, view, area, since if phase == "recap" else RECAP_DONE)
         elif view.get("grid"):
             self._draw_round(canvas, view, area, since)
+
+    # ── the lobby ─────────────────────────────────────────────────────────
+    def lobby_rules(self, view):
+        """How to play in three pictures: a corner of the grid with the secret picked out, everyone's clue (the
+        Imposter's a bluff), and the vote catching them."""
+        samples = view.get("rules_samples") or {}
+        if not samples:
+            return None
+        scoring = view["scoring"]
+        return party_lobby.Rules(
+            goal="Find the **Imposter** from everyone's clues. If it's you, **blend in**.",
+            steps=(("Everyone but the **Imposter** knows **the secret anime**, out of **15** with a theme.",
+                    lambda canvas, box: self._rules_grid(canvas, box, samples)),
+                   ("Everyone writes a **one-word clue** for the secret. The Imposter has to **bluff**.",
+                    lambda canvas, box: self._rules_slots(canvas, box, samples["clues"], voted=False)),
+                   ("Then **vote** for the Imposter. Caught, they get **one guess** at the secret anime.",
+                    lambda canvas, box: self._rules_slots(canvas, box, samples["clues"], voted=True))),
+            scoring=(("pts", scoring["found"], "**Voting** for the Imposter"),
+                     ("pts", scoring["caught"], "**Every innocent**, if the Imposter's caught and guesses wrong"),
+                     ("pts", scoring["escaped"], f"**The Imposter**, getting away: +{scoring['unseen']} with no votes"),
+                     ("pts", scoring["guessed"], "**A caught Imposter** who guesses the secret anime")),
+            ending=party_lobby.game_end(view))
+
+    def _rules_grid(self, canvas, box, samples):
+        """The theme over a row of its anime, the secret framed."""
+        x0, y0, x1, y1 = box
+        k = party_lobby.scale(self)
+        draw = ImageDraw.Draw(canvas)
+        font, theme = _fit(samples["theme"].upper(), 22 * k, 10, x1 - x0)
+        draw.text(((x0 + x1) / 2, y0 + font.size * .6), theme, font=font, fill=_mid_ink(), anchor="mm")
+        top = y0 + round(font.size * 1.5)
+        count, gap = len(samples["grid"]), round(10 * k)
+        w = min(round((y1 - top) * CARD_ASPECT), (x1 - x0 - (count - 1) * gap) // count)
+        h = round(w / CARD_ASPECT)
+        left = round((x0 + x1 - count * w - (count - 1) * gap) / 2)
+        top += (y1 - top - h) // 2
+        for index, card in enumerate(samples["grid"]):
+            x = left + index * (w + gap)
+            if card["id"] == samples["secret"]:
+                self._frame(draw, x, top, w, h, SECRET_GREEN)
+            self._card(canvas, x, top, w, h, card=card, caption=card["title"], wrap=2,
+                       thick=card["id"] == samples["secret"])
+
+    def _rules_slots(self, canvas, box, clues, voted):
+        """Three players' places side by side with their clues, the last one the Imposter's; voted, two votes on
+        them and one on another, and the Imposter caught in red."""
+        x0, y0, x1, y1 = box
+        k = party_lobby.scale(self)
+        names = party_lobby.SAMPLE_NAMES[:3]
+        gap = round(10 * k)
+        width = (x1 - x0 - 2 * gap) // 3
+        height = min(y1 - y0, round(100 * k))
+        top = round(y0 + (y1 - y0 - height) / 2)
+        rects = {name: (x0 + index * (width + gap), top, x0 + index * (width + gap) + width, top + height)
+                 for index, name in enumerate(names)}
+        votes = [(names[0], names[2]), (names[1], names[2]), (names[2], names[1])] if voted else []
+        received = {name: sum(suspect == name for _voter, suspect in votes) for name in names}
+        view = {"phase": "reveal"}
+        for name, clue in zip(names, clues):
+            caught = voted and name == names[2]
+            self._slot(canvas, view, {"name": name, "clue": clue, "clued": True, "voted": False}, rects[name],
+                       highlight=IMPOSTER_RED if caught else None, marks=received[name])
+            if not caught:      # the places stand out from the step's panel they're on
+                ImageDraw.Draw(canvas).rectangle(rects[name], outline=(*_mid_ink()[:3], 255),
+                                                 width=max(1, self.border // 2))
+        draw = ImageDraw.Draw(canvas)
+        landed = {}
+        for voter, suspect in votes:
+            index = landed[suspect] = landed.get(suspect, -1) + 1
+            self._token_chip(draw, self._token_spot(rects[suspect], index), voter, voter[:1])
 
     # ── pieces ────────────────────────────────────────────────────────────
     def _draw_grid(self, canvas, view, layout, dim=0.0):

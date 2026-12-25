@@ -33,6 +33,38 @@ HTML = r"""
   .party-panel .pp-rules li { margin: 2px 0 }
   .party-panel .pp-rules li:last-child { margin-bottom: 0 }
   .party-panel .pp-rules strong { color: #fff }
+  /* How to play in pictures, as the screen's lobby shows it: the goal, numbered steps, the scoring and the game's end,
+     with the game's fuller rules folded under it. One column on a narrow page, the screen's columns on a wide one. */
+  .party-panel .pp-goal { margin: 0 0 12px; color: #ccc; font-size: 1.12em; line-height: 1.4 }
+  .party-panel .pp-tag { display: inline-block; margin-right: 6px; padding: 1px 8px; border-radius: 4px; background: #ddd;
+    color: #111; font-size: .8em; font-weight: bold; letter-spacing: .04em; text-transform: uppercase; vertical-align: 2px }
+  .party-panel .pp-rules .pp-steps { list-style: none; margin: 0 0 14px; padding: 0; display: grid; gap: 10px }
+  .party-panel .pp-rules .pp-steps li { display: grid; grid-template-rows: auto 1fr; gap: 8px; margin: 0; padding: 10px;
+    border-radius: 8px; background: #242424 }
+  .party-panel .pp-step-pic { width: 100%; aspect-ratio: 404 / 236; background-repeat: no-repeat }
+  .party-panel .pp-rules .pp-steps p { margin: 0; align-self: center; color: #ccc; line-height: 1.35; text-align: center }
+  .party-panel .pp-step-n { display: inline-block; width: 21px; height: 21px; margin-right: 7px; border-radius: 50%;
+    background: #ddd; color: #111; font-size: .82em; font-weight: bold; line-height: 21px; text-align: center;
+    vertical-align: 1px }
+  @container party-content (min-width: 520px) {
+    .party-panel .pp-steps:is([data-count="2"], [data-count="4"]) { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  }
+  @container party-content (min-width: 640px) {
+    .party-panel .pp-steps[data-count="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)) }
+  }
+  .party-panel .pp-rules .pp-score { display: flex; align-items: baseline; gap: 8px; margin: 0 0 6px }
+  .party-panel .pp-pts { flex: none; min-width: 2.2em; padding: 0 6px; border-radius: 5px; background: #ddd; color: #111;
+    font-weight: bold; text-align: center }
+  .party-panel .pp-places { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px }
+  .party-panel .pp-places span { min-width: 48px; padding: 3px 6px; border-radius: 6px; background: #ddd; color: #111;
+    font-size: 1.15em; font-weight: bold; line-height: 1.1; text-align: center }
+  .party-panel .pp-places small { display: block; font-size: .6em; text-transform: uppercase; opacity: .75 }
+  .party-panel .pp-places .pp-gap { min-width: 0; align-self: center; background: none; color: #888 }
+  .party-panel .pp-rules .pp-game-end { margin: 4px 0 0 }
+  .party-panel .pp-game-end::before { content: "\1F3C1"; margin-right: 6px }
+  .party-panel .pp-rules details.pp-more { margin-top: 12px; padding-top: 10px; border-top: 1px solid #333 }
+  .party-panel .pp-rules details.pp-more summary { color: #9cf; font-weight: bold; cursor: pointer }
+  .party-panel .pp-rules details.pp-more[open] summary { margin-bottom: 8px }
   .party-panel .pp-shelf { margin: 0 0 14px }
   .party-panel h3 { font-size: .82em; color: #889; text-transform: uppercase; letter-spacing: .07em; font-weight: 700; margin: 0 0 8px }
   .party-panel .pp-chip { display: inline-block; margin: 1px 2px; padding: 0 6px; border-radius: 4px; background: #333; color: #fff; font-weight: 700 }
@@ -67,11 +99,51 @@ HTML = r"""
   .party-panel .pp-setting input { flex: none; width: 5.5em; padding: 6px 8px; background: #222; border: 1px solid #444; border-radius: 6px;
     color: #fff; font: inherit; text-align: right }
   .party-panel .pp-setting input:focus { outline: none; border-color: #3a7abf }
+  .party-panel .pp-setting select { flex: none; width: auto; min-width: 7.5em; max-width: 60%; padding: 6px 8px; background: #222; color: #eee; border: 1px solid #444;
+    border-radius: 6px; font: inherit }
+  .party-panel .pp-setting select:focus { outline: none; border-color: #3a7abf }
   .party-panel .pp-setting input[type="checkbox"] { width: 20px; height: 20px; flex: none; accent-color: #3a7abf }
   .party-panel .pp-reroll { display: flex; align-items: center; gap: 10px; margin-top: 10px; color: #888; font-size: .85em;
     line-height: 1.4 }
   .party-panel .pp-reroll[hidden] { display: none }
   .party-panel .pp-reroll .pp-seat-btn { flex: none; color: #fff; font-weight: 700 }
+  /* Teams: the host's box in the lobby, your team, standings by team */
+  .party-panel .pp-teams { margin: 0 0 12px; padding: 10px 12px 12px; border: 1px solid #3a4a62; border-radius: 8px; background: #1b222d }
+  .party-panel .pp-teams h4 { margin: 0 0 6px }
+  .party-panel .pp-team-source { margin: 2px 0 10px; color: #9fb4d2; font-size: .85em; line-height: 1.45 }
+  .party-panel .pp-team-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 8px }
+  .party-panel .pp-team-count { display: inline-flex; align-items: center; gap: 6px; color: #ddd; font-size: .9em }
+  .party-panel .pp-team-count button { width: 34px; height: 34px; border-radius: 6px; border: 1px solid #444; background: #222;
+    color: #fff; font: inherit; font-weight: 700; cursor: pointer }
+  .party-panel .pp-team-count button:disabled { opacity: .4; cursor: default }
+  .party-panel .pp-team-tools .pp-seat-btn { color: #fff; font-weight: 700; min-height: 34px }
+  .party-panel .pp-team-hint { margin: 0 0 8px; color: #888; font-size: .82em }
+  .party-panel .pp-team-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px }
+  .party-panel .pp-team-card { padding: 8px; border: 1px solid #333; border-radius: 8px; background: #151515; color: inherit;
+    font: inherit; text-align: left; cursor: pointer; min-width: 0 }
+  .party-panel .pp-team-card[data-target="true"] { border-color: #5af; background: #172435 }
+  .party-panel .pp-team-card[data-target="true"]:hover { box-shadow: 0 0 0 1px #5af inset }
+  .party-panel .pp-team-head { display: flex; justify-content: space-between; gap: 8px; margin: 0 0 6px; color: #fff;
+    font-weight: 800; font-size: .88em; letter-spacing: .04em; overflow-wrap: anywhere }
+  .party-panel .pp-team-head span { color: #888; font-weight: 600 }
+  .party-panel .pp-team-card .pp-chip { padding: 3px 8px; border: 0; font: inherit; font-weight: 700; cursor: pointer }
+  .party-panel .pp-team-card .pp-chip[aria-pressed="true"] { outline: 2px solid #5af; outline-offset: 2px }
+  .party-panel .pp-team-empty { color: #666; font-size: .85em }
+  .party-panel .pp-team-tag { display: inline-block; padding: 1px 7px; border-radius: 4px; background: #e9e9e9; color: #000;
+    font-weight: 800; font-size: .82em; letter-spacing: .04em }
+  .party-panel .pp-team-note { margin: 12px 0 0; padding: 10px 12px; border-radius: 8px; background: #1b222d;
+    border: 1px solid #3a4a62; line-height: 1.8 }
+  .party-panel .pp-team-turn { margin: 0 0 12px; padding: 10px 12px; border-radius: 8px; line-height: 1.6 }
+  .party-panel .pp-team-turn[data-you="true"] { background: #16261a; border: 2px solid #3cc85a }
+  .party-panel .pp-team-turn[data-you="false"] { background: #1a1a1a; border: 1px solid #333; color: #bbb }
+  .party-panel .pp-team-turn strong { color: #fff }
+  .party-panel .pp-ranks li.pp-team-row { margin-top: 6px; background: #e9e9e9; border-color: #e9e9e9; color: #000; font-weight: 800 }
+  .party-panel .pp-ranks li.pp-team-row:first-child { margin-top: 0 }
+  .party-panel .pp-ranks li.pp-team-row strong { color: #000 }
+  .party-panel .pp-ranks li.pp-team-member { margin-left: 18px }
+  .party-panel .pp-ranks em { margin-left: auto; font-style: normal; font-family: monospace; color: #6fdc86 }
+  .party-panel .pp-ranks li.pp-team-row em { color: #176b2c }
+  .party-panel .pp-ranks em + strong { margin-left: 10px }
   .party-panel .pp-start { width: 100%; padding: 12px 18px; background: #2a6a2a; border: none; border-radius: 8px; color: #fff;
     font: inherit; font-size: 1em; font-weight: 700; cursor: pointer; transition: background .15s }
   .party-panel .pp-start:hover:not(:disabled) { background: #3a8a3a }
@@ -96,7 +168,8 @@ HTML = r"""
   #pp-end-game button[value="immediately"] { background: #2c1f1e; border-color: #77453f; color: #ffc2b8 }
   #pp-end-game button[value="immediately"]:hover { background: #3d2725 }
   .pp-choice-dialog button:disabled { opacity: .5; cursor: default }
-  .pp-dialog { margin: auto; width: min(520px, calc(100vw - 32px)); max-height: calc(100dvh - 32px);
+  .pp-dialog { margin: auto; width: min(520px, calc(100vw / var(--ui-zoom, 1) - 32px));
+    max-height: calc(100dvh / var(--ui-zoom, 1) - 32px);
     padding: 0; overflow: hidden; background: #1a1a1a; border: 1px solid #444; border-radius: 10px }
   .pp-dialog::backdrop { background: rgba(0, 0, 0, .75) }
   .pp-dialog[open] { display: flex; flex-direction: column }
@@ -105,7 +178,8 @@ HTML = r"""
   .pp-dialog h2 { margin: 0; font-size: 1.1em }
   .pp-dialog button { min-height: 40px }
   .pp-dialog-body { overflow-y: auto; overscroll-behavior: contain }
-  #pp-rules-dialog .pp-rules { margin: 0; border: 0 }
+  #pp-rules-dialog .pp-rules { margin: 0; border: 0; container-type: inline-size; container-name: party-content }
+  #pp-rules-dialog:has(.pp-steps) { width: min(880px, calc(100vw / var(--ui-zoom, 1) - 32px)) }
   #pp-manage-dialog .pp-dialog-body { padding: 12px 16px 16px }
   #pp-manage-dialog .pp-action-status { margin: 0 0 8px }
   #pp-settings-dialog .pp-dialog-body { padding: 12px 16px 16px }
@@ -419,9 +493,13 @@ HTML = r"""
     if (!shown) return;
     setText(scores.querySelector('h3'), shown.heading);
     const ranks = scores.querySelector('ul');
-    const key = JSON.stringify([shown, view.standings, view.colors]);
+    const key = JSON.stringify([shown, view.standings, view.teams, view.colors]);
     if (ranks.dataset.key === key) return;
     ranks.dataset.key = key;
+    if (view.teams?.length) {
+      ranks.replaceChildren(...teamStandings(shown));
+      return;
+    }
     ranks.replaceChildren(...view.standings.map(player => {
       const li = document.createElement('li');
       li.append(chip(player.name), player.you ? ' (you)' : '');
@@ -435,14 +513,180 @@ HTML = r"""
     }));
   }
 
+  // Standings by team: each team's total on its own row, its players under it (this round's points too, if shown).
+  function teamStandings(shown) {
+    const signed = points => (points < 0 ? '−' + -points : String(points));
+    const players = new Map(view.standings.map(player => [player.name, player]));
+    const row = (className, label, gained, total) => {
+      const li = document.createElement('li');
+      li.className = className;
+      li.append(label);
+      if (shown.round && gained) li.append(Object.assign(document.createElement('em'), { textContent: (gained > 0 ? '+' : '') + signed(gained) }));
+      li.append(Object.assign(document.createElement('strong'), { textContent: signed(total) }));
+      return li;
+    };
+    return view.teams.flatMap(team => {
+      const members = team.players.map(name => players.get(name)).filter(Boolean);
+      const gained = members.reduce((sum, player) => sum + (player.round_points || 0), 0);
+      return [row('pp-team-row', team.name || 'No team', gained, team.score),
+        ...members.map(player => {
+          const label = document.createDocumentFragment();
+          label.append(chip(player.name), player.you ? ' (you)' : '');
+          return row('pp-team-member', label, player.round_points, player.score);
+        })];
+    });
+  }
+
+  // Your team, in the lobby: its name and who else is on it.
+  function renderTeamNote(entry) {
+    const head = entry.panel.querySelector('.pp-head');
+    let note = head.querySelector(':scope > .pp-team-note');
+    const team = view.phase === 'lobby' ? view.your_team : null;
+    if (!team) { if (note) note.remove(); return; }
+    if (!note) {
+      note = document.createElement('div');
+      note.className = 'pp-team-note';
+      head.querySelector('.pp-info').after(note);
+    }
+    const key = JSON.stringify([team, view.colors]);
+    if (note.dataset.key === key) return;
+    note.dataset.key = key;
+    note.replaceChildren('You’re on ', teamTag(team.name), ...(team.mates.length ? [' with ', ...team.mates.flatMap(name => [chip(name), ' '])]
+      : [' on your own.']));
+  }
+  function teamTag(name) {
+    return Object.assign(document.createElement('span'), { className: 'pp-team-tag', textContent: name || 'No team' });
+  }
+
+  // Teams: whose turn it is, in a banner before anchor; shown is whether there's a team turn now. text has the
+  // parts for the one playing the turn ("you"), an open turn ("open"), their teammates ("mine") and the other teams
+  // ("theirs"); the banner's lit for the first three.
+  function teamTurn(anchor, shown, text) {
+    let box = anchor.parentElement.querySelector(':scope > .pp-team-turn');
+    if (!(shown && view.team_play && view.turn_team)) { if (box) box.remove(); return; }
+    if (!box) {
+      box = document.createElement('div');
+      box.className = 'pp-team-turn';
+      anchor.before(box);
+    }
+    const which = text.you ? 'you' : view.open_turn ? 'open' : view.plays_turn ? 'mine' : 'theirs';
+    const key = JSON.stringify([which, view.turn_team, view.colors, text[which].map(part => part.textContent ?? part)]);
+    if (box.dataset.key === key) return;
+    box.dataset.key = key;
+    box.dataset.you = String(which !== 'theirs');
+    box.replaceChildren(...text[which]);
+  }
+
+  // The host's Teams box in the lobby: the Teams switch of a game with team rules, how many teams, random teams, and
+  // a player moved by tapping them, then a team. Teams go to the scoreboard too while it's running.
+  let teamPick = null;      // [game, seat] of the player tapped
+  const teamAction = fields => socket.emit('party_teams', { game: view.game, ...fields });
+  function renderTeams(box) {
+    const editor = view.phase === 'lobby' ? view.team_editor : null;
+    let teams = box.querySelector('.pp-teams');
+    if (!teams) {
+      teams = document.createElement('div');
+      teams.className = 'pp-teams';
+      box.insertBefore(teams, box.querySelector('.pp-start'));
+    }
+    teams.hidden = !editor;
+    if (!editor) return;
+    const picked = teamPick && teamPick[0] === view.game ? teamPick[1] : null;
+    const key = JSON.stringify([editor, view.colors, picked, socket.connected]);
+    if (teams.dataset.key === key) return;
+    teams.dataset.key = key;
+    const count = editor.teams.length;
+    const parts = [Object.assign(document.createElement('h4'), { textContent: 'Teams' })];
+    if (editor.switch) {
+      const row = document.createElement('label');
+      row.className = 'pp-setting';
+      const toggle = Object.assign(document.createElement('input'), { type: 'checkbox', checked: editor.on, disabled: !socket.connected });
+      toggle.onchange = () => teamAction({ op: 'switch', on: toggle.checked });
+      row.append(Object.assign(document.createElement('span'), { textContent: 'Play in teams: this game’s team rules' }), toggle);
+      parts.push(row);
+    }
+    const source = editor.source === 'scoreboard' ? 'From the scoreboard. Moving a player here moves them on the scoreboard too.'
+      : editor.source === 'game' ? (editor.scoreboard ? 'Set here. They go to the scoreboard too.'
+        : 'Set here, since the scoreboard isn’t running. If it starts, it gets these teams.')
+      : 'No teams yet. Add some here' + (editor.scoreboard ? '; they go to the scoreboard too.' : '.');
+    parts.push(Object.assign(document.createElement('p'), { className: 'pp-team-source', textContent: source }));
+    const tools = document.createElement('div');
+    tools.className = 'pp-team-tools';
+    const stepper = document.createElement('span');
+    stepper.className = 'pp-team-count';
+    const fewer = Object.assign(document.createElement('button'), { type: 'button', textContent: '−', disabled: !socket.connected || !count });
+    fewer.setAttribute('aria-label', 'One team fewer');
+    fewer.onclick = () => teamAction({ op: 'count', count: count - 1 });
+    const more = Object.assign(document.createElement('button'), { type: 'button', textContent: '+',
+      disabled: !socket.connected || count >= Math.min(editor.most, editor.teams.reduce((n, t) => n + t.players.length, 0) + editor.unassigned.length) });
+    more.setAttribute('aria-label', 'One team more');
+    more.onclick = () => teamAction({ op: 'count', count: count ? count + 1 : 2 });
+    stepper.append(fewer, count === 1 ? '1 team' : count + ' teams', more);
+    const random = Object.assign(document.createElement('button'), { type: 'button', className: 'pp-seat-btn', textContent: 'Random teams',
+      disabled: !socket.connected });
+    random.onclick = () => teamAction({ op: 'random' });
+    tools.append(stepper, random);
+    parts.push(tools);
+    if (count) {
+      const pickedName = [...editor.teams.flatMap(team => team.players), ...editor.unassigned].find(player => player.seat === picked)?.name;
+      parts.push(Object.assign(document.createElement('p'), { className: 'pp-team-hint',
+        textContent: pickedName ? pickedName + ' selected: tap a team to move them.' : 'Tap a player, then the team to move them to.' }));
+      const grid = document.createElement('div');
+      grid.className = 'pp-team-grid';
+      const groups = [...editor.teams, ...(editor.unassigned.length ? [{ name: '', players: editor.unassigned }] : [])];
+      grid.append(...groups.map(team => {
+        const card = document.createElement('div');
+        card.className = 'pp-team-card';
+        card.setAttribute('role', 'group');
+        card.setAttribute('aria-label', team.name || 'No team');
+        const target = picked !== null && team.name && !team.players.some(player => player.seat === picked);
+        card.dataset.target = String(Boolean(target));
+        if (target) {
+          card.tabIndex = 0;
+          card.setAttribute('role', 'button');
+          const move = () => { teamPick = null; teamAction({ op: 'move', seat: picked, team: team.name }); };
+          card.onclick = move;
+          card.onkeydown = event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); move(); } };
+        }
+        const head = document.createElement('div');
+        head.className = 'pp-team-head';
+        head.append(team.name || 'No team', Object.assign(document.createElement('span'), { textContent: team.players.length }));
+        card.append(head);
+        if (!team.players.length) card.append(Object.assign(document.createElement('span'), { className: 'pp-team-empty', textContent: 'Nobody yet' }));
+        for (const player of team.players) {
+          const button = document.createElement('button');
+          button.type = 'button';
+          const look = chip(player.name);
+          button.className = look.className;
+          button.style.cssText = look.style.cssText;
+          button.textContent = player.name;
+          button.setAttribute('aria-pressed', String(player.seat === picked));
+          button.disabled = !socket.connected;
+          button.onclick = event => {
+            event.stopPropagation();
+            teamPick = player.seat === picked ? null : [view.game, player.seat];
+            renderTeams(box);
+          };
+          card.append(button, ' ');
+        }
+        return card;
+      }));
+      parts.push(grid);
+    }
+    teams.replaceChildren(...parts);
+  }
+
   // ── the host's settings: a row per setting, sent as soon as it changes (a number out of range is brought in) ──
   function settingRow(field) {
     const row = document.createElement('label');
     row.className = 'pp-setting';
-    const input = document.createElement('input');
+    const input = document.createElement(field.type === 'choice' ? 'select' : 'input');
     input.dataset.key = field.key;
     const change = value => socket.emit('party_settings', { game: view.game, values: { [field.key]: value } });
-    if (field.type === 'bool') {        // a yes/no setting: a tick box
+    if (field.type === 'choice') {      // named values: a dropdown, sending the value's number
+      input.append(...field.choices.map((name, index) => new Option(name, String(index))));
+      input.onchange = () => change(Number(input.value));
+    } else if (field.type === 'bool') {        // a yes/no setting: a tick box
       input.type = 'checkbox';
       input.onchange = () => change(input.checked);
     } else {
@@ -470,7 +714,7 @@ HTML = r"""
     return row;
   }
   function fillSettings(form, fields) {
-    const key = JSON.stringify(fields.map(field => [field.key, field.label, field.min, field.max,
+    const key = JSON.stringify(fields.map(field => [field.key, field.label, field.min, field.max, field.choices || null,
       Boolean(field.next_game), Boolean(field.next_auction), Boolean(field.end_condition)]));
     if (form.dataset.key !== key) {
       form.dataset.key = key;
@@ -486,10 +730,10 @@ HTML = r"""
       form.append(...others.map(settingRow));
     }
     for (const field of fields) {
-      const input = form.querySelector('input[data-key="' + field.key + '"]');
+      const input = form.querySelector('[data-key="' + field.key + '"]');
       if (!input || document.activeElement === input) continue;
       if (field.type === 'bool') input.checked = Boolean(field.value);
-      else input.value = field.value;
+      else input.value = String(field.value);
     }
   }
 
@@ -534,6 +778,7 @@ HTML = r"""
     box.hidden = view.phase !== 'lobby' || !Array.isArray(fields);
     if (box.hidden) return;
     fillSettings(box.querySelector('.pp-settings'), fields);
+    renderTeams(box);
     const start = box.querySelector('.pp-start');
     const missing = view.min_players - view.active_players;
     start.disabled = !socket.connected || missing > 0;
@@ -542,27 +787,106 @@ HTML = r"""
     start.onclick = () => socket.emit('party_start', { game: view.game });
   }
 
+  const bold = text => String(text ?? '').split('**').map((part, index) =>
+    index % 2 ? Object.assign(document.createElement('strong'), { textContent: part }) : document.createTextNode(part));
+  function element(tag, className, ...children) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    node.append(...children);
+    return node;
+  }
+
   // "Game end" under each game's rules, from the game's own settings (**text** is bold).
   function renderEnds(entry) {
     const rules = entry.panel.querySelector('.pp-rules');
     let ends = rules.querySelector('.pp-ends');
     if (!ends) {
-      rules.append(Object.assign(document.createElement('h4'), { textContent: 'Game end' }));
-      ends = rules.appendChild(Object.assign(document.createElement('p'), { className: 'pp-ends' }));
+      const home = rules.querySelector(':scope > .pp-more') || rules;
+      home.append(Object.assign(document.createElement('h4'), { textContent: 'Game end' }));
+      ends = home.appendChild(Object.assign(document.createElement('p'), { className: 'pp-ends' }));
       ends.style.margin = '0';
     }
     const text = view.ends?.text || '';
     if (ends.dataset.text === text) return;
     ends.dataset.text = text;
-    ends.replaceChildren(...text.split('**').map((part, index) =>
-      index % 2 ? Object.assign(document.createElement('strong'), { textContent: part }) : part));
+    ends.replaceChildren(...bold(text));
   }
 
-  function renderRulesDialog(entry) {
+  // ── how to play in pictures, as the screen's lobby shows it: the goal, numbered steps (a picture over a caption
+  //    each), the scoring and the game's end, with the game's own fuller rules folded under "All the rules". The
+  //    doc comes once with a view (view.rules), and every view after names it (view.rules_key), so the Rules
+  //    button still has it mid-game. A game without one keeps its own rules as they are. ──
+  function renderHowTo(entry) {
+    if (view.rules?.key) entry.rulesDoc = view.rules;
     const rules = entry.panel.querySelector('.pp-rules');
-    if (rulesBody.innerHTML !== rules.innerHTML) {
-      rulesBody.replaceChildren(...Array.from(rules.childNodes, child => child.cloneNode(true)));
+    let more = rules.querySelector(':scope > .pp-more');
+    if (!view.rules_key) {
+      if (more) {
+        rules.append(...Array.from(more.childNodes).filter(node => node.nodeName !== 'SUMMARY'));
+        more.remove();
+      }
+      rules.querySelector(':scope > .pp-howto')?.remove();
+      return;
     }
+    const doc = entry.rulesDoc?.key === view.rules_key ? entry.rulesDoc : null;
+    if (!doc) return;       // it comes with the next view
+    if (!more) {
+      more = element('details', 'pp-more', element('summary', '', 'All the rules'));
+      more.append(...rules.childNodes);
+      rules.append(more);
+    }
+    const shown = rules.querySelector(':scope > .pp-howto');
+    if (shown?.dataset.key === doc.key) return;
+    const howTo = howToBox(doc);
+    if (shown) shown.replaceWith(howTo);
+    else rules.prepend(howTo);
+  }
+
+  function howToBox(doc) {
+    const box = element('div', 'pp-howto', element('p', 'pp-goal', element('span', 'pp-tag', 'Goal'), ' ', ...bold(doc.goal)));
+    box.dataset.key = doc.key;
+    const count = doc.steps.length;
+    const image = /^\/party_image\/[\w-]+$/.test(doc.image || '') ? doc.image : null;
+    const steps = element('ol', 'pp-steps');
+    steps.dataset.count = count;
+    doc.steps.forEach((caption, index) => {
+      const step = element('li');
+      if (image) {         // the steps' pictures, one under the other in one image
+        const picture = element('div', 'pp-step-pic');
+        picture.style.backgroundImage = 'url("' + image + '")';
+        picture.style.backgroundSize = '100% ' + count * 100 + '%';
+        picture.style.backgroundPosition = '0 ' + (count > 1 ? index / (count - 1) * 100 : 0) + '%';
+        step.append(picture);
+      }
+      step.append(element('p', '', element('span', 'pp-step-n', String(index + 1)), ...bold(caption)));
+      steps.append(step);
+    });
+    box.append(steps);
+    if (doc.scoring.length) box.append(element('h4', '', 'Scoring'));
+    doc.scoring.forEach(row => {
+      if (row.pts !== undefined) {
+        box.append(element('p', 'pp-score', element('span', 'pp-pts', '+' + row.pts), element('span', '', ...bold(row.text))));
+        return;
+      }
+      box.append(element('p', 'pp-score', element('span', '', ...bold(row.text))));
+      if (row.places) {
+        box.append(element('div', 'pp-places', ...row.places.map(([place, points]) => points === null
+          ? element('span', 'pp-gap', '…') : element('span', '', element('small', '', place), '+' + points))));
+      }
+    });
+    if (doc.ending) box.append(element('p', 'pp-game-end', ...bold(doc.ending)));
+    return box;
+  }
+
+  let rulesShown = null;      // the panel's rules the dialog last copied (its fold's open or not of its own)
+  function renderRulesDialog(entry, opening = false) {
+    const rules = entry.panel.querySelector('.pp-rules');
+    if (!opening && rulesShown === rules.innerHTML) return;
+    const open = !opening && Boolean(rulesBody.querySelector(':scope > .pp-more')?.open);
+    rulesShown = rules.innerHTML;
+    rulesBody.replaceChildren(...Array.from(rules.childNodes, child => child.cloneNode(true)));
+    const more = rulesBody.querySelector(':scope > .pp-more');
+    if (more) more.open = open;
   }
 
   function secondsLeft() {
@@ -753,9 +1077,11 @@ HTML = r"""
       }
     }
     entry.panel.querySelector('.pp-rules').hidden = view.phase !== 'lobby';
+    renderHowTo(entry);
     renderEnds(entry);
     if (rulesDialog.open) renderRulesDialog(entry);
     renderHost(entry);
+    renderTeamNote(entry);
     renderRoundEnd(entry);
     renderSeat(entry);
     renderManage(entry);
@@ -813,7 +1139,7 @@ HTML = r"""
         + '<p class="pp-round-end-status" role="status" hidden></p></div></div>';
       actions.querySelector('.pp-rules-btn').onclick = () => {
         setText(rulesTitle, entry.title + ' Rules');
-        renderRulesDialog(entry);
+        renderRulesDialog(entry, true);
         rulesDialog.showModal();
         rulesBody.scrollTop = 0;
       };
@@ -837,7 +1163,7 @@ HTML = r"""
       home.append(entry.panel);
     },
     get view() { return view; },
-    send, chip, setText, preview, zoomButton, secondsLeft, reroll, animeSearch,
+    send, chip, setText, preview, zoomButton, secondsLeft, reroll, animeSearch, teamTag, teamTurn,
     focusTyping: () => focusTyping(),
   };
 })();

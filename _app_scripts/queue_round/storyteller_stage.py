@@ -5,11 +5,12 @@ import math
 from PIL import Image, ImageDraw
 
 from _app_scripts.playback import osd_text
+from _app_scripts.queue_round import party_lobby
 from _app_scripts.queue_round.party_stage import (  # noqa: F401  (re-exported for tests and tools)
     CAPTION_RATIO, CARD_ASPECT, IMAGE_ASPECT, LABEL_SIZE, MUTED, RECAP_DONE, SAFE_WIDTH, TILE_EDGE, TILE_FILL, TOKEN_PX,
     WHITE, Art, PartyStage, _fetch_cover, _fit, _font, _grid, _need_more, _smooth, _width, countdown_text,
 )
-from _app_scripts.queue_round.storyteller_game import HAND_SIZE
+from _app_scripts.queue_round.storyteller_game import HAND_SIZE, SAMPLE_PICK, SAMPLES
 
 
 HEADER = "Storyteller"
@@ -432,7 +433,137 @@ class Stage(PartyStage):
         return view["turn"], view["phase"], view.get("reveal_stage"), view.get("playing")
 
     def _cover_cards(self, view):
-        return view["board"]
+        return view["board"] + ((view.get("rules_samples") or {}).get("cards") or [])
+
+    # ── the lobby ─────────────────────────────────────────────────────────
+    def lobby_rules(self, view):
+        """How to play in four pictures: the storyteller's secret pick and clue, the others' cards played face down,
+        the vote, and whose was whose."""
+        samples = (view.get("rules_samples") or {}).get("cards") or []
+        if len(samples) < SAMPLES:
+            return None
+        clue = view["rules_samples"]["clue"]
+        return party_lobby.Rules(
+            goal="Find the storyteller's **secret pick**, and **fool the others** with yours.",
+            steps=(("The **storyteller** secretly picks an anime from their **hand**, and gives a **clue**.",
+                    lambda canvas, box: self._rules_clue(canvas, box, samples[:4], SAMPLE_PICK, clue)),
+                   ("Everyone else secretly plays an anime from their hand that **fits the clue**.",
+                    self._rules_backs),
+                   ("All of them show. **Vote** for the one you think is the **storyteller's**.",
+                    lambda canvas, box: self._rules_vote(canvas, box, samples)),
+                   ("Score for finding **the storyteller's anime**, and for **votes on yours**.",
+                    lambda canvas, box: self._rules_owners(canvas, box, samples))),
+            scoring=(("pts", 3, "**Finding the storyteller's anime**"),
+                     ("pts", 3, "**The storyteller**, if only some find it"),
+                     ("pts", 2, "**Everyone else**, if all or none find it"),
+                     ("pts", 1, "**Each vote** your anime gets")),
+            ending=party_lobby.game_end(view))
+
+    def _rules_clue(self, canvas, box, hand, chosen, clue):
+        """The storyteller's hand fanned out with their pick raised in gold, and the clue under it."""
+        x0, y0, x1, y1 = box
+        k = party_lobby.scale(self)
+        chip_h, clue_h, lift = round(34 * k), round(46 * k), round(14 * k)
+        w = min(round((y1 - y0 - chip_h - clue_h - 26 * k - lift) * IMAGE_ASPECT),
+                round((x1 - x0) / (1 + .7 * (len(hand) - 1))))
+        h = round(w / IMAGE_ASPECT)
+        step = round(w * .7)
+        left = round((x0 + x1 - (w + step * (len(hand) - 1))) / 2)
+        draw = ImageDraw.Draw(canvas)
+        teller = party_lobby.SAMPLE_NAMES[0]
+        party_lobby.centred_chip(self, draw, (x0 + x1) / 2, y0 + chip_h / 2 - 4 * k, teller, round(19 * k),
+                                 label=f"{teller.upper()}'S HAND")
+        top = y0 + chip_h + lift
+        for index, card in enumerate(hand):
+            if index != chosen:
+                self._card(canvas, left + index * step, top, w, h, card=card)
+        x = left + chosen * step
+        self._card(canvas, x, top - lift, w, h, card=hand[chosen], thick=True)
+        self._storyteller_frame(canvas, x, top - lift, w, h)
+        draw = ImageDraw.Draw(canvas)
+        cy0 = top + h + round(14 * k)
+        ink = self._panel(draw, (x0 + round(8 * k), cy0, x1 - round(8 * k), cy0 + clue_h), inverse=True)
+        font, text = _fit(f"\u201c{clue}\u201d", round(28 * k), round(18 * k), x1 - x0 - round(36 * k))
+        draw.text(((x0 + x1) / 2, cy0 + clue_h / 2), text, font=font, fill=ink, anchor="mm")
+
+    def _rules_backs(self, canvas, box):
+        """Three cards played face down, each under its player's name."""
+        x0, y0, x1, y1 = box
+        k = party_lobby.scale(self)
+        names = party_lobby.SAMPLE_NAMES[1:4]
+        chip_h = round(40 * k)
+        w = min(round((y1 - y0 - chip_h - 30 * k) * IMAGE_ASPECT), round((x1 - x0 - 40 * k) / 3))
+        h = round(w / IMAGE_ASPECT)
+        gap = round(w * .2)
+        left = round((x0 + x1 - (3 * w + 2 * gap)) / 2)
+        top = round(y0 + (y1 - y0 - h - chip_h) / 2) + chip_h
+        draw = ImageDraw.Draw(canvas)
+        for index, (name, degrees) in enumerate(zip(names, (-6, 2, 7))):
+            back = self._card_back(w, h, False, degrees)
+            cx = left + index * (w + gap) + w / 2
+            canvas.alpha_composite(back, (round(cx - back.width / 2), round(top + h / 2 - back.height / 2)))
+            size = round(23 * k)
+            while size > 12 and _width(_font(size), name) + 2 * round(size * .45) > w + gap - 6 * k:
+                size -= 1
+            party_lobby.centred_chip(self, draw, cx, top - chip_h / 2 - 6 * k, name, size)
+
+    def _rules_cards(self, box, above, below):
+        """Three board cards in a row in box, with room above and below them: [(x, y, w, h)]."""
+        x0, y0, x1, y1 = box
+        k = party_lobby.scale(self)
+        gap = round(14 * k)
+        w = min(round((x1 - x0 - 2 * gap) / 3), round((y1 - y0 - above - below - 8 * k) * IMAGE_ASPECT))
+        h = round(w / IMAGE_ASPECT)
+        left = round((x0 + x1 - (3 * w + 2 * gap)) / 2)
+        top = round(y0 + above + (y1 - y0 - above - h - below - 8 * k) / 2)
+        return [(left + index * (w + gap), top, w, h) for index in range(3)]
+
+    def _rules_board(self, samples):
+        """The sample board: (card, owner, the storyteller's or not, voters), the storyteller's in the middle."""
+        names = party_lobby.SAMPLE_NAMES
+        return ((samples[4], names[2], False, [names[4]]), (samples[1], names[0], True, [names[1], names[3]]),
+                (samples[5], names[1], False, [names[5]]))
+
+    def _rules_vote(self, canvas, box, samples):
+        """The three cards, numbered, with your vote on the middle one."""
+        k = party_lobby.scale(self)
+        places = self._rules_cards(box, 0, round(40 * k))
+        for index, ((card, _owner, _answer, _voters), (x, top, w, h)) in enumerate(zip(self._rules_board(samples),
+                                                                                        places)):
+            self._card(canvas, x, top, w, h, card=card, number=index + 1)
+        x, top, w, h = places[1]
+        draw = ImageDraw.Draw(canvas)
+        label = "YOUR VOTE"
+        font = _font(round(19 * k))
+        half = round((_width(font, label) + 16 * k) / 2)
+        ink = self._panel(draw, (round(x + w / 2 - half), top + h + round(10 * k), round(x + w / 2 + half),
+                                 top + h + round(38 * k)), inverse=True)
+        draw.text((x + w / 2, top + h + round(24 * k)), label, font=font, fill=ink, anchor="mm")
+
+    def _rules_owners(self, canvas, box, samples):
+        """Each card's owner on its plate, its points over it, and who voted for it under it."""
+        k = party_lobby.scale(self)
+        chip_row = round(28 * k)
+        places = self._rules_cards(box, round(28 * k), 2 * chip_row + round(6 * k))
+        board = self._rules_board(samples)
+        points = {board[0][1]: 1, board[1][1]: 3, board[2][1]: 1}
+        px = round(19 * k)
+        for (card, owner, answer, voters), (x, top, w, h) in zip(board, places):
+            if answer:
+                self._storyteller_frame(canvas, x, top, w, h)
+            self._card(canvas, x, top, w, h, card=card, plate=owner, plate_colors=self.colors(owner), thick=answer)
+            draw = ImageDraw.Draw(canvas)
+            chip_w = round(_width(_font(px), f"+{points[owner]}")) + round(px * .7)
+            party_lobby.pts_chip(self, draw, x + w / 2 - chip_w / 2, top - round(22 * k), points[owner], px)
+            for index, voter in enumerate(voters):
+                mid = top + h + round(12 * k) + chip_row * (index + .5)
+                font = _font(round(18 * k))
+                name_w = round(_width(font, voter)) + 2 * round(font.size * .45)
+                extra = chip_w + round(4 * k) if answer else 0
+                left = x + w / 2 - (name_w + extra) / 2
+                self._name_chip(draw, round(left), mid, voter, font)
+                if answer:
+                    party_lobby.pts_chip(self, draw, left + name_w + 4 * k, mid, 3, px)
 
     def _reserved_bottom(self, view, h):
         # Voting and the reveal share one layout so a revealed card rises from its grid slot.

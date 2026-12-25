@@ -473,9 +473,11 @@ def test_several_starting_cards_spread_across_the_years():
     assert len(placed) == 3 and placed == sorted(placed) and len(set(placed)) == 3
     assert all(game.cards[card].tier == 0 for card in game.timeline)       # well-known ones
     assert placed[0] < 2004 < placed[1] < 2016 < placed[2]                  # about a quarter, half, three quarters
-    assert len(game.view(0)["timeline"]) == 3
+    view = game.view(0)
+    assert len(view["timeline"]) == 3
+    shown = len(view["rules_samples"]["timeline"]) + 1      # the lobby's pictures took theirs out of the deck too
     left = sum(len(pile) for pile in game.tiers.values()) + (game.upcoming is not None)
-    assert left == len(years) - 3
+    assert left == len(years) - 3 - shown
 
 
 def test_the_host_can_change_the_starting_cards_in_the_lobby():

@@ -1131,6 +1131,51 @@ TUTORIAL_CONTENT = [
                         ],
                     },
                     {
+                        "title": "Abridged [🛠]",
+                        "content": [
+                            ("h1", "Abridged [🛠]"),
+                            ("p", "Everyone drafts one deck of anime together, then takes turns getting it guessed, three times over, "
+                                  "with fewer words each time. Players: 3 or more."),
+                            ("h2", "The draft"),
+                            ("ul", [
+                                "Each player gets a hand of anime from the playlist, from well known to obscure, and keeps a few for "
+                                "the deck: the deck size (20, a setting) shared out between the players, 2 to 5 each. Tap ⓘ on a "
+                                "card for its synopsis.",
+                                "Picks can change until time's up. The clock ends early once everyone has kept theirs, and anyone "
+                                "short gets the rest picked at random from their own hand.",
+                            ]),
+                            ("h2", "How a turn goes"),
+                            ("ul", [
+                                "One player at a time gives clues, for 60 seconds, or 90 in the Sketch stage (settings). A 5-second "
+                                "countdown comes first. The card to get across shows on their player page, with its synopsis, the "
+                                "words of its title blanked out.",
+                                "Everyone else guesses by searching for the anime. Any anime from the right franchise counts. The first "
+                                "right guess gets the card, and the next one comes up at once.",
+                                "Close calls (a setting, on by default, not in team play): anyone else who guesses it right within 3 "
+                                "seconds of the first gets it too, so a slow connection or slow typing still scores. The answer stays "
+                                "hidden till then.",
+                                "Skip puts a card back for later. It opens 10 seconds into a turn (and into a new stage), and each skip "
+                                "makes the next wait 5 seconds longer. A guess naming the card skipped a moment ago still gets it.",
+                                "A wrong guess locks the guesser out for 10 seconds (a setting). A right one can too, with its own "
+                                "setting (off by default). A guess for a card got a moment ago, too late for a close call, only just "
+                                "missed, with no lockout.",
+                                "Stage 1, Describe: say anything but a word of the title. Stage 2, One word: exactly one word. Stage 3, "
+                                "Sketch: draw it on the player page and say nothing. The drawing shows on the screen as it's drawn.",
+                                "When the deck runs out mid-turn, the next stage is announced and the same player carries on with the "
+                                "same deck, shuffled, and what was left of their turn (at least 15 seconds, a setting).",
+                                "The turn order is set once, at random. Players who join late guess straight away and give clues at "
+                                "the end of the order. The game ends when the deck runs out in the Sketch stage.",
+                            ]),
+                            ("h2", "Scoring"),
+                            ("ul", [
+                                "Each card got: 1 point to the first right guess (and to each close call), and 1 point to the clue "
+                                "giver.",
+                            ]),
+                            ("tip", "In the first stage, describe the cards in a way everyone will remember. The one-word and sketch "
+                                    "stages get much easier when the room can recall what was said."),
+                        ],
+                    },
+                    {
                         "title": "Bidding War [🛠]",
                         "content": [
                             ("h1", "Bidding War [🛠]"),
@@ -1162,6 +1207,43 @@ TUTORIAL_CONTENT = [
                                 "and there is no bonus if everyone spends all their credits.",
                             ]),
                             ("tip", "Watch what the others bid on. When someone keeps chasing mecha shows, make them pay for the next one."),
+                        ],
+                    },
+                    {
+                        "title": "Bingo [🛠]",
+                        "content": [
+                            ("h1", "Bingo [🛠]"),
+                            ("p", "Bingo with anime. Everyone has the same 5×5 board of categories, like From a light novel, Vampires, "
+                                  "Aired in the 1990s or Animated by Madhouse, and the calls are anime from the playlist. Players: 2 or more."),
+                            ("h2", "How a round goes"),
+                            ("ul", [
+                                "Each round deals a new board: 24 categories around a wildcard middle that takes any anime, once. The screen "
+                                "shows the board with every square named, and everyone's own grid beside it. Each player also has the board "
+                                "on the player page.",
+                                "Each call is one anime, with its cover, title and theme. It always fits at least one square. Everyone has 15 "
+                                "seconds (a setting) to tap a square they think it fits, or skip. A pick can move until time's up, and the "
+                                "clock is cut short once everyone has decided.",
+                                "At the reveal, the squares it fits light up and the anime's info shows. A right pick fills its square; a wrong "
+                                "one just doesn't, and that square stays open.",
+                                "Five filled in a row, a column or a diagonal is bingo. A player with bingo sits back until the round ends.",
+                                "The round ends after 1 bingo at 2 or 3 players, 2 at 4 or 5, and 3 from 6 players on, or after 30 calls "
+                                "(a setting).",
+                                "Categories come from MAL (source, format, score, studio, air date and more), the theme artists, and AniList "
+                                "genres and tags. A tag counts only where AniList ranks it strongly. Each board mixes broad categories with "
+                                "rarer ones and spreads them out, so no line is much easier than the others.",
+                                "Players who join during a round play from the next one. Set the number of rounds in the settings, or leave it "
+                                "at 0 to play until the host ends the game.",
+                            ]),
+                            ("h2", "Scoring"),
+                            ("ul", [
+                                "Players with bingo rank first, in the order they got it (bingos on the same call tie). Everyone else ranks "
+                                "by squares filled.",
+                                "Each round pays first place 8 points (a setting) and last place nothing. The places between are evenly spread, "
+                                "to the nearest point: with 6 players, 8, 6, 5, 3, 2, 0. Ties share their places' points, rounded down. "
+                                "A round the host ends early pays nothing.",
+                            ]),
+                            ("tip", "A broad square like Action fills itself later. Spend a rare call on the square only it fits, and keep "
+                                    "the wildcard for a call that fits nothing you still need."),
                         ],
                     },
                     {
@@ -1410,7 +1492,7 @@ TUTORIAL_CONTENT = [
                                 "year and its cost, and fills in as anime are taken.",
                                 "Everyone starts with chips: 11 each for 3 to 5 players, 9 for 6, 7 for 7, 6 for 8 and 5 from 9 players on. "
                                 "Only you see how many you have, on the player page.",
-                                "On your turn, take the anime with every chip on it, or pay a chip to say \"not this year\" and pass it on. "
+                                "On your turn, take the anime with every chip on it, or pay a chip to pass it on. "
                                 "With no chips, you have to take it. A choice is final once you tap it.",
                                 "Whoever takes an anime sees its year with everyone: the year rolls in, then its info shows. "
                                 "They then turn up the next one and decide first.",
@@ -1420,17 +1502,55 @@ TUTORIAL_CONTENT = [
                                 "the theme and what's been taken.",
                                 "Players who join during a deck play from the next one. Set the number of decks in the settings, or leave it "
                                 "at 0 to play until the host ends the game.",
+                                "To learn the rules first, turn on Show the years (a setting, also in the lobby on the host's player page): "
+                                "each anime's year and cost show while it's up, so it plays like plain No Thanks!, and each player's page "
+                                "says what taking it would do to their score. Turn it off during a deck and the next deck hides the years.",
                             ]),
                             ("h2", "Scoring"),
                             ("ul", [
                                 "Years in a row are a run, and a run costs only its oldest year. Your score is each run's cost added up, minus your "
                                 "chips. Lowest wins. There are no running totals: keep track yourself.",
                                 "At the end of a deck, the years set aside are shown, then everyone's chips, from the highest score down to the winner.",
-                                "Each deck pays 2 points (a setting) for each quarter of the other players you beat: 8 for beating everyone. "
-                                "A deck the host ends early pays nothing.",
+                                "Each deck pays first place 8 points (a setting) and last place nothing. The places between are evenly spread, "
+                                "to the nearest point: with 6 players, 8, 6, 5, 3, 2, 0. A deck the host ends early pays nothing.",
                             ]),
                             ("tip", "Taking an anime early, with few chips on it, is worth it when it joins a run. Watch the ruler: a year next "
                                     "to someone's run is one they'll take cheaply, so leaving chips on it helps them."),
+                        ],
+                    },
+                    {
+                        "title": "Overlap [🛠]",
+                        "content": [
+                            ("h1", "Overlap [🛠]"),
+                            ("p", "Three overlapping rings each hide a rule: one about the title, one about the year it aired and one about its "
+                                  "tags. Anime are placed one at a time, and everyone works out the rules from where they land. Players: 1 or more."),
+                            ("h2", "How a set goes"),
+                            ("ul", [
+                                "Each ring's label shows its type and difficulty: Easy, Medium or Hard. Each set mixes them at random, balanced "
+                                "to average Medium (with three rings, one of each or all Medium), and never the same mix twice in a row. The "
+                                "host can fix a ring's difficulty in the settings. The player page lists every rule each ring could have.",
+                                "A set starts with 3 clues: anime already in place, in three different areas.",
+                                "Each turn an anime comes up with its theme. Everyone taps the area it goes in on the player page: inside every "
+                                "ring whose rule it fits, or Outside. Picks can change until time's up (60 seconds, a setting).",
+                                "Then the anime moves to where it belongs, with its year and tags, and stays on the board. The tags shown are "
+                                "the ones on the tag ring's list.",
+                                "On the player page, tap a rule to strike it out, and the dropdowns offer only the rules left. Notes stay on "
+                                "that device.",
+                                "Think you know every rule? Lock in a solve while an anime is up: a guess for each ring. It can change or be "
+                                "taken back until time's up, and it's judged after that anime's reveal. Everyone gets one solve each set.",
+                                "A set ends when someone solves it or everyone has used their solve. The rules are revealed with everyone's "
+                                "solves, then a new board starts with new rules.",
+                                "With 2 rings (a setting), each set uses two of the three types at random.",
+                                "Set the number of sets in the settings, or leave it at 0 to play until the host ends the game.",
+                            ]),
+                            ("h2", "Scoring"),
+                            ("ul", [
+                                "The right area: 1 point (a setting).",
+                                "A right solve: 1 point for each ring (a setting), so 3 with three rings. Every rule has to be right. Everyone "
+                                "who solves it on the same anime scores.",
+                                "A wrong solve scores nothing, and which rule was wrong is only shown when the set ends.",
+                            ]),
+                            ("tip", "An anime Outside counts too: it fits none of the rules. Strike out whatever each placement rules out."),
                         ],
                     },
                     {

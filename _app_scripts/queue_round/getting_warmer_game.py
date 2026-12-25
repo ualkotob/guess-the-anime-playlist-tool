@@ -24,6 +24,7 @@ no clue given, or no guess made.
 
 from collections import Counter
 from dataclasses import dataclass
+import random
 
 from _app_scripts.queue_round import party_history
 from _app_scripts.queue_round.getting_warmer_phrases import CARDS, PHRASES, REST, deal, ending, put_back
@@ -45,6 +46,7 @@ HINT_BLANKS = 30        # seconds left when the title shows as blanks...
 HINT_LETTER = 10        # ...and when its first letter fills in
 NEW_PHRASES = "phrases"     # the choice that asks for new phrases
 TIERS = ("Easy", "Medium", "Hard")
+SAMPLE_PHRASE = 28       # the longest comparison the lobby's sample clue uses
 
 
 @dataclass(frozen=True)
@@ -114,6 +116,7 @@ class Game(PartyGame):
     ROUND_PHASES = ("waiting", "pick", "prepare", "guess")
     OPENING_PHASES = ("pick",)
     TURN_ROLE = ("pick", "giver", "Clue Giver")
+    TEAM_RULES = True       # teams: only the Clue Giver's team guesses
 
     def __init__(self, cards, settings, catalog, *, tags=None, rng=None, past=None):
         """tags: an anime's id -> ({tag: rank} it counts for, every tag it has at any rank), for guessed anime that
@@ -156,6 +159,7 @@ class Game(PartyGame):
         self.giver_gone = None      # when the Clue Giver went missing during their turn
         self.points = {}            # "solver" / "giver" -> what the right guess was worth to each
         self.results, self.scored, self.reveal_sent = {}, False, False
+        self.samples = None         # the lobby's sample anime and clues (see rules_samples)
 
     def _round_limit(self):
         return self.settings.rounds
@@ -217,11 +221,14 @@ class Game(PartyGame):
         if self._limits_reached():
             self.finish(now)
             return
-        giver = self._next_giver(eligible)
+        giver = self._team_turn_player(eligible) if self.team_rules() else None
+        if giver is None:
+            giver = self._next_giver(eligible)
         if giver is None:       # everyone still here has had a go: round the table again
             self.given = set()
             giver = self._next_giver(eligible)
         self.giver = self._scheduled_turn_player = giver
+        self._begin_team_turn(giver)
         self._deal_round_players(eligible)
         self.offers = self._offer()
         self.rerolled = False
@@ -241,8 +248,9 @@ class Game(PartyGame):
         self.giver_gone = None
 
     def guessers(self):
-        """Everyone dealt into the turn but the Clue Giver, in turn order."""
-        return [key for key in self.round_players if key != self.giver]
+        """Everyone dealt into the turn but the Clue Giver, in turn order (teams: the Clue Giver's team, unless the
+        turn's open)."""
+        return [key for key in self.round_players if key != self.giver and self.plays_this_turn(key)]
 
     def _choose(self, card, now):
         """The anime's chosen: the Clue Giver prepares the first clue in private."""
@@ -595,6 +603,35 @@ class Game(PartyGame):
             "points": {name[key]: points for key, points in self.results.items()},
         }
 
+    def rules_samples(self):
+        """For the lobby's pictures, picked once: three anime to choose from (easy, medium, hard), the easy one as
+        the answer with a clue from its strongest tag, and a well-known guess with a comparison clue about it."""
+        if self.samples is None:
+            rng = random.Random()
+            cards = list(self.cards.values())
+            self.samples = {}
+            if len(cards) >= 4:
+                offers = []
+                for tier in range(len(TIERS)):
+                    group = [card for card in cards if card.tier == tier and card not in offers]
+                    tagged = [card for card in group if card.tags]
+                    offers.append(rng.choice(tagged or group or [card for card in cards if card not in offers]))
+                answer = offers[0]
+                guess = rng.choice([card for card in cards if card not in offers and card.tier == 0]
+                                   or [card for card in cards if card not in offers])
+                phrase = rng.choice(sorted(name for name, phrase in PHRASES.items()
+                                           if phrase.kind in ("like", "general") and len(phrase.text) <= SAMPLE_PHRASE))
+                tag = max(answer.tags, key=lambda pair: pair[1])[0] if answer.tags else None
+                stem, words, after = sentence_parts(tag) if tag else ("It's", "a fan favourite", "")
+                self.samples = {
+                    "offers": [self.card_view(card.id) for card in offers],
+                    "answer": {"id": answer.id, "title": answer.title, "cover": answer.cover},
+                    "guess": {"id": guess.id, "title": guess.title, "cover": guess.cover},
+                    "tag": {"text": stem, "title": words, "after": after, "end": "."},
+                    "compare": {"text": PHRASES[phrase].text, "title": guess.title, "after": "",
+                                "end": ending(guess.title)}}
+        return self.samples
+
     def card_view(self, card_id):
         card = self.cards[card_id]
         return {"id": card.id, "title": card.title, "alt": card.alt, "cover": card.cover,
@@ -650,7 +687,8 @@ class Game(PartyGame):
         return {
             **self._base_view(now, key),
             "giver": name.get(self.giver) if playing else None,
-            "role": ("giver" if giver else "guesser" if key in self.guessers() else None) if playing else None,
+            "role": ("giver" if giver else "guesser" if key in self.guessers()
+                     else "watcher" if key in self.round_players else None) if playing else None,
             "offers": [self.card_view(card_id) for card_id in self.offers] if giver and phase == "pick" else [],
             "can_pick": giver and phase == "pick" and key in active,
             "can_reroll": giver and phase == "pick" and key in active and self._can_reroll(),
@@ -683,6 +721,7 @@ class Game(PartyGame):
             "guess_seconds": self.settings.guess,
             "can_guess": phase == "guess" and key in self.guessers() and key in active,
             "last_turn": phase == "recap" and self._limits_reached(),
+            "rules_samples": self.rules_samples() if key is None and phase == "lobby" else None,
             "seats": [{"name": self.seats[player].name} for player in self.rotation
                       if player in active and phase == "lobby"],
             "standings": self._standings_view(key, Counter(self.results) if phase in ("result", "recap") else None),

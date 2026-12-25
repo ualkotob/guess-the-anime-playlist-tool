@@ -9,6 +9,7 @@ kept for the info popup of the anime on screen, whose theme plays meanwhile.
 
 from PIL import Image, ImageDraw
 
+from _app_scripts.queue_round import party_lobby
 from _app_scripts.queue_round.higher_lower_game import COUNT_UP, value_text
 from _app_scripts.queue_round.party_game import TOKEN_MOVE_TIME, TOKEN_WAIT, token_flight, token_step
 from _app_scripts.queue_round.party_stage import (
@@ -77,7 +78,9 @@ class Stage(PartyStage):
         return info_text(view, self.join_url)
 
     def _cover_cards(self, view):
-        return [card for card in (view.get("previous"), view.get("anchor"), view.get("challenger")) if card]
+        samples = view.get("rules_samples") or {}
+        return [card for card in (view.get("previous"), view.get("anchor"), view.get("challenger"),
+                                  samples.get("anchor"), samples.get("challenger")) if card]
 
     def _reserved_bottom(self, view, h):
         return round(h * POPUP_SHARE) if view["phase"] in ("guess", "reveal") else 0
@@ -98,6 +101,64 @@ class Stage(PartyStage):
             self._draw_table(canvas, view, area, since if phase == "recap" else RECAP_DONE)
         elif view.get("anchor") and view.get("challenger"):
             self._draw_round(canvas, view, area, since)
+
+    # ── the lobby ─────────────────────────────────────────────────────────
+    def lobby_rules(self, view):
+        """How to play in three pictures: the number to beat beside a hidden one, the call, and the reveal."""
+        samples = view.get("rules_samples") or {}
+        if not samples:
+            return None
+        scoring = view["scoring"]
+        names = {"score": "**MAL score**", "members": "**MAL members**"}
+        measures = view.get("measures") or [samples["measure"]]
+        shows = (f"One anime shows its {names[measures[0]]}." if len(measures) == 1 else
+                 "One anime shows its **MAL score** or **members**.")
+        return party_lobby.Rules(
+            goal="Call whether each anime's number is **higher or lower** than the last one's.",
+            steps=((f"{shows} The **next anime's** is **hidden**.",
+                    lambda canvas, box: self._rules_round(canvas, box, samples, revealed=False)),
+                   ("**Call it** on the player page: is the **next anime's** number **higher** or **lower**?",
+                    lambda canvas, box: party_lobby.choices(self, canvas, box, ("HIGHER", "LOWER"), ("", ""),
+                                                            ("higher", "lower").index(samples["answer"]))),
+                   ("It's **revealed**, and **replaces** the first one. Then a **new anime** comes up.",
+                    lambda canvas, box: self._rules_round(canvas, box, samples, revealed=True))),
+            scoring=(("pts", scoring["first"], f"**Most right calls** in a round of {scoring['group']}"),
+                     ("pts", scoring["second"], "**Second most**"),
+                     ("pts", scoring["third"], "**Third most**")),
+            ending=party_lobby.game_end(view))
+
+    def _rules_round(self, canvas, box, samples, revealed):
+        """A question as the screen shows it: the calls coming in, or landed with the number out."""
+        layout = self._layout(box)
+        draw = ImageDraw.Draw(canvas)
+        names = party_lobby.SAMPLE_NAMES[:3]
+        answer = samples["answer"]
+        other = "lower" if answer == "higher" else "higher"
+        if revealed:
+            draw.rounded_rectangle(layout[answer], radius=max(6, round(layout["label"] * .35)),
+                                   fill=(30, 110, 50, 225), outline=RIGHT_GREEN, width=max(3, self.border * 2))
+        for word, up in (("HIGHER", True), ("LOWER", False)):
+            self._label(draw, layout, word, up, (255, 255, 255, 110) if revealed and word.lower() != answer else WHITE)
+        if revealed:
+            x0, y0, x1, y1 = layout["column"]
+            label_h, middle = layout["label_h"], (y0 + y1) // 2
+            halves = {"higher": (x0 + 6, y0 + label_h, x1 - 6, middle - 9),
+                      "lower": (x0 + 6, middle + 9, x1 - 6, y1 - label_h)}
+            calls = {answer: [names[0], names[2]], other: [names[1]]}
+            for choice, rect in halves.items():
+                for name, spot in self._stack(rect, calls[choice]):
+                    self._token_chip(draw, spot, name, name, edge=RIGHT_GREEN if choice == answer else None)
+        else:
+            for name, spot in self._stack(layout["waiting"], list(names)):
+                if name == names[1]:
+                    self._draw_waiting_token(draw, spot, name)
+                else:
+                    self._token_chip(draw, spot, name, name)
+        (ax, ay), (bx, by) = layout["anchor"], layout["challenger"]
+        challenger = samples["challenger"]
+        self._anime(canvas, layout, samples["anchor"], ax, ay, samples["anchor"]["text"])
+        self._anime(canvas, layout, challenger, bx, by, challenger["text"] if revealed else "?",
+                    RIGHT_GREEN if revealed else None)
 
     # ── layout ────────────────────────────────────────────────────────────
     def _layout(self, area):
@@ -178,6 +239,9 @@ class Stage(PartyStage):
         columns = 1 if (y1 - y0) / (len(names) * 1.85) >= least or len(names) < 4 else 2
         rows = -(-len(names) // columns)
         px = max(9, min(most, int((y1 - y0) / (rows * 1.85))))
+        while px > 9 and max(_font(px).getlength(name) for name in names) + px * 1.2 > (
+                (x1 - x0) - round(px * .35) * (columns - 1)) / columns:
+            px -= 1         # a name too wide for the column shrinks them all, rather than being cut down to nothing
         font, gap = _font(px), round(px * .35)
         chip_h = round(px * 1.5)
         column_w = ((x1 - x0) - gap * (columns - 1)) / columns

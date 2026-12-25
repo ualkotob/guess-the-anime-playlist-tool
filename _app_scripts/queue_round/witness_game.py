@@ -29,6 +29,7 @@ is skipped, uncounted, and so is one the witness leaves.
 
 from collections import Counter
 from dataclasses import dataclass
+import random
 
 from _app_scripts.queue_round import party_history
 from _app_scripts.queue_round.party_game import (
@@ -51,6 +52,8 @@ SUSPENSE = 3.0          # a spotlit portrait waits this long for its verdict
 RETURN_SECONDS = 2.5    # an innocent settles back into the lineup before play continues
 QUESTION_SECONDS = 5.0   # time to read the question and answer as it settles into the case file
 LINEUP_REVEAL_SECONDS = 6.0
+SAMPLE_LINEUP = 6       # the lobby's pictures: a small lineup...
+SAMPLE_KEPT = 3         # ...and the suspects one guesser keeps, the target among them
 SPOTLIGHT_PHASES = ("spotlight", "verdict", "return")
 CASE_PHASES = ("ask", "question", "cut", *SPOTLIGHT_PHASES, "guess")
 REVEAL_PHASES = ("reveal", "lineup_reveal")
@@ -141,6 +144,7 @@ class Game(PartyGame):
         self.playing = None         # the card whose theme plays: the latest spotlit, then the target
         self.results = {}           # player -> points this case
         self.scored = False
+        self.samples = None         # the lobby's sample lineup and question (see rules_samples)
 
     def _round_limit(self):
         return self.settings.rounds
@@ -569,6 +573,25 @@ class Game(PartyGame):
             "points": {name[key]: points for key, points in self.results.items() if key in name},
         }
 
+    def rules_samples(self):
+        """For the lobby's pictures, picked once: a small lineup of well-known anime's characters (one each), its
+        target, a question with its answer, and the suspects one guesser keeps."""
+        if self.samples is None:
+            rng = random.Random()
+            groups = list(self.groups)
+            rng.shuffle(groups)
+            groups.sort(key=lambda group: self.tier[group])
+            self.samples = {}
+            if len(groups) >= SAMPLE_LINEUP and self.questions:
+                lineup = [self.card_view(rng.choice(self.groups[group])) for group in groups[:SAMPLE_LINEUP]]
+                rng.shuffle(lineup)
+                target = rng.randrange(SAMPLE_LINEUP)
+                others = rng.sample([place for place in range(SAMPLE_LINEUP) if place != target], SAMPLE_KEPT - 1)
+                self.samples = {"lineup": lineup, "target": target, "kept": sorted([target, *others]),
+                                "question": self.questions[rng.choice(sorted(self.questions))][1],
+                                "answer": rng.choice((YES, NO))}
+        return self.samples
+
     def card_view(self, card_id):
         card = self.cards[card_id]
         return {"id": card.id, "title": card.name, "cover": card.cover, "name": card.name, "anime": card.anime}
@@ -678,4 +701,5 @@ class Game(PartyGame):
             "seats": [{"name": self.seats[player].name} for player in self.rotation
                       if player in active and phase == "lobby"],
             "standings": self._standings_view(key, Counter(self.results) if phase in (*REVEAL_PHASES, "recap") else None),
+            "rules_samples": self.rules_samples() if key is None and phase == "lobby" else None,
         }

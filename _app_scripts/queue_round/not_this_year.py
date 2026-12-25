@@ -15,7 +15,7 @@ from core.game_state import state
 from _app_scripts.queue_round import party_history, party_session
 from _app_scripts.queue_round.not_this_year_deck import YEARS, Card, Pool, clean_title, newest_year
 from _app_scripts.queue_round.not_this_year_game import FIRST_TURN_EXTRA, TITLE, Game, Settings
-from _app_scripts.queue_round.not_this_year_stage import YEAR_AT, Stage
+from _app_scripts.queue_round.not_this_year_stage import Stage, year_at
 from _app_scripts.queue_round.party_session import CLIP_SPAN, PartyMode, PartySession, clip_sources, log_entry
 
 
@@ -29,10 +29,10 @@ def _points(value):
 def _coming_up():
     settings = MODE.settings
     return ("No Thanks!, with anime: each card's number is the year it aired, hidden until someone takes it.\n"
-            "Take the anime and its chips, or pay a chip to say “not this year”. A run of years in a row\n"
+            "Take the anime and its chips, or pay a chip to pass. A run of years in a row\n"
             "costs only its oldest. Lowest score wins each deck.\n\n"
-            f"Each deck: {_points(settings.points)} for each quarter of the other players you beat "
-            f"(ahead of everyone: {_points(4 * settings.points)}). Ties share the points for their places, rounded down.")
+            f"Each deck: first place {_points(settings.points)}, last nothing, and the places between evenly spread, "
+            "to the nearest point. Ties share the points for their places, rounded down.")
 
 
 def _franchises(data, key):
@@ -110,7 +110,7 @@ class Session(PartySession):
 
     def _info_card(self, view):
         # Only once the year is out: the popup's season would give it away.
-        if view["phase"] == "reveal" and view.get("scene_elapsed", 0) >= YEAR_AT:
+        if view["phase"] == "reveal" and view.get("scene_elapsed", 0) >= year_at(view.get("open_years")):
             return (view.get("current") or {}).get("id")
         return None
 
@@ -143,12 +143,15 @@ class Session(PartySession):
 
 POINTS = "Points:"
 MODE = PartyMode(
-    key="not_this_year", title=TITLE, settings=Settings, version=1, old_defaults={},
+    key="not_this_year", title=TITLE, settings=Settings, version=2,   # 2: points for first place, not per quarter
+    old_defaults={"points": {1: 2}},
     labels={"rounds": "Decks per game (0 for no limit)",
             "turn": f"Seconds for each turn (first turn on each anime gets +{FIRST_TURN_EXTRA} seconds)",
             "reveal": "Show each take: the year, the title and the info (seconds)",
-            "points": f"{POINTS} each quarter of the other players you beat in a deck"},
-    limits={"rounds": (0, 999), "turn": (5, 60), "reveal": (3, 20), "points": (0, 10)},
+            "points": f"{POINTS} first place in a deck (the places after get evenly less, down to 0)",
+            "open_years": "Show the years: each anime's year and cost while it's up, to learn the rules (a change "
+                          "during a deck starts with the next deck)"},
+    limits={"rounds": (0, 999), "turn": (5, 60), "reveal": (3, 20), "points": (0, 40), "open_years": (0, 1)},
     build_deck=_build_deck, deck_args=lambda: (party_session.difficulty_ranges(), date.today().year),
     minimum=lambda settings: YEARS,
     requirement="years of anime with cover art and an air date (one anime for each of the last 33 years)",
@@ -156,7 +159,7 @@ MODE = PartyMode(
     make_game=lambda pool, settings: Game(pool, settings,
                                           past=party_history.recent(state.metadata.playlist, Session.HISTORY)),
     session=Session, coming_up=_coming_up, banner=BANNER,
-    lobby_settings=("rounds",), end_settings=("rounds",),
+    lobby_settings=("rounds", "open_years"), end_settings=("rounds",),
 )
 SETTINGS_VERSION = MODE.version
 

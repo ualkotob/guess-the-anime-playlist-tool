@@ -725,3 +725,29 @@ def test_the_board_draws_every_phase(monkeypatch):
     game.advance(now)
     pump(stage, clock, game, now, .5)
     assert game.phase == "recap"
+
+
+def test_teams_only_the_clue_givers_team_guesses():
+    game, _ = make_game(start=False)
+    game.set_teams({"seat0": "A", "seat1": "A", "seat2": "B", "seat3": "B"}, ["A", "B"], True)
+    game.advance(0)
+    game.advance(0)
+    giver = game.giver
+    mate = next(key for key in game.rotation if key != giver and game.teams[key] == game.teams[giver])
+    rival = next(key for key in game.rotation if game.teams[key] != game.teams[giver])
+    pick(game, "naruto")
+    assert game.guessers() == [mate]
+    view = game.view(2, rival)
+    assert view["role"] == "watcher" and not view["can_guess"] and view["turn_team"] == game.teams[giver]
+    assert not guess(game, rival, "naruto", 2)
+    assert guess(game, mate, "naruto", 2)
+    assert game.winner == mate and set(game.results) == {mate, giver}
+
+
+def test_teams_a_team_of_one_gives_clues_to_every_team():
+    game, _ = make_game(start=False)
+    game.set_teams({"seat0": "A", "seat1": "B", "seat2": "B", "seat3": "B"}, ["A", "B"], True)
+    game.advance(0)
+    game.advance(0)
+    assert game.giver == "seat0"            # the first team in order goes first
+    assert game.open_turn and sorted(game.guessers()) == ["seat1", "seat2", "seat3"]

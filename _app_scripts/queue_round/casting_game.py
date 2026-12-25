@@ -21,6 +21,7 @@ standings; a game the host ends at once skips the credits.
 from collections import Counter
 from dataclasses import dataclass
 import math
+import random
 
 from _app_scripts.queue_round import party_history
 from _app_scripts.queue_round.party_game import (
@@ -187,6 +188,7 @@ class Game(PartyGame):
         self.results = Counter()    # player -> points this round
         self.playing = None         # the show whose theme plays
         self.landed = {}            # player -> [CastCredit]
+        self.samples = None         # the lobby's sample shows and characters (see rules_samples)
 
     @property
     def capacity(self):
@@ -541,6 +543,22 @@ class Game(PartyGame):
     def player_view(self, now, key, host=False):
         return self.view(now, key)
 
+    def rules_samples(self):
+        """For the lobby's pictures, picked once: three well-known shows, and three characters of the first with
+        pictures."""
+        if self.samples is None:
+            shows = [show for show in self.cards.values() if sum(1 for person in show.characters if person.image) >= 3]
+            least = min((show.tier for show in shows), default=0)
+            known = [show for show in shows if show.tier == least]
+            picked = random.Random().sample(known if len(known) >= 3 else shows, min(3, len(shows)))
+            self.samples = {}
+            if len(picked) == 3:
+                cast = [person for person in picked[0].characters if person.image][:3]
+                self.samples = {"shows": [self.card_view(show.id) for show in picked],
+                                "cast": [{"cover": person.image, "title": person.name, "name": person.name}
+                                         for person in cast]}
+        return self.samples
+
     def view(self, now, key=None):
         active = self._active()
         name = {player: seat.name for player, seat in self.seats.items()}
@@ -653,5 +671,7 @@ class Game(PartyGame):
             "last_turn": phase == "recap" and self._limits_reached(),
             "seats": [{"name": self.seats[player].name} for player in self.rotation
                       if player in active and phase == "lobby"],
+            # The lobby's pictures (the screen's alone: the player page has no use for them).
+            "rules_samples": self.rules_samples() if key is None and phase == "lobby" else None,
             "standings": self._standings_view(key, self.results if phase in ("reveal", "photo", "recap") else None),
         }

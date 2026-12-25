@@ -12,6 +12,7 @@ out gets a prompt picked for them at random, since everyone else can still play 
 
 from collections import Counter
 from dataclasses import dataclass
+import random
 
 from _app_scripts.queue_round.party_game import ALL_IN_SECONDS, REROLL, PartyGame
 
@@ -100,6 +101,26 @@ class Game(PartyGame):
         self.results = {}
         self.scored = False
         self.played_prompts = []    # prompts picked from the list, for the session to save in the history
+        self.samples = None         # the lobby's sample prompts and answers (see rules_samples)
+
+    def rules_samples(self):
+        """For the lobby's pictures, picked once: three prompts to choose from, the one picked fitting three of the
+        playlist's best-known anime, for the answers."""
+        if self.samples is None:
+            rng = random.Random()
+            examples = getattr(self.pool, "examples", None) or {}
+            prompts = {prompt.key: prompt for prompt in self.pool.prompts}
+            fitting = sorted(key for key in examples if key in prompts)
+            self.samples = {}
+            if fitting:
+                picked = prompts[rng.choice(fitting)]
+                others = [prompt for prompt in self.pool.prompts if prompt.section != picked.section]
+                offers = [picked, *rng.sample(others, min(2, len(others)))]
+                rng.shuffle(offers)
+                answers = rng.sample(examples[picked.key][:3], 3)
+                self.samples = {"offers": [prompt.text for prompt in offers], "picked": offers.index(picked),
+                                "prompt": picked.text, "answers": answers}
+        return self.samples
 
     def _round_limit(self):
         return self.settings.rounds
@@ -435,6 +456,7 @@ class Game(PartyGame):
             "waiting_for": [name[player] for player in self.round_players if player in active and phase == "answer"
                             and not ((self.ban is not None) if player == self.banner else player in self.answers)],
             "last_turn": phase == "recap" and self._limits_reached(),
+            "rules_samples": self.rules_samples() if key is None and phase == "lobby" else None,
             "seats": [{"name": self.seats[player].name} for player in self.rotation
                       if player in active and phase == "lobby"],
             "standings": self._standings_view(key, Counter(self.results) if phase in ("result", "recap") else None),

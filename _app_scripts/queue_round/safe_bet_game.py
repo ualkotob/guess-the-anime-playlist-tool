@@ -23,10 +23,13 @@ skipped, uncounted: the namer picking no category in time (their go this time ro
 
 from collections import Counter
 from dataclasses import dataclass
+from itertools import islice
+import random
 
 from _app_scripts.queue_round.party_game import (
     ALL_IN_SECONDS, RECAP_SECONDS, REROLL, PartyGame, quarter_points, quarter_points_text,
 )
+from _app_scripts.queue_round.safe_bet_categories import OFFERS, WELL_KNOWN
 
 
 TITLE = "Safe Bet"
@@ -38,6 +41,9 @@ TYPING_LENGTH = 40      # characters of the namer's search the TV shows
 TYPING_RESULTS = 5      # ...and results under it
 BEAT_SECONDS = 3        # let the final correct answer and the celebration land before revealing the bets
 READY_SECONDS = 3       # the countdown before the naming: 3, 2, 1, then GO and the clock starts
+SAMPLE_ANSWERS = 3      # the lobby's pictures: anime named for the sample category, before one that doesn't fit...
+SAMPLE_MISSES = 20      # ...picked from this many of the best-known anime that don't
+SAMPLE_TRIES = 12       # categories tried for the sample (most fit enough well-known anime at once)
 
 
 @dataclass(frozen=True)
@@ -114,6 +120,7 @@ class Game(PartyGame):
         self.results = {}
         self.scored = False
         self.cut_short = False          # the host ended the game mid-naming: the final page shows how it stood
+        self.samples = None             # the lobby's sample categories and anime (see rules_samples)
 
     def _round_limit(self):
         return self.settings.rounds
@@ -389,8 +396,42 @@ class Game(PartyGame):
             "points": {name[key]: points for key, points in self.results.items() if key in name},
         }
 
-    def anime_view(self, anime):
-        return {"id": anime.id, "title": self.category.answer_title(anime), "cover": anime.cover}
+    def anime_view(self, anime, category=None):
+        category = category or self.category
+        return {"id": anime.id, "title": category.answer_title(anime), "cover": anime.cover}
+
+    def rules_samples(self):
+        """For the lobby's pictures, picked once: three categories as a namer is offered them, the one picked (an
+        easy one if it can be) with a few of the best-known anime that fit it, and a well-known one that doesn't."""
+        if self.samples is None:
+            rng = random.Random()
+            categories = list(self.pool.categories)
+            rng.shuffle(categories)
+            categories.sort(key=lambda category: not category.easy)
+            entries = sorted(self.pool.index.entries.values(), key=lambda entry: -entry.members)
+            self.samples = {}
+            for category in categories[:SAMPLE_TRIES]:
+                fitting = self.pool.examples(category)
+                if len(fitting) < 2:
+                    continue
+                named = rng.sample(fitting, min(SAMPLE_ANSWERS, len(fitting)))
+                franchises = {anime.franchise for anime in named}
+                misses = list(islice((entry.anime for entry in entries
+                                      if entry.members >= WELL_KNOWN and entry.anime.franchise not in franchises
+                                      and self.pool.fits(category, entry.anime) is False), SAMPLE_MISSES))
+                if not misses:
+                    continue
+                offers = [category]
+                for other in sorted(categories, key=lambda other: other.easy):      # the rest aren't easy ones
+                    if len(offers) < OFFERS and other.kind not in {offer.kind for offer in offers}:
+                        offers.append(other)
+                offers += [other for other in categories if other not in offers][:OFFERS - len(offers)]
+                rng.shuffle(offers)
+                self.samples = {"offers": [offer.text for offer in offers], "picked": offers.index(category),
+                                "answers": [self.anime_view(anime, category) for anime in named],
+                                "mistake": self.anime_view(rng.choice(misses), category)}
+                break
+        return self.samples
 
     def player_view(self, now, key, host=False):
         return self.view(now, key, host=host)
@@ -449,6 +490,7 @@ class Game(PartyGame):
             "seats": [{"name": self.seats[player].name} for player in self.rotation
                       if player in active and phase == "lobby"],
             "standings": self._standings_view(key, Counter(self.results) if phase in ("result", "recap") else None),
+            "rules_samples": self.rules_samples() if key is None and phase == "lobby" else None,
         }
         if key is None:         # the board shows what the namer types; the player pages don't need it
             view["typing"] = self.typing if phase in ("ready", "run") else None

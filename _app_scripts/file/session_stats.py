@@ -33,7 +33,8 @@ PARTY_GAMES = {"storyteller": "Storyteller", "timeline": "Timeline", "imposter":
                "whod_win": "Who'd Win?", "safe_bet": "Safe Bet", "plot_points": "Plot Points",
                "vibe_check": "Vibe Check", "bidding_war": "Bidding War", "witness": "Witness",
                "casting": "Casting", "cash_out": "Cash Out", "getting_warmer": "Getting Warmer",
-               "ranking": "Ranking", "not_this_year": "Not This Year"}
+               "ranking": "Ranking", "not_this_year": "Not This Year", "bingo": "Bingo",
+               "abridged": "Abridged", "overlap": "Overlap"}
 
 
 # ---------------------------------------------------------------------------
@@ -646,6 +647,64 @@ def generate_text_from_session_data(data=None):
         elif entry_type == "not_this_year_end":
             standings = ", ".join(f"{row.get('name')} {row.get('score')}" for row in entry.get("standings", []))
             session_string = f"{session_string} [NOT THIS YEAR END] {standings or 'no players'}"
+        elif entry_type == "bingo_start":
+            players = entry.get("players", [])
+            session_string = f"{session_string} [BINGO START] {len(players)} players: {', '.join(players)}"
+        elif entry_type == "bingo_turn":
+            picks = "; ".join(
+                f"{row.get('name')} {row.get('outcome')}" + (f" on {row.get('square')}" if row.get("square") else "")
+                + (f" (open fits: {', '.join(row.get('open_fits', []))})" if row.get("outcome") in ("skipped", "wrong")
+                   and row.get("open_fits") else "")
+                for row in entry.get("players", []))
+            bingos = f" | Bingo: {', '.join(entry['bingos'])}" if entry.get("bingos") else ""
+            session_string = (
+                f"{session_string} [BINGO ROUND {entry.get('round')} CALL {entry.get('call')}] {entry.get('anime')} | "
+                f"Fits: {', '.join(entry.get('fits', [])) or 'none'} | {picks or 'no picks'}{bingos}"
+            )
+        elif entry_type == "bingo_round":
+            rows = "; ".join(
+                f"#{row.get('place')} {row.get('name')}: "
+                + (f"bingo on call {row.get('bingo_call')}" if row.get("bingo") else f"{row.get('filled')} squares")
+                + f" (+{row.get('points')})" for row in entry.get("players", []))
+            session_string = (f"{session_string} [BINGO ROUND {entry.get('round')} RESULTS] {entry.get('calls')} calls | "
+                              f"{rows or 'no players'} | Board: {', '.join(entry.get('board', []))}")
+        elif entry_type == "bingo_end":
+            standings = ", ".join(f"{row.get('name')} {row.get('score')}" for row in entry.get("standings", []))
+            session_string = f"{session_string} [BINGO END] {standings or 'no players'}"
+        elif entry_type == "abridged_start":
+            players = entry.get("players", [])
+            session_string = f"{session_string} [ABRIDGED START] {len(players)} players: {', '.join(players)}"
+        elif entry_type == "abridged_turn":
+            got = "; ".join(f"{row.get('anime')} ({', '.join([str(row.get('by'))] + list(row.get('also') or []))})"
+                            for row in entry.get("got", []))
+            points = ", ".join(f"{name} +{value}" for name, value in entry.get("points", {}).items())
+            session_string = (
+                f"{session_string} [ABRIDGED #{entry.get('turn')} {str(entry.get('stage', '')).upper()}] "
+                f"{entry.get('giver')} | Got: {got or 'none'} | Wrong guesses: {entry.get('wrong')} | "
+                f"Skips: {entry.get('skips')} | Points: {points or 'none'}"
+            )
+        elif entry_type == "abridged_end":
+            standings = ", ".join(f"{row.get('name')} {row.get('score')}" for row in entry.get("standings", []))
+            session_string = f"{session_string} [ABRIDGED END] {standings or 'no players'}"
+        elif entry_type == "overlap_start":
+            players = entry.get("players", [])
+            session_string = f"{session_string} [OVERLAP START] {len(players)} players: {', '.join(players)}"
+        elif entry_type == "overlap_turn":
+            anime = entry.get("anime") or {}
+            picks = "; ".join(f"{name} {area}" for name, area in entry.get("picks", {}).items())
+            session_string = (
+                f"{session_string} [OVERLAP SET {entry.get('set')} ANIME {entry.get('number')}] {anime.get('title')} "
+                f"({anime.get('year')}) | {entry.get('area')} | {picks or 'no picks'} | "
+                f"Right: {', '.join(entry.get('right', [])) or 'nobody'}"
+            )
+        elif entry_type == "overlap_set":
+            solves = "; ".join(f"{row.get('name')} {'solved it' if row.get('right') else str(row.get('rings_right')) + ' right'}"
+                               f" on anime {row.get('on')}" for row in entry.get("solves", []))
+            session_string = (f"{session_string} [OVERLAP SET {entry.get('set')} RULES] {' | '.join(entry.get('rules', []))} | "
+                              f"{entry.get('anime')} anime, ended: {entry.get('reason')} | Solves: {solves or 'none'}")
+        elif entry_type == "overlap_end":
+            standings = ", ".join(f"{row.get('name')} {row.get('score')}" for row in entry.get("standings", []))
+            session_string = f"{session_string} [OVERLAP END] {standings or 'no players'}"
         elif entry_type == "ranking_start":
             players = entry.get("players", [])
             session_string = f"{session_string} [RANKING START] {len(players)} players: {', '.join(players)}"

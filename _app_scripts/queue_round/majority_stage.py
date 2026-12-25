@@ -14,11 +14,13 @@ anime's info popup.
 from PIL import Image, ImageDraw
 
 from _app_scripts.playback import osd_text
+from _app_scripts.queue_round import party_lobby
 from _app_scripts.queue_round.majority_game import (
     BAN_ASK, BAN_BACK, BAN_CAUGHT, BAN_HOLD, BAN_RISE, BAN_SLAM, REVEAL_LEAD, REVEAL_SETTLE, REVEAL_STEP,
 )
 from _app_scripts.queue_round.party_stage import (
-    CARD_ASPECT, RECAP_DONE, WHITE, PartyStage, _drawable, _fit, _font, _grid, _smooth, _width,
+    CARD_ASPECT, IMAGE_ASPECT, RECAP_DONE, WHITE, PartyStage, _drawable, _fit, _font, _grid, _mid_ink, _panel_colors,
+    _smooth, _width,
 )
 
 
@@ -113,7 +115,83 @@ class Stage(PartyStage):
 
     def _cover_cards(self, view):
         cards = [group["anime"] for group in view.get("groups") or ()]
-        return cards + ([view["ban"]] if view.get("ban") else [])
+        samples = view.get("rules_samples") or {}
+        return cards + ([view["ban"]] if view.get("ban") else []) + list(samples.get("answers", ()))
+
+    # ── the lobby ─────────────────────────────────────────────────────────
+    def lobby_rules(self, view):
+        """How to play in three pictures: the prompt picked from three, an answer to it, and the groups."""
+        samples = view.get("rules_samples") or {}
+        if not samples:
+            return None
+        scoring, ban = view["scoring"], view.get("ban_setting")
+        rows = [("pts", scoring["majority"], "**Naming the anime most people picked** (ties all score)")]
+        groups = "The anime **most people picked** scores."
+        if ban:
+            rows.append(("pts", scoring["banner"], f"**The banner**, for each player who names their ban: up to "
+                                                   f"+{scoring['banner_most']}"))
+            groups += (f" With **{view.get('ban_minimum', 5)}+ players**, one is secretly **banned**: name it, "
+                       "score nothing.")
+        picking = ("The host picks a **prompt** each round, or writes one." if view.get("host_picks") else
+                   "Each round, a player picks a **prompt** from three, or writes one.")
+        return party_lobby.Rules(
+            goal="Name the anime **most people** will, for each prompt.",
+            steps=((picking, lambda canvas, box: party_lobby.choices(self, canvas, box, samples["offers"], ("",) * 3,
+                                                                     samples["picked"])),
+                   ("Everyone names **an anime** that fits: the one you think **most people** will.",
+                    lambda canvas, box: self._rules_answer(canvas, box, samples)),
+                   (groups, lambda canvas, box: self._rules_groups(canvas, box, samples, view))),
+            scoring=tuple(rows), ending=party_lobby.game_end(view))
+
+    def _rules_answer(self, canvas, box, samples):
+        """The prompt, and under it an anime named for it."""
+        x0, y0, x1, y1 = box
+        k = party_lobby.scale(self)
+        draw = ImageDraw.Draw(canvas)
+        ink = _panel_colors()[1]
+        split = y0 + round((y1 - y0) * .45)
+        px = round(32 * k)
+        lines = osd_text._ass_wrap_text(_drawable(samples["prompt"]), px, x1 - x0)
+        while px > 12 and (len(lines) * px * 1.25 > split - y0 or any(_width(_font(px), line) > x1 - x0
+                                                                      for line in lines)):
+            px -= 1
+            lines = osd_text._ass_wrap_text(_drawable(samples["prompt"]), px, x1 - x0)
+        line_h = round(px * 1.25)
+        top = y0 + (split - y0 - len(lines) * line_h) / 2
+        for index, line in enumerate(lines):
+            draw.text(((x0 + x1) / 2, top + (index + .5) * line_h), line, font=_font(px), fill=ink, anchor="mm")
+        answer = samples["answers"][0]
+        h = y1 - split - round(14 * k)
+        w = round(h * IMAGE_ASPECT)
+        label = _font(round(18 * k))
+        font, title = _fit(answer["title"], 30 * k, 12, x1 - x0 - w - round(20 * k))
+        width = w + round(16 * k) + max(_width(font, title), _width(label, "YOUR ANSWER"))
+        left = round((x0 + x1 - width) / 2)
+        top = y1 - h
+        self._card(canvas, left, top, w, h, card=answer)
+        draw = ImageDraw.Draw(canvas)
+        tx = left + w + round(16 * k)
+        draw.text((tx, top + h / 2 - font.size * .2), "YOUR ANSWER", font=label, fill=_mid_ink(), anchor="ls")
+        draw.text((tx, top + h / 2 + font.size * .15), title, font=font, fill=ink, anchor="lt")
+
+    def _rules_groups(self, canvas, box, samples, view):
+        """The answers in groups, each card with who named it: three players, the biggest group, framed in gold;
+        two more; and one more, or with bans on, one who named the banned anime."""
+        x0, y0, x1, y1 = box
+        names = party_lobby.SAMPLE_NAMES
+        ban = view.get("ban_setting")
+        # The banner (Jun) sits the answers out.
+        players = [[names[0], names[2], names[3]], [names[4]], [names[5]]] if ban else \
+            [list(names[:3]), [names[3], names[4]], [names[5]]]
+        groups = [{"anime": anime, "players": group, "winner": index == 0, "banned": bool(ban) and index == 2}
+                  for index, (anime, group) in enumerate(zip(samples["answers"], players))]
+        scoring = view["scoring"]
+        shown = {"phase": "result", "scoring": scoring, "banner": names[1] if ban else None,
+                 "awards": [{"name": name, "points": scoring["majority"]} for name in players[0]]}
+        room = round((y1 - y0) * .16) if ban else 0     # the banner's chip goes over the banned anime
+        slots = self._grid_layout((x0, y0 + room, x1, y1), groups, 3, tallest=1.0)
+        for group, slot in zip(groups, slots):
+            self._draw_group(canvas, shown, group, slot, stamp=1.0 if group["banned"] else 0.0, caught=True)
 
     def _reserved_bottom(self, view, h):
         # Kept the whole round, so the board never moves under the strip or the info popup.

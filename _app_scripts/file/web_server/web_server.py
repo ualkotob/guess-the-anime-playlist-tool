@@ -110,7 +110,8 @@ _party_connections = {}
 _party_actions = queue.Queue(maxsize=512)
 _party_game = None
 _party_search = None    # a game's own anime search (Safe Bet's namer): (seat key, query) -> result views
-_party_images = {}      # token -> JPEG bytes a party game made (Fake Title's censored covers), at /party_image/<token>
+_party_card_info = None     # a game's card details for one player, on request (Abridged's synopses): (seat key, id) -> dict
+_party_images = {}      # token -> JPEG or WebP bytes a party game made (Fake Title's censored covers, the rules' pictures), at /party_image/<token>
 _party_ink_watchers: set = set()    # sids showing Fan Art's drawing on the player page (it's on the TV)
 _player_meta: dict = {}         # sid → name, IP and join information
 _player_join_order = itertools.count()
@@ -1795,7 +1796,7 @@ def next_party_action():
 
 
 def set_party_game(game_id):
-    global _party_game, _party_search, _party_public_metadata, _info_public
+    global _party_game, _party_search, _party_card_info, _party_public_metadata, _info_public
     with _metadata_lock:
         had_public_info = bool(_party_public_metadata) or _info_public
         _party_game = game_id
@@ -1804,6 +1805,7 @@ def set_party_game(game_id):
         if had_public_info and FLASK_AVAILABLE and _socketio:
             _socketio.emit('info_public_update', {'show': False})
     _party_search = None
+    _party_card_info = None
     _party_images.clear()
     _party_ink_watchers.clear()
 
@@ -1813,6 +1815,14 @@ def set_party_search(search):
     thread, instead of the usual search; None for the usual one. A new game clears it."""
     global _party_search
     _party_search = search
+
+
+def set_party_card_info(lookup):
+    """Answer this game's requests for a card's details with lookup(seat key, card id) -> dict or None, called on the
+    server's thread: long text (a synopsis) one player needs, kept out of the views that go to every page. A new game
+    clears it."""
+    global _party_card_info
+    _party_card_info = lookup
 
 
 def set_party_image(token, data):
@@ -1910,6 +1920,7 @@ def _build_app(*, same_origin=False, using_ngrok=False):
     @lru_cache(maxsize=1)
     def index_html():
         from _app_scripts.file.web_server.party_html import HTML as party_html
+        from _app_scripts.file.web_server.sketch_html import SCRIPT as sketch_script
         from _app_scripts.file.web_server.storyteller_html import HTML as storyteller_html
         from _app_scripts.file.web_server.timeline_html import HTML as timeline_html
         from _app_scripts.file.web_server.imposter_html import HTML as imposter_html
@@ -1930,11 +1941,15 @@ def _build_app(*, same_origin=False, using_ngrok=False):
         from _app_scripts.file.web_server.getting_warmer_html import HTML as getting_warmer_html
         from _app_scripts.file.web_server.ranking_html import HTML as ranking_html
         from _app_scripts.file.web_server.not_this_year_html import HTML as not_this_year_html
-        # The shared party-game code first: each game's panel registers with it.
-        panels = (party_html + storyteller_html + timeline_html + imposter_html + crossover_html + higher_lower_html
+        from _app_scripts.file.web_server.bingo_html import HTML as bingo_html
+        from _app_scripts.file.web_server.abridged_html import HTML as abridged_html
+        from _app_scripts.file.web_server.overlap_html import HTML as overlap_html
+        # The shared party-game code first: each game's panel registers with it (and the drawing games make pads).
+        panels = (party_html + sketch_script + storyteller_html + timeline_html + imposter_html + crossover_html + higher_lower_html
                   + majority_html + fake_title_html + fan_art_html + hot_takes_html + whod_win_html + safe_bet_html
                   + plot_points_html + vibe_check_html + bidding_war_html + witness_html + casting_html
-                  + cash_out_html + getting_warmer_html + ranking_html + not_this_year_html)
+                  + cash_out_html + getting_warmer_html + ranking_html + not_this_year_html + bingo_html
+                  + abridged_html + overlap_html)
         return render_template_string(_HTML.replace('</body>', panels + '</body>', 1))
 
     @_app.route('/')
@@ -2025,7 +2040,8 @@ def _build_app(*, same_origin=False, using_ngrok=False):
         data = _party_images.get(token)
         if data is None:
             return Response('Not Found', status=404)
-        response = Response(data, content_type='image/jpeg')
+        webp = data[:4] == b'RIFF' and data[8:12] == b'WEBP'
+        response = Response(data, content_type='image/webp' if webp else 'image/jpeg')
         response.cache_control.max_age = 3600       # a token names one image for good
         return response
 
@@ -2139,18 +2155,28 @@ def _build_app(*, same_origin=False, using_ngrok=False):
                 or request.sid not in _party_connections):
             return False
         # Only these fields go through, so a player can't pass for one of the host's sit-out requests.
-        # phase is required; the remaining fields depend on the game, including the chosen question in Witness
-        # and the deal a choice was made on (a re-roll swaps the choices).
-        texts = (('phase', 12), ('card', 64), ('clue', 160), ('choice', 12), ('question', 64), ('action_id', 32))
+        # phase is required; the remaining fields depend on the game, including Witness's question, Bingo's cell,
+        # Getting Warmer's tag sentence, and the deal a choice was made on (a re-roll swaps the choices).
+        # tests/test_web_local_server.py checks every field a game's page sends is let through here.
+        texts = (('phase', 12), ('card', 64), ('clue', 160), ('choice', 12), ('question', 64), ('tag', 64),
+                 ('action_id', 32))
         if not isinstance(data.get('phase'), str) or any(
                 field in data and (not isinstance(data[field], str) or len(data[field]) > limit)
                 for field, limit in texts):
             return False
         if any(field in data and (type(data[field]) is not int or not 0 <= data[field] <= 100000)
-               for field in ('turn', 'gap', 'stars', 'seat', 'role_revision', 'deal')):
+               for field in ('turn', 'gap', 'stars', 'seat', 'role_revision', 'deal', 'cell')):
             return False
-        data = {field: data[field] for field in ('game', 'turn', 'phase', 'card', 'clue', 'choice', 'question', 'gap', 'stars',
-                                                 'seat', 'action_id', 'role_revision', 'deal') if field in data}
+        if 'area' in data and (type(data['area']) is not int or not 0 <= data['area'] <= 7):
+            return False
+        solve = data.get('solve')
+        if solve is not None and (not isinstance(solve, list) or not 2 <= len(solve) <= 3
+                                  or any(not isinstance(rule, str) or not 0 < len(rule) <= 160 for rule in solve)):
+            return False
+        data = {field: data[field] for field in ('game', 'turn', 'phase', 'card', 'clue', 'choice', 'question', 'tag', 'gap',
+                                                 'stars', 'seat', 'action_id', 'role_revision', 'deal', 'cell', 'area',
+                                                 'solve')
+                if field in data}
         try:
             _party_actions.put_nowait((request.sid, data, time.monotonic()))
         except queue.Full:
@@ -2214,6 +2240,26 @@ def _build_app(*, same_origin=False, using_ngrok=False):
             log_exception('Party anime search failed')
             results = []
         emit('party_search_results', {'id': search_id, 'q': query, 'results': results})
+
+    @_socketio.on('party_card_info')
+    def handle_party_card_info(data):
+        """A player asks for a card's details (Abridged: a synopsis in their hand, or their clue card): answered to
+        them alone, if the game lets them see it."""
+        from flask import request
+        if (not isinstance(data, dict) or not _party_game or data.get('game') != _party_game
+                or request.sid not in _party_connections):
+            return
+        card_id = data.get('id')
+        lookup = _party_card_info
+        if not isinstance(card_id, str) or len(card_id) > 64 or lookup is None:
+            return
+        try:
+            card = lookup(_party_connections.get(request.sid), card_id)
+        except Exception:
+            from core.app_logging import log_exception
+            log_exception('Party card details failed')
+            card = None
+        emit('party_card_info', {'game': _party_game, 'id': card_id, 'card': card})
 
     @_socketio.on('party_sit_out')
     def handle_party_sit_out(data):
@@ -2323,6 +2369,34 @@ def _build_app(*, same_origin=False, using_ngrok=False):
             return False
         try:
             _party_actions.put_nowait((request.sid, {'kind': 'settings', 'values': values}, time.monotonic()))
+        except queue.Full:
+            return False
+        return True
+
+    @_socketio.on('party_teams')
+    def handle_party_teams(data):
+        """The host's Teams box: the Teams switch, how many teams, random teams, or a player moved to a team (the
+        session checks the rest)."""
+        from flask import request
+        if not _host_party_request(data) or data.get('op') not in ('switch', 'count', 'random', 'move'):
+            return False
+        action = {'kind': 'teams', 'game': data['game'], 'op': data['op']}
+        if data['op'] == 'switch':
+            if type(data.get('on')) is not bool:
+                return False
+            action['on'] = data['on']
+        elif data['op'] == 'count':
+            if type(data.get('count')) is not int or not 0 <= data['count'] <= 99:
+                return False
+            action['count'] = data['count']
+        elif data['op'] == 'move':
+            team = data.get('team')
+            if type(data.get('seat')) is not int or not 0 <= data['seat'] <= 100000 or not isinstance(team, str) \
+                    or len(team) > 64:
+                return False
+            action['seat'], action['team'] = data['seat'], team
+        try:
+            _party_actions.put_nowait((request.sid, action, time.monotonic()))
         except queue.Full:
             return False
         return True

@@ -9,6 +9,8 @@ the session log, reveal clips and background music.
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, fields
+import hashlib
+import json
 import random
 import re
 from threading import Thread
@@ -24,6 +26,7 @@ from _app_scripts.file import scoreboard_control
 from _app_scripts.file.banners import open_banner
 from _app_scripts.file.web_server import web_server
 from _app_scripts.playback import media_player
+from _app_scripts.queue_round import party_lobby, party_teams
 from _app_scripts.queue_round.party_game import EXTEND_SECONDS, RECAP_SECONDS
 
 
@@ -193,7 +196,7 @@ class PartyMode:
     def __init__(self, *, key, title, settings, version, old_defaults, labels, limits, build_deck, minimum,
                  requirement, make_game, session, coming_up, banner, deck_args=lambda: (), lobby_settings=(),
                  next_game=(), count=len, count_noun="cards", retired=False,
-                 end_settings=("rounds", "target", "tiebreak")):
+                 end_settings=("rounds", "target", "tiebreak"), choices=None):
         self.key = key                  # the player page shows the panel for this mode
         self.title = title
         self.retired = retired
@@ -202,6 +205,7 @@ class PartyMode:
         self.old_defaults = old_defaults    # {setting: {saved version: old default}}
         self.labels = labels            # {setting: label in the settings window}
         self.limits = limits            # {setting: (lowest, highest)}
+        self.choices = choices or {}    # {setting: a name for each value from 0}: a dropdown instead of a number
         self.lobby_settings = lobby_settings    # settings the host can change in the lobby, on the player page
         self.end_settings = end_settings       # highlight the game's end conditions for hosts
         self.next_game = next_game      # settings a game under way can't take up (its deck was built from them)
@@ -381,7 +385,7 @@ class PartyMode:
         window.resizable(False, False)
         frame = tk.Frame(window, bg=background)
         frame.grid(sticky="nsew", padx=18, pady=18)
-        inputs, switches = {}, {}
+        inputs, switches, picks = {}, {}, {}
         for row, field in enumerate(fields(self.settings_type)):
             key = field.name
             label = self.labels[key]
@@ -391,6 +395,16 @@ class PartyMode:
                 tk.Checkbutton(frame, variable=variable, bg=background, activebackground=background,
                                selectcolor="#252525", fg="white").grid(row=row, column=1, sticky="e", padx=(12, 0))
                 switches[key] = variable
+                continue
+            if key in self.choices:     # a list of named values: a dropdown
+                names = self.choices[key]
+                variable = tk.StringVar(value=names[getattr(self.settings, key)])
+                menu = tk.OptionMenu(frame, variable, *names)
+                menu.configure(bg="#252525", fg="white", activebackground="#444", activeforeground="white",
+                               highlightthickness=0, width=8)
+                menu["menu"].configure(bg="#252525", fg="white", activebackground="#444", activeforeground="white")
+                menu.grid(row=row, column=1, sticky="e", padx=(12, 0))
+                picks[key] = variable
                 continue
             variable = tk.StringVar(value=getattr(self.settings, key))
             low, high = self.limits[key]
@@ -405,6 +419,7 @@ class PartyMode:
                 bad = next((key for key, value in values.items()
                             if not self.limits[key][0] <= value <= self.limits[key][1]), None)
                 values.update({key: bool(variable.get()) for key, variable in switches.items()})
+                values.update({key: self.choices[key].index(variable.get()) for key, variable in picks.items()})
             except (ValueError, tk.TclError):
                 bad = next(iter(inputs))
             if bad is not None:
@@ -416,7 +431,7 @@ class PartyMode:
             window.destroy()
 
         buttons = tk.Frame(frame, bg=background)
-        buttons.grid(row=len(inputs) + len(switches), columnspan=2, sticky="e", pady=(12, 0))
+        buttons.grid(row=len(inputs) + len(switches) + len(picks), columnspan=2, sticky="e", pady=(12, 0))
         tk.Button(buttons, text="Cancel", command=window.destroy, bg="#444", fg="white").pack(side="left", padx=(0, 8))
         tk.Button(buttons, text="Apply", command=save_settings, bg="#444", fg="white").pack(side="left")
         windowing.bind_form_submit(frame, save_settings)
@@ -561,6 +576,7 @@ class PartySession:
     HISTORY = None              # the game's name in the playlist's history (party_history), if it keeps one
     FINAL_SECONDS = FINAL_SECONDS   # the final standings' time on screen under autoplay
     handoff = False             # a different party game is queued: it starts once this one is over, autoplay or not
+    team_source, had_teams, team_switch = None, None, False     # the teams (set in __init__ too)
     clip_seam = False           # the theme is fading out over the end of its file...
     clip_next = None            # ...while the next of the card's themes is found (a future)
     clip_from_start = False     # the theme loading follows on from another: it plays from its start
@@ -568,6 +584,9 @@ class PartySession:
     clip_source = None
     clip_played = ()            # the card's themes played since its cue, in order
     ended_for_queue = False     # this game ends after its round only because of that
+    rules_doc = None            # the lobby's how to play for the player page (party_lobby.page_rules, keyed)...
+    rules_pictures = None       # ...its pictures: (what they were drawn from, their address)
+    rules_sent = {}             # sid -> the rules key its page has (set in __init__ too)
 
     def __init__(self, mode, game, next_index):
         self.mode = mode
@@ -576,6 +595,7 @@ class PartySession:
         self.stage = self.STAGE(state.widgets.player)
         self.published = -1
         self.sent_to = {}
+        self.rules_sent = {}
         self.finish_time = None
         self.resuming = False
         self.bgm_active = False
@@ -609,6 +629,9 @@ class PartySession:
         self.clip_fade_at = 0
         self.clip_fade_from = 0.0
         self.saved_keys = 0         # how much of the game's used_keys is in the playlist's history
+        self.team_source = None     # where the teams come from: "scoreboard", "game" (set by the host here) or None
+        self.had_teams = None       # whether there were teams when last looked, in the lobby...
+        self.team_switch = False    # ...the Teams switch follows that, unless the host flips it
         web_server.set_party_game(game.id)
         if state.controls.autoplay_fullscreen:
             state.widgets.player.set_fullscreen(True)
@@ -1015,6 +1038,8 @@ class PartySession:
         # Colours resolve here, so players without a saved one get the same derived colours as on the TV.
         game, mode = self.game, self.mode
         view = {**game.player_view(now, key, host), "mode": mode.key, "colors": self.web_colors}
+        if self.rules_doc is not None:      # the page asks for nothing: the doc comes with its next view
+            view["rules_key"] = self.rules_doc["key"]
         if host:
             view["host"] = True
             view["seat_list"] = game.seat_list()      # the host can sit players out or deal them back in
@@ -1026,7 +1051,50 @@ class PartySession:
             view["end_after_noun"] = getattr(game, "END_AFTER_NOUN", "round")
             if game.phase == "lobby":               # ...and set how the game ends before starting it
                 view["settings_form"] = [self._setting_field(name) for name in mode.lobby_settings]
+                view["team_editor"] = self._team_editor()
         return view
+
+    def _send_views(self, now, connections, changed):
+        """Each page's view when the game (or a colour) changed, when it's new or has become the host's, or when the
+        lobby's how to play has changed: that comes once with a view, as every later view names it."""
+        rules = self.rules_doc
+        sent_to = {sid: (key, web_server.is_host(sid)) for sid, (key, _) in connections.items()}
+        for sid, (key, host) in sent_to.items():
+            new_rules = rules is not None and self.rules_sent.get(sid) != rules["key"]
+            if changed or new_rules or self.sent_to.get(sid) != (key, host):
+                view = self._player_view(now, key, host)
+                if new_rules:
+                    view["rules"] = rules
+                    self.rules_sent[sid] = rules["key"]
+                web_server.push_party(view, sid=sid)
+        self.sent_to = sent_to
+        self.rules_sent = {sid: key for sid, key in self.rules_sent.items() if sid in sent_to}
+
+    def _update_rules(self, public):
+        """The lobby's how to play for the player page, from the screen's (the stage's lobby_rules): its goal,
+        captions and scoring as text, and the steps' pictures in the page's colours once their covers are in. A
+        picture shows only the game's samples, and any setting in it is in its caption too, so new samples or
+        captions draw them again. Made in the lobby, and kept for the Rules button after."""
+        if self.game.phase != "lobby":
+            return
+        rules = self.stage.lobby_rules(public)
+        if rules is None:
+            return
+        doc = party_lobby.page_rules(public, rules)
+        source = (tuple(doc["steps"]), json.dumps(public.get("rules_samples"), sort_keys=True, default=str))
+        loaded = self.stage.covers_loaded(public)
+        drawn, address = self.rules_pictures or ((None, None, -1), None)
+        current = drawn[:2] == source
+        if loaded is not None and (not current or loaded > drawn[2]):     # (a cover that failed, in at last)
+            data = party_lobby.page_pictures(self.stage, rules)
+            address = f"/party_image/rules-{hashlib.sha1(data).hexdigest()[:16]}"
+            web_server.set_party_image(address.rsplit("/", 1)[1], data)
+            self.rules_pictures = ((*source, loaded), address)
+            current = True
+        doc["image"] = address if current else None
+        doc["key"] = hashlib.sha1(json.dumps(doc, sort_keys=True).encode()).hexdigest()[:12]
+        if self.rules_doc is None or self.rules_doc["key"] != doc["key"]:
+            self.rules_doc = doc
 
     # ── the host's settings ───────────────────────────────────────────────
     def _applies_now(self, name):
@@ -1039,6 +1107,8 @@ class PartySession:
         value = getattr(self.game.settings if now else mode.settings, name)
         field = {"key": name, "label": mode.labels[name], "value": value, "min": mode.limits[name][0],
                  "max": mode.limits[name][1], "type": "bool" if isinstance(value, bool) else "int"}
+        if name in mode.choices:        # a dropdown of named values
+            field.update(type="choice", choices=list(mode.choices[name]))
         if not now:
             field["next_game"] = True
         if name in mode.end_settings:
@@ -1083,6 +1153,61 @@ class PartySession:
         if key is not None:
             game.sit_out(key, data["out"], now)
 
+    # ── teams ─────────────────────────────────────────────────────────────
+    def _seat_names(self):
+        game = self.game
+        return [game.seats[key].name for key in game.rotation if key in game.seats]
+
+    def _sync_teams(self, now):
+        """The game follows the teams (party_teams): the scoreboard's, or the host's here. In the lobby, the Teams switch
+        of a game with team rules turns on when teams appear and off when they go; the host can turn it off."""
+        game = self.game
+        teams, order, source = party_teams.sync(list(dict.fromkeys(self._seat_names())), now)
+        by_key = {key: teams[seat.name] for key, seat in game.seats.items() if seat.name in teams}
+        has = bool(by_key)
+        lobby = game.phase == "lobby"
+        if lobby and has != self.had_teams:
+            self.had_teams = has
+            self.team_switch = has
+        if source != self.team_source:
+            self.team_source = source
+            game._touch()           # the host's Teams box says where they come from
+        game.set_teams(by_key, order, self.team_switch if lobby else None)
+
+    def _teams_action(self, data, now):
+        """The host's Teams box: the switch, how many teams, random teams, or a player moved to a team."""
+        game, names = self.game, self._seat_names()
+        op = data.get("op")
+        if op == "switch":
+            if not game.TEAM_RULES or game.phase != "lobby":
+                return
+            self.team_switch = bool(data.get("on"))
+            if self.team_switch and not game.teams:
+                party_teams.randomize(list(dict.fromkeys(names)), 2, now)     # teams to start from
+                self.had_teams = True
+        elif op == "count":
+            party_teams.set_count(list(dict.fromkeys(names)), data.get("count", 0), now)
+        elif op == "random":
+            party_teams.randomize(list(dict.fromkeys(names)), None, now)
+        elif op == "move":
+            seat, team = data.get("seat"), data.get("team", "")
+            if not (type(seat) is int and 0 <= seat < len(game.rotation)) or (team and team not in game.team_order):
+                return
+            party_teams.move(game.seats[game.rotation[seat]].name, team, now)
+        self._sync_teams(now)
+
+    def _team_editor(self):
+        """The host's Teams box in the lobby."""
+        game = self.game
+        seats = [(index, key) for index, key in enumerate(game.rotation) if key in game.seats]
+        teams = [{"name": team, "players": [{"seat": index, "name": game.seats[key].name}
+                                            for index, key in seats if game.teams.get(key) == team]}
+                 for team in game.team_order]
+        return {"source": self.team_source, "scoreboard": party_teams.scoreboard_running(), "teams": teams,
+                "unassigned": [{"seat": index, "name": game.seats[key].name} for index, key in seats
+                               if key not in game.teams],
+                "switch": game.TEAM_RULES, "on": game.team_play, "most": party_teams.MOST_TEAMS}
+
     def pump(self):
         if self.mode._session is not self:
             return
@@ -1090,6 +1215,7 @@ class PartySession:
         game = self.game
         connections = web_server.party_connections()
         game.synchronize_players(dict(connections.values()), now)
+        self._sync_teams(now)
         self._before_actions(connections, now)
         for _ in range(100):
             action = web_server.next_party_action()
@@ -1105,6 +1231,9 @@ class PartySession:
             elif data.get("kind") == "settings":
                 self._change_settings(data["values"], arrived)
                 web_server.push_party_settings(self._settings_form(), sid)     # what took, for the open dialog
+            elif data.get("kind") == "teams":
+                if data["game"] == game.id and web_server.is_host(sid):
+                    self._teams_action(data, arrived)
             elif data.get("kind") == "settings_form":
                 if data["game"] == game.id:
                     web_server.push_party_settings(self._settings_form(), sid)
@@ -1156,11 +1285,11 @@ class PartySession:
                 public["remaining"] = max(0.0, self.FINAL_SECONDS - (now - self.finish_time))
                 public["timer_duration"] = self.FINAL_SECONDS
             public["up_next"] = next((mode.title for mode in PartyMode.registry if mode.queued()), None)
-        sent_to = {sid: (key, web_server.is_host(sid)) for sid, (key, _) in connections.items()}
-        for sid, (key, host) in sent_to.items():
-            if changed or colors_changed or self.sent_to.get(sid) != (key, host):
-                web_server.push_party(self._player_view(now, key, host), sid=sid)
-        self.sent_to = sent_to
+        try:
+            self._update_rules(public)
+        except Exception:
+            log_exception(f"{self.mode.title} page rules failed")
+        self._send_views(now, connections, changed or colors_changed)
         self.published = game.revision
         try:
             self._audio(now, public)

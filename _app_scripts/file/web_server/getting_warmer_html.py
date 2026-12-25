@@ -626,20 +626,24 @@ HTML = r"""
 
   function renderRules() {
     const rules = $('.gw-rules');
-    if (!changed(rules, view.scoring, view.reroll, view.fresh_seconds, view.hints)) return;
+    if (!changed(rules, view.scoring, view.reroll, view.fresh_seconds, view.hints, view.team_play)) return;
     const item = (...parts) => make('li', {}, ...parts);
     const scoring = view.scoring, band = scoring.band;
     rules.replaceChildren(
       item('Each round, one player is the ', bold('Clue Giver'), '. They secretly choose one of three anime: easy, medium or hard. Everyone sees which.'),
       ...(view.reroll ? [item('Once a round, the Clue Giver can ', bold('re-roll'), ' for three new anime. The old ones don’t come back.')] : []),
-      item('Everyone else ', bold('guesses as often as they like'), ': search for an anime and tap it. Any season or spin-off of the right show counts.'),
+      view.team_play ? item(bold('Their team guesses'), ' as often as they like: search for an anime and tap it. The other teams watch. Any season or spin-off of the right show counts.')
+        : item('Everyone else ', bold('guesses as often as they like'), ': search for an anime and tap it. Any season or spin-off of the right show counts.'),
       item('Clues are short sentences: what the anime ', bold('is or has'), ' (“It’s set in the past.”), or how it ',
            bold('compares with a guess'), ' (“It reminds me of K-On!”). The first one comes before guessing opens.'),
       item('The Clue Giver picks from a few sentences, new ones after each clue. From ', bold('half time'),
            ', rarer and more telling ones can come up. After ' + view.fresh_seconds + ' seconds without a clue (or at half time), they can ask for new ones.'),
       ...(view.hints ? [item('With ', bold('30 seconds left'), ' the title shows as blanks, and its first letter with 10 left.')] : []),
       item('The music and info during guessing belong to the ', bold('reference anime'), ' in the latest comparison.'),
-      item('The ', bold('first right guess'), ' ends the round, and the next player gives the clues.'));
+      ...(view.team_play ? [item('The ', bold('first right guess'), ' ends the round. Clue Givers go ', bold('team by team'),
+           ', and every team gets the same number of turns.'),
+        item('A team of one has nobody to guess for them, so ', bold('every team'), ' can guess their clues.')]
+        : [item('The ', bold('first right guess'), ' ends the round, and the next player gives the clues.')]));
     $('.gw-scoring').replaceChildren(
       item(bold('Right guess:'), ' +' + pointsText(scoring.solver) + ' in the first ' + band + ' seconds, then 1 less every ' + band
            + ' seconds. The guesser and the Clue Giver both score it.'),
@@ -662,11 +666,26 @@ HTML = r"""
         : giver + ' is preparing the first clue.';
       case 'guess':
         if (view.can_clue) return 'Give as many clues as you can: say what it is or has, or compare it with a guess.';
+        if (view.role === 'watcher') return 'Watch the screen.';
         return 'Use the clues to guess the secret anime. The quicker, the more it’s worth.';
       case 'result': return view.status || '';
       case 'recap': return 'Round ' + view.round;
       default: return '';
     }
+  }
+
+  // Teams: whose turn it is, under the header.
+  function renderTeamTurn() {
+    const giver = chip(view.giver || 'The Clue Giver');
+    Party.teamTurn(answerBox, ['pick', 'prepare', 'guess'].includes(view.phase), view.role === 'giver' ? {
+      you: [bold('You’re giving clues to '), Party.teamTag(view.turn_team), view.open_turn
+        ? ': you’re a team of one, so every team can guess.' : '.']
+    } : {
+      open: [giver, ' is a team of one, so ', bold('every team'), ' can guess.'],
+      mine: [Party.teamTag(view.turn_team), ' ', bold('Your team’s turn. '), giver, ' is giving the clues.'],
+      theirs: [Party.teamTag(view.turn_team), ' ', giver, ' gives clues to their team. ', bold('Watch the screen'),
+        ': you guess when your team gives clues.']
+    });
   }
 
   function render(snapshot) {
@@ -682,10 +701,11 @@ HTML = r"""
     renderRules();
     const titles = { lobby: 'Get ready', waiting: 'Next round', pick: view.can_pick ? 'Choose a secret anime' : 'Choosing an anime',
       prepare: view.can_clue ? 'Prepare the first clue' : 'First clue coming up',
-      guess: view.can_clue ? 'Give the clues' : 'Guess the anime', result: 'The answer', recap: 'Round scores',
+      guess: view.can_clue ? 'Give the clues' : view.role === 'watcher' ? view.turn_team + ' is guessing' : 'Guess the anime', result: 'The answer', recap: 'Round scores',
       finished: 'Final standings' };
     setText($('.pp-title'), titles[view.phase] || 'Getting Warmer');
     setText($('.pp-info'), infoText());
+    renderTeamTurn();
     renderAnswer();
     renderOffers();
     renderSecret();

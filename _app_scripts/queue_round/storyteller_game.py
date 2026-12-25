@@ -2,6 +2,7 @@
 
 from collections import Counter
 from dataclasses import dataclass, field
+import random
 
 from _app_scripts.queue_round.party_game import (  # noqa: F401  (re-exported for the board and tests)
     ALL_IN_SECONDS, RECAP_SECONDS, START_SECONDS, TOKEN_MOVE_STEP, TOKEN_MOVE_TIME, TOKEN_WAIT, PartyGame,
@@ -11,6 +12,11 @@ from _app_scripts.queue_round.party_game import (  # noqa: F401  (re-exported fo
 
 TITLE = "Storyteller"
 HAND_SIZE = 6
+SAMPLES = 6             # anime in the lobby's pictures: a hand of four, and two more on the board
+SAMPLE_PICK = 1         # ...the storyteller's pick among them, whose tag is the pictures' clue
+SAMPLE_CLUE = "Found family"    # the clue when no anime has a tag that makes one
+CLUE_LONGEST = 22       # characters: a longer tag doesn't fit the picture's clue
+DULL_WORDS = {"cast", "cgi", "primarily", "protagonist", "protagonists"}    # tags about the cast make dull clues
 MIN_PLAYERS = 3
 TOKEN_LINGER = 3        # the board with every vote on it, before the first owner is revealed
 REVEAL_BETWEEN = 2.5    # back on the full row between revealed cards
@@ -44,6 +50,17 @@ class Card:
     era: int
     tracks: tuple[str, ...] = ()
     metadata_entry: str | None = None
+    tags: tuple[str, ...] = ()      # its strong AniList tags, best first: the lobby's sample clue comes from them
+
+
+def sample_clue(card):
+    """A clue the card's tags make for the lobby's pictures, or None: a tag of more than one word, since people
+    often think a clue must be one word, in sentence case ("Time travel")."""
+    for tag in card.tags:
+        words = tag.split()
+        if len(words) > 1 and len(tag) <= CLUE_LONGEST and not DULL_WORDS & {word.casefold() for word in words}:
+            return " ".join([words[0], *(word if word.isupper() else word.lower() for word in words[1:])])
+    return None
 
 
 @dataclass
@@ -82,6 +99,7 @@ class Game(PartyGame):
         self.reveals = []
         self.reveal_index = -1
         self.reveal_stage = None
+        self.samples = None         # the lobby's sample anime (see rules_samples)
 
     @property
     def capacity(self):
@@ -356,6 +374,23 @@ class Game(PartyGame):
         card = self.cards[card_id]
         return {"id": card.id, "title": card.title, "cover": card.cover}
 
+    def rules_samples(self):
+        """Anime for the lobby's pictures, picked once: well-known ones where the deck has enough, the storyteller's
+        pick (at SAMPLE_PICK) one with a tag that makes a clue, and that clue."""
+        if self.samples is None:
+            rng = random.Random()
+            cards = sorted(self.cards.values(), key=lambda card: card.popularity)
+            known = [card for card in cards if card.popularity == cards[0].popularity] if cards else []
+            pool = known if len(known) >= SAMPLES else cards
+            tagged = [card for card in pool if sample_clue(card)] or [card for card in cards if sample_clue(card)]
+            pick = rng.choice(tagged) if tagged else None
+            picked = rng.sample([card for card in pool if card is not pick], min(SAMPLES, len(pool)) - bool(pick))
+            if pick is not None:
+                picked.insert(min(SAMPLE_PICK, len(picked)), pick)
+            self.samples = {"cards": [self.card_view(card.id) for card in picked],
+                            "clue": sample_clue(pick) if pick else SAMPLE_CLUE}
+        return self.samples
+
     def view(self, now, key=None):
         seat = self.seats.get(key)
         board = [self.card_view(card) for card in self.board]
@@ -422,6 +457,8 @@ class Game(PartyGame):
             "seats": seats, "ballots": ballots,
             "cards_ready": len(self.decoys) + bool(self.answer), "votes_ready": len(self.votes),
             "board": board, "spotlight": spotlight, "seated": seat is not None,
+            # The lobby's pictures (the screen's alone: the player page has no use for them).
+            "rules_samples": self.rules_samples() if key is None and self.phase == "lobby" else None,
             "sitting_out": key in self.sitting_out,
             "hand": [self.card_view(card) for card in seat.hand] if seat and playing_now else [],
             "own_card": self.decoys.get(key), "own_vote": self.votes.get(key),

@@ -26,9 +26,11 @@ class Deck:
     fit: Counter = field(default_factory=Counter)
     played_here: list = field(default_factory=list)
     played_anywhere: Counter = field(default_factory=Counter)
+    examples: dict = field(default_factory=dict)    # prompt key -> the best-known anime that fit it
 
     def pool(self):
-        return majority_prompts.PromptPool(self.prompts, self.fit, self.played_here, self.played_anywhere)
+        return majority_prompts.PromptPool(self.prompts, self.fit, self.played_here, self.played_anywhere,
+                                           examples=self.examples)
 
 
 def _coming_up():
@@ -56,7 +58,7 @@ def _build_deck(playlist, played_here):
     prompts = majority_prompts.load_prompts()
     anilist = {str(entry.get("mal_id")): entry for entry in list(state.metadata.anilist_metadata.values())
                if isinstance(entry, dict) and entry.get("mal_id")}
-    facets, allowed, franchises = [], set(), set()
+    facets, allowed, franchises, examples = [], set(), set(), []
     for data, title, _entry, _themes in party_session.collect_anime(playlist, one_per_series=False):
         mal = str(data.get("mal") or data.get("mal_id") or "")
         if mal:
@@ -66,9 +68,10 @@ def _build_deck(playlist, played_here):
         if franchise not in franchises:     # fit counts franchises, not every season
             franchises.add(franchise)
             facets.append(majority_prompts.facets(state.metadata.anime_metadata.get(mal) or data, anilist.get(mal)))
+            examples.append((facets[-1], {"id": f"mal:{mal}" if mal else title, "title": title, "cover": data["cover"]}))
     majority_search.CATALOG.allow(allowed)
     return Deck(prompts, majority_prompts.playlist_fit(prompts, facets), played_here,
-                majority_prompts.load_global_counts())
+                majority_prompts.load_global_counts(), majority_prompts.fit_examples(prompts, examples))
 
 
 def _played_here():

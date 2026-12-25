@@ -27,9 +27,9 @@ import _app_scripts.queue_round.lightning_rounds.edge_overlay as edge_overlay
 import _app_scripts.queue_round.lightning_rounds.filter_overlay as filter_overlay
 import _app_scripts.queue_round.fixed_lightning as fixed_lightning
 import _app_scripts.queue_round.fixed_lightning_actions as fixed_lightning_actions
-from _app_scripts.queue_round import (bidding_war, cash_out, casting, crossover, fake_title, fan_art, getting_warmer, higher_lower, hot_takes,
-                                      imposter, majority, not_this_year, party, plot_points, ranking, safe_bet,
-                                      storyteller, timeline, vibe_check, whod_win, witness)
+from _app_scripts.queue_round import (abridged, bidding_war, bingo, cash_out, casting, crossover, fake_title, fan_art, getting_warmer,
+                                      higher_lower, hot_takes, imposter, majority, not_this_year, overlap, party, plot_points, ranking,
+                                      safe_bet, storyteller, timeline, vibe_check, whod_win, witness)
 import _app_scripts.queue_round.lightning_rounds.grow_overlay as grow_overlay
 import _app_scripts.information.information_popup as information_popup
 import _app_scripts.queue_round.lightning_rounds.lightning_manager as lightning_manager
@@ -654,9 +654,15 @@ def get_menu_registry():
               "condition": party.can_end_game, "command": party.open_end_game,
               "tooltip": "Choose when to end the current party game."},
              {"type": "separator", "condition": party.can_end_game},
+            {"id": "abridged", "icon": "💬", "label": abridged.TITLE,
+             "command": abridged.toggle_queue, "toggle": abridged.queued,
+             "tooltip": "Queue a game for the players on the web page: everyone drafts a deck of anime, then the clue givers take turns getting it guessed three times: describe it, one word, then a sketch."},
             {"id": "bidding_war", "icon": "🔨", "label": bidding_war.TITLE,
              "command": bidding_war.toggle_queue, "toggle": bidding_war.queued,
              "tooltip": "Queue a game for the players on the web page: an auction for anime, where everyone buys the ones that fit their two secret goals."},
+            {"id": "bingo", "icon": "🎱", "label": bingo.TITLE,
+             "command": bingo.toggle_queue, "toggle": bingo.queued,
+             "tooltip": "Queue a game for the players on the web page: everyone has the same board of anime categories; place each called anime on a square it fits, and get five in a row."},
             {"id": "cash_out", "icon": "💰", "label": cash_out.TITLE + " (retired)",
              "condition": cash_out.MODE.visible, "command": cash_out.toggle_queue, "toggle": cash_out.queued,
              "tooltip": "Queue a game for the players on the web page: anime turn up one at a time with coins; stay while they fit the round's category, or cash out before a bust."},
@@ -690,6 +696,9 @@ def get_menu_registry():
             {"id": "not_this_year", "icon": "📅", "label": not_this_year.TITLE,
              "command": not_this_year.toggle_queue, "toggle": not_this_year.queued,
              "tooltip": "Queue a game for the players on the web page: take each anime and its chips, or pay a chip to pass, without knowing the year it aired. Runs of years cost only their oldest."},
+            {"id": "overlap", "icon": "⭕", "label": overlap.TITLE,
+             "command": overlap.toggle_queue, "toggle": overlap.queued,
+             "tooltip": "Queue a game for the players on the web page: each ring hides a rule about the title, the year or the tags. Place each anime in the rings it fits, and solve all the rules to win the set."},
             {"id": "plot_points", "icon": "📖", "label": plot_points.TITLE,
              "command": plot_points.toggle_queue, "toggle": plot_points.queued,
              "tooltip": "Queue a game for the players on the web page: one player picks an anime and the two words on a board it fits, and everyone else finds the words."},
@@ -721,9 +730,15 @@ def get_menu_registry():
             {"id": "party_settings", "icon": "🛠", "label": "Settings",
              "tooltip": "Each party game's timers, points and how a game ends.",
              "submenu": [
+                {"id": "abridged_settings", "icon": "🛠", "label": abridged.TITLE,
+                 "command": abridged.open_settings,
+                 "tooltip": "Set the deck size, timers, and guess cooldowns for Abridged."},
                 {"id": "bidding_war_settings", "icon": "🛠", "label": bidding_war.TITLE,
                  "command": bidding_war.open_settings,
                  "tooltip": "Set the credits, clocks, points and how many anime a game of Bidding War auctions."},
+                {"id": "bingo_settings", "icon": "🛠", "label": bingo.TITLE,
+                 "command": bingo.open_settings,
+                 "tooltip": "Set the time to place each call, how long each reveal shows, the most calls in a round, points and how many rounds a game of Bingo plays."},
                 {"id": "cash_out_settings", "icon": "🛠", "label": cash_out.TITLE + " (retired)",
                  "condition": cash_out.MODE.visible, "command": cash_out.open_settings,
                  "tooltip": "Set the timers, points, the deck and strikes, and how a game of Cash Out ends."},
@@ -756,7 +771,10 @@ def get_menu_registry():
                  "tooltip": "Set the timers, points, the banned answer, who picks the prompts and how a game of Majority ends."},
                 {"id": "not_this_year_settings", "icon": "🛠", "label": not_this_year.TITLE,
                  "command": not_this_year.open_settings,
-                 "tooltip": "Set the turn clock, how long each take shows, the titles on the cards, points and how many decks a game of Not This Year plays."},
+                 "tooltip": "Set the turn clock, how long each take shows, whether the years show (to learn the rules), points and how many decks a game of Not This Year plays."},
+                {"id": "overlap_settings", "icon": "🛠", "label": overlap.TITLE,
+                 "command": overlap.open_settings,
+                 "tooltip": "Set the placing clock, the rings and their difficulty, points and how many sets a game of Overlap plays."},
                 {"id": "plot_points_settings", "icon": "🛠", "label": plot_points.TITLE,
                  "command": plot_points.open_settings,
                  "tooltip": "Set the timers, points, how often the board changes and how a game of Plot Points ends."},

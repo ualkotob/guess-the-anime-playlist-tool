@@ -11,19 +11,21 @@ Each round, the next player round the table is the artist, and everyone draws on
 Players who join can guess while the drawing is underway; one who leaves drops out of the order. A round nobody plays is skipped,
 uncounted: the artist choosing nothing in time or drawing nothing, or nobody guessing.
 
-A drawing is a list of strokes, each [colour, size, tenths of a second it took, x, y, dx, dy, dx, dy, ...] on a
-square canvas 0-1000 across: the first point absolute, the rest steps from the point before.
-The special fill size marks a closed polygon whose interior is filled once its outline is drawn.
-A bucket fill carries the artist's filled region as a list of rectangles [colour, bucket size, 0, x, y, w, h, ...]
-so every viewer paints the same region at their own display resolution.
+The drawing itself (the stroke format, its checks, undo, redo and clear) is shared with other drawing games:
+see sketch_ink.
 """
 
 from collections import Counter
 from dataclasses import dataclass
+import random
 
 from _app_scripts.queue_round import party_history
 from _app_scripts.queue_round.party_game import (
     ALL_IN_SECONDS, RECAP_SECONDS, REROLL, PartyGame, quarter_points, quarter_points_text,
+)
+from _app_scripts.queue_round.sketch_ink import (  # noqa: F401 (the drawing's names, kept here for Fan Art's users)
+    BUCKET_SIZE, CANVAS, ERASER, FILL_SIZE, MOST_INK, MOST_OPS, MOST_POINTS, MOST_TENTHS, PALETTE, SIZES, Ink,
+    bucket_rectangles, clean_ops, stroke_points, stroke_problem,
 )
 
 
@@ -31,17 +33,6 @@ TITLE = "Fan Art"
 MIN_PLAYERS = 2         # one artist and one guesser are enough
 DECK_MINIMUM = 6        # anime a playlist needs: enough to offer a few at a time
 CHOICES = 3             # anime the artist chooses from: one from each popularity group, as far as the deck allows
-CANVAS = 1000           # the canvas is this many units across, both ways
-PALETTE = ("#000000", "#555555", "#aaaaaa", "#ffffff", "#f2c6a0", "#8b5a2b", "#e53935",
-           "#fb8c00", "#fdd835", "#43a047", "#00897b", "#1e88e5", "#8e24aa", "#f06292")
-ERASER = 3              # the eraser draws in the canvas colour: white
-SIZES = (6, 16, 40)     # brush widths, in canvas units
-FILL_SIZE = len(SIZES)    # a filled shape uses the same points as its outline
-BUCKET_SIZE = FILL_SIZE + 1   # a bucket fill is a set of rectangles on the canonical canvas
-MOST_POINTS = 1000      # points in one stroke
-MOST_TENTHS = 600       # a stroke's recorded length, in tenths of a second
-MOST_INK = 30_000       # numbers in a whole drawing (about 100 KB as JSON): past this the canvas is full
-MOST_OPS = 64           # strokes and editing actions in one message from the artist
 FEED_SHOWN = 10         # guesses in the feed the TV and the phones get
 GUESS_GAP = 1.0         # seconds a player waits between guesses
 ARTIST_GRACE = 6.0      # seconds the artist can be gone (a dropped connection) before their turn ends
@@ -77,63 +68,6 @@ class Card:
     tier: int = 0           # popularity group: 0 well known, 1 middling, 2 obscure
 
 
-def stroke_problem(stroke):
-    """Why a stroke from the artist can't be used, or None. Steps are only checked one at a time: a point that
-    wanders off the canvas is clipped where it's drawn."""
-    if not isinstance(stroke, list) or not 5 <= len(stroke) <= MOST_INK or len(stroke) % 2 == 0:
-        return "shape"
-    if any(type(number) is not int for number in stroke):
-        return "numbers"
-    color, size, tenths, x, y = stroke[:5]
-    if not (0 <= color < len(PALETTE) and 0 <= size <= BUCKET_SIZE and 0 <= tenths <= MOST_TENTHS
-            and 0 <= x <= CANVAS and 0 <= y <= CANVAS):
-        return "range"
-    if size == BUCKET_SIZE:
-        if len(stroke) < 7 or (len(stroke) - 3) % 4 or tenths:
-            return "shape"
-        for left, top, width, height in bucket_rectangles(stroke):
-            if not (0 <= left < CANVAS and 0 <= top < CANVAS and 1 <= width <= CANVAS - left
-                    and 1 <= height <= CANVAS - top):
-                return "range"
-        return None
-    if len(stroke) > 3 + 2 * MOST_POINTS:
-        return "shape"
-    if any(not -CANVAS <= step <= CANVAS for step in stroke[5:]):
-        return "range"
-    if size == FILL_SIZE:
-        points = stroke_points(stroke)
-        if len(set(points)) < 3 or points[0] != points[-1]:
-            return "range"
-    return None
-
-
-def clean_ops(ops):
-    """An artist's message: strokes, "u" (undo), "r" (redo) and "c" (clear), in order; None if anything's off."""
-    if not isinstance(ops, list) or not 0 < len(ops) <= MOST_OPS:
-        return None
-    for op in ops:
-        if op not in ("u", "r", "c") and stroke_problem(op) is not None:
-            return None
-    return ops
-
-
-def bucket_rectangles(stroke):
-    """A paint bucket's filled regions as (left, top, width, height) in canvas units."""
-    for index in range(3, len(stroke), 4):
-        yield tuple(stroke[index:index + 4])
-
-
-def stroke_points(stroke):
-    """A stroke's points as absolute (x, y)."""
-    x, y = stroke[3], stroke[4]
-    points = [(x, y)]
-    for index in range(5, len(stroke) - 1, 2):
-        x += stroke[index]
-        y += stroke[index + 1]
-        points.append((x, y))
-    return points
-
-
 def hint_text(title, letters):
     """The title with its letters and digits as blanks, but for the ones at the given places."""
     return "".join(char if not char.isalnum() or index in letters else "_" for index, char in enumerate(title))
@@ -143,7 +77,7 @@ def ordinal(place):
     return f"{place}{'st' if place == 1 else 'nd' if place == 2 else 'rd' if place == 3 else 'th'}"
 
 
-class Game(PartyGame):
+class Game(Ink, PartyGame):
     DROP_IN_PHASES = ("pick", "draw")
     DROP_IN_ACTION_PHASES = ("draw",)
     ACTION_PHASES = ("pick", "draw")     # the host can add time to these
@@ -151,6 +85,7 @@ class Game(PartyGame):
     ROUND_PHASES = ("waiting", "pick", "draw")
     OPENING_PHASES = ("pick",)
     TURN_ROLE = ("pick", "artist", "Artist")
+    TEAM_RULES = True       # teams: the artist's team guesses, and the first right guess ends the drawing
 
     def __init__(self, cards, settings, catalog, *, rng=None, past=None):
         super().__init__(settings, rng=rng)
@@ -165,14 +100,10 @@ class Game(PartyGame):
         self.drawn = set()          # who has drawn since everyone last had a go
         self.offers = []            # card ids the artist chooses from
         self.card = None            # what's being drawn
-        self.strokes = []
-        self.redo_strokes = []      # undone strokes, most recently undone last
-        self.ink_size = 0           # numbers in the drawing, for the cap
-        self.ink_refused = False    # a stroke didn't fit (until an undo or clear makes room)
-        self.ink = 0                # changes with every stroke, undo and clear (the session relays the drawing)
-        self.cuts = []              # (ink, strokes kept) for each undo and clear, so the relay knows what's gone
+        self._init_ink()
         self.feed = []              # [{"key", "card" or None, "place" or None}] in the order they came in
         self.right = []             # guessers who got it, in order
+        self.solved_in = None       # seconds into the drawing the first right guess came (teams)
         self.guessed = {}           # player -> anime ids they've guessed this turn (wrong ones)
         self.last_guess = {}        # player -> when they last guessed
         self.hint_letters = []      # places in the title that fill in, in order
@@ -180,6 +111,7 @@ class Game(PartyGame):
         self.artist_gone = None     # when the artist went missing during their turn
         self.results = {}
         self.scored = False
+        self.samples = None         # the lobby's sample choices (see rules_samples)
 
     def _round_limit(self):
         return self.settings.rounds
@@ -242,11 +174,14 @@ class Game(PartyGame):
         if self._limits_reached():
             self.finish(now)
             return
-        artist = self._next_artist(eligible)
+        artist = self._team_turn_player(eligible) if self.team_rules() else None
+        if artist is None:
+            artist = self._next_artist(eligible)
         if artist is None:      # everyone still here has drawn: round the table again
             self.drawn = set()
             artist = self._next_artist(eligible)
         self.artist = self._scheduled_turn_player = artist
+        self._begin_team_turn(artist)
         self._deal_round_players(eligible)
         self.offers = self._offer()
         self.rerolled = False
@@ -257,10 +192,9 @@ class Game(PartyGame):
         self._set_phase("pick", now, setting="pick")
 
     def _clear_turn(self):
-        self.strokes, self.ink_size, self.cuts, self.ink_refused = [], 0, [], False
-        self.redo_strokes = []
-        self.ink += 1
+        self._reset_ink()
         self.feed, self.right, self.guessed, self.last_guess = [], [], {}, {}
+        self.solved_in = None
         self.hint_letters, self.hint_stage = [], 0
         self.artist_gone = None
         self.results, self.scored = {}, False
@@ -275,8 +209,9 @@ class Game(PartyGame):
         self.artist_gone = None
 
     def guessers(self):
-        """Everyone dealt into the turn but the artist, in turn order."""
-        return [key for key in self.round_players if key != self.artist]
+        """Everyone dealt into the turn but the artist, in turn order: with teams, only the artist's team (everyone, if
+        the artist is a team of one)."""
+        return [key for key in self.round_players if key != self.artist and self.plays_this_turn(key)]
 
     def _scoring_guessers(self):
         return self._scoring_players(self.guessers(), self.last_guess)
@@ -372,37 +307,7 @@ class Game(PartyGame):
         """The artist's strokes, undos, redos and clears, in order."""
         if self.phase != "draw" or key != self.artist or clean_ops(ops) is None:
             return False
-        for op in ops:
-            if op == "u":
-                if self.strokes:
-                    stroke = self.strokes.pop()
-                    self.redo_strokes.append(stroke)
-                    self.ink_size -= len(stroke)
-                    self.ink += 1
-                    self.cuts.append((self.ink, len(self.strokes)))
-                    self.ink_refused = False
-            elif op == "r":
-                if self.redo_strokes:
-                    stroke = self.redo_strokes.pop()
-                    self.strokes.append(stroke)
-                    self.ink_size += len(stroke)
-                    self.ink += 1
-            elif op == "c":
-                self.redo_strokes.clear()
-                if self.strokes:
-                    self.strokes, self.ink_size = [], 0
-                    self.ink += 1
-                    self.cuts.append((self.ink, 0))
-                    self.ink_refused = False
-            elif self.ink_size + len(op) <= MOST_INK:     # the artist's phone stops at the same point
-                self.redo_strokes.clear()
-                self.strokes.append(op)
-                self.ink_size += len(op)
-                self.ink += 1
-            elif not self.ink_refused:
-                self.ink_refused = True
-                self._touch()
-        return True
+        return self._apply_ink(ops)
 
     def _guess(self, key, answer_id, now):
         if key not in self.guessers() or key not in self._active() or key in self.right:
@@ -418,6 +323,10 @@ class Game(PartyGame):
         if anime.id == card.id or anime.franchise in card.franchises:
             self.right.append(key)
             self.feed.append({"key": key, "card": None, "place": len(self.right)})
+            if self.team_rules():       # teams: the first right guess ends the drawing
+                self.solved_in = self._clock(now) - (self.clock_start or self._clock(now))
+                self._show_answer(self._clock(now))
+                return True
             self._hurry(now)
         else:
             if anime.id in self.guessed.setdefault(key, set()):
@@ -467,10 +376,16 @@ class Game(PartyGame):
         settings = self.settings
         results = Counter()
         placement_points = (settings.first, settings.second)
-        for place, key in enumerate(self.right):
-            results[key] += placement_points[place] if place < len(placement_points) else settings.later
-        if self.right and self.artist is not None:
-            results[self.artist] += quarter_points(len(self.right), len(self._scoring_guessers()), settings.artist)
+        if self.team_rules():       # teams: the guesser and the artist get the first right guess's points
+            if self.right:
+                results[self.right[0]] += settings.first
+                if self.artist is not None:
+                    results[self.artist] += settings.first
+        else:
+            for place, key in enumerate(self.right):
+                results[key] += placement_points[place] if place < len(placement_points) else settings.later
+            if self.right and self.artist is not None:
+                results[self.artist] += quarter_points(len(self.right), len(self._scoring_guessers()), settings.artist)
         self.results = {key: points for key, points in results.items() if points}
         for key, points in self.results.items():
             if key in self.seats:
@@ -517,6 +432,24 @@ class Game(PartyGame):
             "points": {name[key]: points for key, points in self.results.items()},
         }
 
+    def rules_samples(self):
+        """For the lobby's pictures, picked once: three titles to choose from, one of each popularity group, which
+        one the artist picks, and a wrong guess (another well-known title)."""
+        if self.samples is None:
+            rng = random.Random()
+            cards = list(self.cards.values())
+            self.samples = {}
+            if len(cards) >= 4:
+                offers = []
+                for tier in range(3):
+                    group = [card for card in cards if card.tier == tier and card not in offers]
+                    offers.append(rng.choice(group or [card for card in cards if card not in offers]))
+                wrong = rng.choice([card for card in cards if card not in offers and card.tier == 0]
+                                   or [card for card in cards if card not in offers])
+                self.samples = {"offers": [card.title for card in offers], "picked": rng.randrange(3),
+                                "wrong": wrong.title}
+        return self.samples
+
     def card_view(self, card_id, cover=True):
         card = self.cards[card_id]
         shown = {"id": card.id, "title": card.title, "alt": card.alt}
@@ -530,11 +463,17 @@ class Game(PartyGame):
             return None
         return hint_text(self.cards[self.card].title, set(self.hint_letters[:self.hint_stage - 1]))
 
-    def ink_since(self, ink, count):
-        """What a phone that has `count` strokes as of `ink` needs: (strokes to keep, strokes to add)."""
-        keep = min([count, *(kept for at, kept in self.cuts if at > ink)])
-        keep = min(keep, len(self.strokes))
-        return keep, self.strokes[keep:]
+    def ink_artist(self):
+        return self.artist
+
+    def ink_page(self):
+        return self.turn
+
+    def ink_shown(self):
+        return self.phase in ("draw", "result")
+
+    def ink_live(self):
+        return self.phase == "draw"
 
     def player_view(self, now, key, host=False):
         return self.view(now, key, host=host)
@@ -550,7 +489,9 @@ class Game(PartyGame):
         feed = [{"name": name[entry["key"]],
                  "title": entry["card"][1] if entry["card"] else None,
                  "place": entry["place"]} for entry in self.feed[-FEED_SHOWN:]] if phase in ("draw", "result") else []
+        guessers = set(self.guessers())
         players = [{"seat": self.rotation.index(player), "name": name[player], "artist": player == self.artist,
+                    "guessing": player in guessers,
                     "right": (self.right.index(player) + 1) if player in self.right else None,
                     "points": self.results.get(player, 0) if answered else None}
                    for player in self.round_players] if playing else []
@@ -584,7 +525,9 @@ class Game(PartyGame):
                         "later": self.settings.later, "artist": self.settings.artist,
                         "share_tiers": quarter_points_text(self.settings.artist)},
             "draw_seconds": self.settings.draw,
+            "solved_in": round(self.solved_in) if self.solved_in is not None and answered else None,
             "last_turn": phase == "recap" and self._limits_reached(),
+            "rules_samples": self.rules_samples() if key is None and phase == "lobby" else None,
             "seats": [{"name": self.seats[player].name} for player in self.rotation
                       if player in active and phase == "lobby"],
             "standings": self._standings_view(key, Counter(self.results) if phase in ("result", "recap") else None),

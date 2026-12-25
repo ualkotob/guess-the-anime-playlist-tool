@@ -11,8 +11,10 @@ didn't fit, if one did, and the best-known anime that fit but weren't named.
 
 from PIL import ImageDraw
 
+from _app_scripts.queue_round import party_lobby
 from _app_scripts.queue_round.party_stage import (
-    CARD_ASPECT, RECAP_DONE, TILE_FILL, WHITE, PartyStage, _fit, _font, _grid, _mid_ink, _smooth, _width,
+    CARD_ASPECT, RECAP_DONE, TILE_FILL, WHITE, PartyStage, _fit, _font, _grid, _mid_ink, _panel_colors, _smooth,
+    _width,
 )
 
 
@@ -148,7 +150,95 @@ class Stage(PartyStage):
             return view["answers"][-SHOWN_ANSWERS:]
         if view["phase"] == "result":
             return ([view["mistake"]] if view.get("mistake") else []) + view["examples"]
-        return []
+        samples = view.get("rules_samples") or {}
+        return samples["answers"] + [samples["mistake"]] if samples else []
+
+    # ── the lobby ─────────────────────────────────────────────────────────
+    def lobby_rules(self, view):
+        """How to play in three pictures: the namer's choice of category, the secret bets, and the naming up to
+        the answer that doesn't fit."""
+        samples = view.get("rules_samples") or {}
+        if not samples:
+            return None
+        scoring = view["scoring"]
+        closest = ("**Closest bet** without going over (ties all score)" if scoring["not_over"] else
+                   "**Closest bet**, over or under (ties all score)")
+        return party_lobby.Rules(
+            goal="Bet **how many anime** the namer can name in a category, and **name more** than every bet on "
+                 "your turn.",
+            steps=(("Each round, the **namer** secretly picks **a category** from three.",
+                    lambda canvas, box: party_lobby.choices(self, canvas, box, samples["offers"],
+                                                            ("",) * len(samples["offers"]), samples["picked"])),
+                   ("Everyone else **bets** how many anime they'll name, in **secret**.",
+                    lambda canvas, box: self._rules_bets(canvas, box, samples)),
+                   (f"The namer names anime that fit, **{view['answer_seconds']} seconds** for each, until the "
+                    "**first wrong one**.",
+                    lambda canvas, box: self._rules_naming(canvas, box, samples))),
+            scoring=(("pts", scoring["closest"], closest),
+                     ("pts", scoring["exact"], "**Exactly right**, on top"),
+                     ("pts", (scoring["beat"], 4 * scoring["beat"] + scoring["perfect"]) if scoring["beat"] else
+                      scoring["perfect"], "**The namer**, by how many bets they beat")),
+            ending=party_lobby.game_end(view))
+
+    def _rules_bets(self, canvas, box, samples):
+        """The category and the question, over the bettors' bets, each still face down."""
+        x0, y0, x1, y1 = box
+        k = party_lobby.scale(self)
+        draw = ImageDraw.Draw(canvas)
+        ink, mid = _panel_colors()[1], _mid_ink()
+        namer, *bettors = party_lobby.SAMPLE_NAMES[:4]
+        px, tile_h, gap = round(24 * k), round(90 * k), round(14 * k)
+        height = round(px * 1.4 + px * 1.4 + gap + tile_h + gap * .6 + px * 1.2)
+        if height > y1 - y0:            # (a short box: everything shrinks together)
+            px, tile_h, gap = (round(value * (y1 - y0) / height) for value in (px, tile_h, gap))
+            height = y1 - y0
+        top = round((y0 + y1 - height) / 2)
+        font, text = _fit(samples["offers"][samples["picked"]], px, 8, x1 - x0)
+        draw.text(((x0 + x1) / 2, top + px * .7), text, font=font, fill=ink, anchor="mm")
+        top += round(px * 1.4)
+        small = _font(px * .8)
+        question = [("HOW MANY WILL", None), (namer, "chip"), ("NAME?", None)]
+        space = round(px * .35)
+        widths = [self._chip_width(part, small) if kind else _width(small, part) for part, kind in question]
+        x = (x0 + x1 - sum(widths) - space * (len(widths) - 1)) / 2
+        for (part, kind), part_w in zip(question, widths):
+            if kind:
+                self._name_chip(draw, round(x), top + px * .7, part, small)
+            else:
+                draw.text((x, top + px * .7), part, font=small, fill=mid, anchor="lm")
+            x += part_w + space
+        top += round(px * 1.4) + gap
+        tile_w = round(tile_h * .8)
+        step = tile_w + round(gap * 2.5)
+        left = round((x0 + x1 - step * (len(bettors) - 1) - tile_w) / 2)
+        name_font = _font(px * .85)
+        for index, name in enumerate(bettors):
+            x = left + index * step
+            self._value_box(draw, (x, top, x + tile_w, top + tile_h), "?", TILE_FILL, WHITE)
+            chip_w = self._chip_width(name, name_font)
+            self._name_chip(draw, round(x + (tile_w - chip_w) / 2), top + tile_h + gap * .6 + px * .6, name,
+                            name_font)
+
+    def _rules_naming(self, canvas, box, samples):
+        """The count, with how the turn ended, over the anime named: the right ones, then the one that doesn't
+        fit."""
+        x0, y0, x1, y1 = box
+        k = party_lobby.scale(self)
+        draw = ImageDraw.Draw(canvas)
+        ink, mid = _panel_colors()[1], _mid_ink()
+        answers = samples["answers"]
+        px = round(20 * k)
+        top = self._count_header(draw, {"count": len(answers), "ending": "mistake"}, (x0, y0, x1), px, ink, mid)
+        cards = [(anime, False) for anime in answers] + [(samples["mistake"], True)]
+        frame = max(2, self.border) + max(3, round(self.border * 1.5))     # (as far as _frame reaches out)
+        card_w, card_h, positions = _grid(len(cards), (x0, top, x1, y1), CARD_ASPECT, max(round(10 * k), 2 * frame))
+        for (anime, mistake), (x, y) in zip(cards, positions):
+            if mistake:
+                self._frame(draw, x, y, card_w, card_h, RED)
+                self._card(canvas, x, y, card_w, card_h, card=anime, caption=anime["title"], plate="WRONG",
+                           plate_colors=(RED, WHITE), wrap=2)
+            else:
+                self._card(canvas, x, y, card_w, card_h, card=anime, caption=anime["title"], wrap=2)
 
     def _reserved_bottom(self, view, h):
         return round(h * STRIP_SHARE) if view["phase"] in ("pick", "bet", "ready", "run", "success") else 0

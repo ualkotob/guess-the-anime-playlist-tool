@@ -21,7 +21,7 @@ from dataclasses import dataclass
 import random
 
 from _app_scripts.queue_round.bidding_war_deal import deal, lot_count
-from _app_scripts.queue_round.bidding_war_goals import LABELS, is_easy
+from _app_scripts.queue_round.bidding_war_goals import HARD, LABELS, NESTED, is_easy
 from _app_scripts.queue_round.party_game import ALL_IN_SECONDS, PartyGame
 
 
@@ -112,6 +112,7 @@ class Game(PartyGame):
         self.auction_index = 0      # every successful deal, even if stopped before its first lot
         self.auction_settled = False
         self.show_final_details = False
+        self.samples = None         # the lobby's sample lot and goals (see rules_samples)
 
     def _round_limit(self):
         return self.settings.rounds
@@ -368,6 +369,24 @@ class Game(PartyGame):
         card = self.cards[card_id]
         return {"id": card.id, "title": card.title, "cover": card.cover}
 
+    def rules_samples(self):
+        """For the lobby's pictures, picked once: a well-known anime with an easy goal, that goal and a hard one it
+        lacks (a secret pair like a real deal's), and a price for it."""
+        if self.samples is None:
+            rng = random.Random()
+            lots = [card for card in self.cards.values() if any(is_easy(goal) for goal in card.goals)]
+            least = min((card.tier for card in lots), default=0)
+            known = [card for card in lots if card.tier == least]
+            self.samples = {}
+            if known:
+                lot = rng.choice(known)
+                easy = rng.choice(sorted(goal for goal in lot.goals if is_easy(goal)))
+                hard = rng.choice(sorted(goal for goal in HARD if goal not in lot.goals
+                                         and frozenset((easy, goal)) not in NESTED) or sorted(HARD))
+                self.samples = {"lot": self.card_view(lot.id), "goals": [LABELS[easy], LABELS[hard]],
+                                "price": rng.randint(3, 7)}
+        return self.samples
+
     def _goal_view(self, key):
         easy, hard = self.goals[key]
         # Which goal is the easy one stays behind the scenes: players see each goal's points only.
@@ -445,4 +464,5 @@ class Game(PartyGame):
                       if player in active and phase in ("lobby", "waiting")],
             "last_turn": phase == "recap" and self._limits_reached(),
             "standings": self._standings_view(key, {player: self._auction_points(player) for player in self.seats}),
+            "rules_samples": self.rules_samples() if key is None and phase == "lobby" else None,
         }

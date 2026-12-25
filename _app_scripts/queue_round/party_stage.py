@@ -10,6 +10,7 @@ The backdrop is a solid ASS fill like the blind screen, one colour per turn.
 from collections import OrderedDict
 from concurrent.futures import Future, ThreadPoolExecutor
 import colorsys
+from contextlib import contextmanager
 from io import BytesIO
 import math
 import random
@@ -226,7 +227,25 @@ def _rgb(color, fallback):
             return fallback
 
 
+_page_colors = None     # the player page's panel colours while pictures for it are drawn: (plain, inverse) pairs
+
+
+@contextmanager
+def page_colors(panel, ink, inverse_panel, inverse_ink):
+    """Draw panels in these colours, opaque, instead of the settings' overlay colours: for pictures shown on the
+    player page, which has colours of its own."""
+    global _page_colors
+    previous = _page_colors
+    _page_colors = (((*panel, 255), (*ink, 255)), ((*inverse_panel, 255), (*inverse_ink, 255)))
+    try:
+        yield
+    finally:
+        _page_colors = previous
+
+
 def _panel_colors(inverse=False):
+    if _page_colors is not None:
+        return _page_colors[bool(inverse)]
     colors = state.colors
     if inverse:
         bg = _rgb(colors.INVERSE_OVERLAY_BACKGROUND_COLOR, (255, 255, 255))
@@ -242,7 +261,7 @@ def _mid_ink():
     (an empty star, a rule, a line still to come), so they show up whatever colours are set."""
     background, ink = _panel_colors()
     blend = tuple(round(back + (front - back) * .6) for back, front in zip(background[:3], ink[:3]))
-    color = getattr(state.colors, "MIDDLE_OVERLAY_BACKGROUND_COLOR", None)
+    color = None if _page_colors is not None else getattr(state.colors, "MIDDLE_OVERLAY_BACKGROUND_COLOR", None)
     return (*(_rgb(color, blend) if color else blend), 255)
 
 
@@ -367,6 +386,14 @@ class PartyStage:
         while len(self.art) > max(72, len(urls) * 2):
             _, future = self.art.popitem(last=False)
             future.cancel()
+
+    def covers_loaded(self, view):
+        """How many of the covers this frame needs have loaded, or None while some are still loading (a failed one
+        counts as done until it's tried again)."""
+        jobs = [self.art.get(card["cover"]) for card in self._cover_cards(view) if card.get("cover")]
+        if not all(job is not None and job.done() for job in jobs):
+            return None
+        return sum(not job.cancelled() and job.result() is not None for job in jobs)
 
     def _art(self, card):
         job = self.art.get(card["cover"])
@@ -787,7 +814,17 @@ class PartyStage:
             cached = self.color_cache[key] = ((*background, 255), (*text_color, 255))
         return cached
 
+    def lobby_rules(self, view):
+        """The lobby's how to play in pictures (a party_lobby.Rules), or None for the text layout (RULES and
+        SCORING)."""
+        return None
+
     def _draw_lobby(self, canvas, view, area):
+        rules = self.lobby_rules(view)
+        if rules is not None:
+            from _app_scripts.queue_round import party_lobby     # (it builds on this module)
+            party_lobby.draw(self, canvas, view, area, rules)
+            return
         draw = ImageDraw.Draw(canvas)
         x0, y0, x1, y1 = area
         gap = round((x1 - x0) * .04)
@@ -834,6 +871,9 @@ class PartyStage:
                 cy += space
 
         ink = self._panel(draw, (players_x, top, x1, top + panel_h))
+        if view.get("teams") and names:
+            self._draw_lobby_teams(draw, view, (players_x, top, x1, top + panel_h), title_px, body_px, ink)
+            return
         heading = f"PLAYERS ({len(names)})" if names else "PLAYERS"
         self._title(draw, players_x + pad, top + pad, heading, title_px, ink, players_w - 2 * pad)
         missing = view["min_players"] - view["active_players"]
@@ -857,8 +897,157 @@ class PartyStage:
             else:
                 self._name_chip(draw, x, mid, name, font, width=column_w - pad // 2)
 
+    def _team_ballot_layout(self, draw, view, ballots):
+        """The strip's token places; in a team turn, after a tag saying who guesses (drawn here)."""
+        layout = self._ballot_layout(ballots)
+        if view.get("team_play") and view.get("turn_team") and layout and self.strip:
+            layout = self._tagged_strip(draw, ballots, "EVERY TEAM GUESSES" if view.get("open_turn")
+                                        else f"{view['turn_team']} GUESSES".upper())
+        return layout
+
+    def _tagged_strip(self, draw, ballots, tag):
+        """The strip's tokens after a tag, centred together: the tag drawn, the tokens' places returned."""
+        x0, y0, x1, y1 = self.strip
+        px = max(10, min(self.fs(24), round((y1 - y0) * .3)))
+        gap = round(px * .8)
+        tag_w = self._team_tag(None, 0, 0, tag, px)
+        self.strip = (x0 + tag_w + gap, y0, x1, y1)
+        try:
+            layout = self._ballot_layout(ballots)
+        finally:
+            self.strip = (x0, y0, x1, y1)
+        left = min(rect[0] for _name, _done, rect in layout) - tag_w - gap
+        right = max(rect[2] for _name, _done, rect in layout)
+        shift = round((x0 + x1) / 2 - (left + right) / 2)
+        shift = max(x0 - left, min(shift, x1 - right))
+        layout = [(name, done, (rect[0] + shift, rect[1], rect[2] + shift, rect[3])) for name, done, rect in layout]
+        first = min(rect for _name, _done, rect in layout)
+        self._team_tag(draw, first[0] - gap - tag_w, (first[1] + first[3]) / 2, tag, px)
+        return layout
+
+    def _team_tag(self, draw, x, mid, text, px):
+        """A team's name on the panels' inverse colours, so it reads on any backdrop and any panel; returns its
+        width (nothing drawn when draw is None)."""
+        font = _font(px)
+        pad = round(px * .5)
+        width = round(_width(font, text)) + 2 * pad
+        if draw is not None:
+            half = round(px * .72)
+            ink = self._panel(draw, (x, round(mid - half), x + width, round(mid + half)), inverse=True)
+            draw.text((x + pad, mid), text, font=font, fill=ink, anchor="lm")
+        return width
+
+    def _draw_lobby_teams(self, draw, view, box, title_px, body_px, ink):
+        """The lobby's players panel by team: each team's name, then its players."""
+        x0, top, x1, bottom = box
+        teams = [team for team in view["teams"] if team["players"]]
+        count = sum(len(team["players"]) for team in teams)
+        pad, title_h = round(title_px * .6), round(title_px * 1.45)
+        self._title(draw, x0 + pad, top + pad, f"TEAMS ({count} PLAYERS)", title_px, ink, x1 - x0 - 2 * pad)
+        rows = sum(1 + len(team["players"]) for team in teams)
+        gaps = max(0, len(teams) - 1)
+        room = bottom - top - 2 * pad - title_h
+        px = body_px
+        while px > 10 and (rows * round(px * 1.5) + gaps * round(px * .5)) > room * (1 if rows <= 14 else 2):
+            px -= 1
+        name_h, gap = round(px * 1.5), round(px * .5)
+        columns = 1 if rows * name_h + gaps * gap <= room else 2
+        column_w = (x1 - x0 - 2 * pad) // columns
+        font, indent = _font(px), round(px * .9)
+        column, y = 0, top + pad + title_h
+        for team in teams:
+            height = (1 + len(team["players"])) * name_h
+            if columns == 2 and column == 0 and y + height > bottom - pad:
+                column, y = 1, top + pad + title_h
+            x = x0 + pad + column * column_w
+            self._team_tag(draw, x, y + name_h / 2, team["name"] or "NO TEAM", round(px * .8))
+            y += name_h
+            for name in team["players"]:
+                if y + name_h > bottom - pad // 2:
+                    break
+                self._name_chip(draw, x + indent, y + name_h / 2, name, font, width=column_w - indent - pad // 2)
+                y += name_h
+            y += gap
+
+    def _draw_team_table(self, canvas, view, area):
+        """Standings by team: each team's total on its own row (the winning team's on the inverse colours at the
+        end), its players under it with their own points, and this round's points on chips."""
+        final = view["phase"] == "finished"
+        draw = ImageDraw.Draw(canvas)
+        x0, y0, x1, y1 = area
+        players = {player["name"]: player for player in view["standings"]}
+        teams = [team for team in view["teams"] if team["players"]]
+        gained = {team["name"]: sum(players[name]["round_points"] for name in team["players"] if name in players)
+                  for team in teams}
+        rows = sum(1 + len(team["players"]) for team in teams)
+        columns = 1 if rows <= 12 else 2
+        if columns == 2:        # teams into two columns, as even as they'll go
+            groups, sizes = [[], []], [0, 0]
+            for team in teams:
+                side = sizes.index(min(sizes))
+                groups[side].append(team)
+                sizes[side] += 1 + len(team["players"])
+        else:
+            groups = [teams]
+        per_column = max(len(group) + sum(len(team["players"]) for team in group) for group in groups)
+        for px in range(self.fs(50), 11, -1):
+            row_h, pad, gap = round(px * 1.5), round(px * .8), round(px * .45)
+            sub_font, chip_font = _font(round(px * .8)), _font(max(10, round(px * .66)))
+            table_h = 2 * pad + round(px * 1.1) + per_column * row_h + gap * max(len(group) for group in groups)
+            column_w = min(round((x1 - x0) * (.62 if columns == 1 else .48)), round(px * 16))
+            table_w = columns * column_w + (columns - 1) * pad * 2 + 2 * pad
+            if table_h <= y1 - y0 and table_w <= x1 - x0:
+                break
+        font, small = _font(px), _font(max(10, round(px * .62)))
+        tx, ty = (x0 + x1 - table_w) // 2, y0 + max(0, (y1 - y0 - table_h) // 2)
+        ink = self._panel(draw, (tx, ty, tx + table_w, ty + table_h))
+        mid_ink = _mid_ink()
+        totals_w = round(_width(font, "0000"))
+        ranks = {}
+        for team in teams:
+            ranks[team["name"]] = 1 + sum(other["score"] > team["score"] for other in teams)
+
+        def chip(right, mid, text, height):
+            left = right - round(_width(chip_font, text) + px * .5)
+            chip_ink = self._panel(draw, (left, round(mid - height), right, round(mid + height)), inverse=True)
+            draw.text(((left + right) / 2, mid), text, font=chip_font, fill=chip_ink, anchor="mm")
+
+        for column, group in enumerate(groups):
+            cx = tx + pad + column * (column_w + pad * 2)
+            right = cx + column_w
+            draw.text((cx, ty + pad), "TEAM", font=small, fill=ink)
+            draw.text((right, ty + pad), "SCORE" if final else "TOTAL", font=small, fill=ink, anchor="ra")
+            y = ty + pad + round(px * 1.1)
+            for team in group:
+                mid = y + row_h / 2
+                if final and ranks[team["name"]] == 1:
+                    row_ink = self._panel(draw, (cx - pad // 2, y + 3, right + pad // 2, y + row_h - 3), inverse=True)
+                else:
+                    row_ink = ink
+                    draw.line((cx, y + row_h - 2, right, y + row_h - 2), fill=mid_ink, width=max(1, self.border // 2))
+                label = (f"{ranks[team['name']]}   " if final else "") + (team["name"] or "NO TEAM")
+                label_font, label = _fit(label, px, 10, column_w - totals_w - px * 4)
+                draw.text((cx, mid), label, font=label_font, fill=row_ink, anchor="lm")
+                draw.text((right, mid), str(team["score"]).replace("-", "−"), font=font, fill=row_ink, anchor="rm")
+                if not final and gained[team["name"]]:
+                    chip(right - totals_w - pad // 2, mid, f"{gained[team['name']]:+d} PTS".replace("-", "−"), px * .55)
+                y += row_h
+                for name in team["players"]:
+                    player = players.get(name)
+                    mid = y + row_h / 2
+                    self._name_chip(draw, cx + round(px * 1.2), mid, name, sub_font, width=round(column_w * .55))
+                    score = player["score"] if player else 0
+                    draw.text((right, mid), str(score).replace("-", "−"), font=sub_font, fill=mid_ink, anchor="rm")
+                    if not final and player and player["round_points"]:
+                        chip(right - totals_w - pad // 2, mid, f"{player['round_points']:+d} PTS".replace("-", "−"), px * .48)
+                    y += row_h
+                y += gap
+
     def _draw_table(self, canvas, view, area, since):
-        """Round scores animate from the old standings; final standings are static."""
+        """Round scores animate from the old standings; final standings are static. By team when there are teams."""
+        if view.get("teams") and view.get("standings"):
+            self._draw_team_table(canvas, view, area)
+            return
         final = view["phase"] == "finished"
         players = view["standings"]
         draw = ImageDraw.Draw(canvas)

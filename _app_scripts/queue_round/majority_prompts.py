@@ -18,6 +18,7 @@ HISTORY_KEY = "majority_history"        # in the playlist: prompts played on it,
 GLOBAL_HISTORY = os.path.join("config", "majority_prompt_history.json")    # {"counts": {prompt: plays}}
 TAG_RANK = 60           # an AniList tag counts when AniList ranks it at least this much (and it's no spoiler)
 FIT_MINIMUM = 3         # franchises in the playlist a prompt needs to count as fitting it
+EXAMPLES = 4            # the best-known franchises kept for each prompt that fits, for the lobby's sample
 KEEP_ON_RESET = 20      # once every prompt has been played on a playlist, the latest ones still rest this long
 KINDS = ("tag", "theme", "genre", "demographic", "studio", "source", "type", "episodes")
 
@@ -108,6 +109,18 @@ def fits(prompt, found, episodes):
     return False
 
 
+def fit_examples(prompts, anime, most=EXAMPLES):
+    """{prompt key: up to most of anime (in order, as (facets, card)) that fit it}, for prompts with a rule that at
+    least FIT_MINIMUM fit."""
+    found = {}
+    for prompt in prompts:
+        if prompt.rule:
+            fitting = [card for (facts, episodes), card in anime if fits(prompt, facts, episodes)][:most]
+            if len(fitting) >= FIT_MINIMUM:
+                found[prompt.key] = fitting
+    return found
+
+
 def playlist_fit(prompts, anime_facets):
     """{prompt key: how many of the playlist's franchises fit it}, for prompts with a rule."""
     counts = Counter()
@@ -157,6 +170,7 @@ class PromptPool:
     played_here: list = field(default_factory=list)     # played on this playlist, oldest first
     played_anywhere: Counter = field(default_factory=Counter)
     rng: random.Random = field(default_factory=random.Random)
+    examples: dict = field(default_factory=dict)        # prompt key -> the best-known anime that fit it, for the lobby
 
     def __post_init__(self):
         self.played_here = list(self.played_here)

@@ -817,3 +817,48 @@ def test_a_late_reroll_leaves_time_to_choose_and_it_can_be_turned_off():
     assert game.remaining(18) == 10
     game, _ = make_game(reroll=False)
     assert not game.view(1, "seat0")["can_reroll"] and not act(game, "seat0", choice="reroll")
+
+
+def team_game(teams, players=4, **settings):
+    game, names = make_game(players, start=False, **settings)
+    game.set_teams(teams, sorted(set(teams.values())), True)
+    game.advance(0)
+    game.advance(0)
+    return game, names
+
+
+def test_teams_only_the_artists_team_guesses_and_the_first_right_guess_ends_it():
+    game, _names = team_game({"seat0": "A", "seat1": "A", "seat2": "B", "seat3": "B"})
+    artist = game.artist
+    mate = next(key for key in game.rotation if key != artist and game.teams[key] == game.teams[artist])
+    rival = next(key for key in game.rotation if game.teams[key] != game.teams[artist])
+    assert game.guessers() == [mate]
+    view = game.view(1, rival)
+    assert view["role"] is None and view["team_play"] and view["turn_team"] == game.teams[artist]
+    assert not view["plays_turn"]
+    card_id = pick(game, now=1)
+    name = next(key for key, anime in ANIME.items() if anime.id == card_id)
+    assert not guess(game, rival, name, now=3)          # not their team's turn
+    assert guess(game, mate, name, now=10)
+    assert game.phase == "result" and game.solved_in is not None
+    first = game.settings.first
+    assert game.results == {mate: first, artist: first}
+    assert game.view(11, mate)["solved_in"] == round(game.solved_in)
+
+
+def test_teams_artists_go_team_by_team_and_the_game_ends_with_turns_even():
+    game, _names = team_game({"seat0": "A", "seat1": "A", "seat2": "A", "seat3": "B", "seat4": "B"}, players=5,
+                             rounds=3)
+    teams, now = [], 0
+    while game.phase != "finished":
+        teams.append(game.teams[game.artist])
+        now = play_turn(game, now) + 1      # ...on to the next turn
+    assert teams == ["A", "B", "A", "B"]       # three rounds, then one more so both teams had as many
+
+
+def test_teams_a_team_of_one_draws_for_every_team():
+    game, _names = team_game({"seat0": "A", "seat1": "B", "seat2": "B", "seat3": "B"})
+    if game.teams[game.artist] != "A":
+        play_turn(game, 0)
+    assert game.artist == "seat0" and game.open_turn
+    assert sorted(game.guessers()) == ["seat1", "seat2", "seat3"]

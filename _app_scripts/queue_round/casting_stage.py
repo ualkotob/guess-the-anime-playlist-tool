@@ -17,11 +17,12 @@ The credits, at the end: a rolling list of every player's roles, most votes firs
 
 from PIL import Image, ImageChops, ImageDraw, ImageOps
 
+from _app_scripts.queue_round import party_lobby
 from _app_scripts.queue_round.casting_game import CREDITS_COLUMNS, SPIN, vote_landed
 from _app_scripts.queue_round.party_game import TOKEN_MOVE_TIME, TOKEN_WAIT, token_step
 from _app_scripts.queue_round.party_stage import (
-    CARD_ASPECT, LABEL_INK, MUTED, RECAP_DONE, TILE_EDGE, TILE_FILL, PartyStage, _fit, _font, _grid, _mid_ink,
-    _need_more, _smooth, _width,
+    CARD_ASPECT, IMAGE_ASPECT, LABEL_INK, MUTED, RECAP_DONE, TILE_EDGE, TILE_FILL, PartyStage, _fit, _font, _grid,
+    _mid_ink, _need_more, _panel_colors, _smooth, _width,
 )
 
 
@@ -135,7 +136,87 @@ class Stage(PartyStage):
         cards.extend(view.get("roles") or ())
         for row in view.get("credits") or ():
             cards.extend(row["roles"])
-        return cards
+        samples = view.get("rules_samples") or {}
+        return cards + list(samples.get("shows", ())) + list(samples.get("cast", ()))
+
+    # ── the lobby ─────────────────────────────────────────────────────────
+    def lobby_rules(self, view):
+        """How to play in three pictures: the vote on the show, casting each player, and a role going to whoever
+        most cast in it."""
+        samples = view.get("rules_samples") or {}
+        if not samples:
+            return None
+        scoring = view["scoring"]
+        return party_lobby.Rules(
+            goal="Cast your friends as characters, picking **who most people will**.",
+            steps=(("Everyone votes for **the show** to cast.",
+                    lambda canvas, box: self._rules_vote(canvas, box, samples["shows"])),
+                   ("Secretly **cast each player** as one of its characters, **yourself included**.",
+                    lambda canvas, box: self._rules_cast(canvas, box, samples["cast"])),
+                   ("Each role goes to whoever **most people** cast in it.",
+                    lambda canvas, box: self._rules_role(canvas, box, samples["cast"][1]))),
+            scoring=(("pts", scoring["agree"], "**Each role** you cast like the group"),
+                     ("pts", scoring["yourself"], "**Landing the role** you cast yourself in")),
+            ending=party_lobby.game_end(view))
+
+    def _rules_vote(self, canvas, box, shows):
+        """Three shows on the ballot with their voters, the winner in gold."""
+        x0, y0, x1, y1 = box
+        k = party_lobby.scale(self)
+        names = party_lobby.SAMPLE_NAMES
+        votes = ((names[0], names[3], names[4]), (names[1],), (names[2], names[5]))
+        chip_row, gap = round(30 * k), round(22 * k)
+        w = min(round((x1 - x0 - 2 * gap) / 3), round((y1 - y0 - 3 * chip_row - 12 * k) * IMAGE_ASPECT))
+        h = round(w / IMAGE_ASPECT)
+        left = round((x0 + x1 - (3 * w + 2 * gap)) / 2)
+        top = y0 + max(0, round((y1 - y0 - h - 12 * k - 3 * chip_row) / 2))
+        for index, (show, voters) in enumerate(zip(shows, votes)):
+            x = left + index * (w + gap)
+            self._card(canvas, x, top, w, h, card=show)
+            draw = ImageDraw.Draw(canvas)
+            if index == 0:
+                self._gold_frame(draw, x, top, w, h)
+            for number, voter in enumerate(voters):
+                party_lobby.centred_chip(self, draw, x + w / 2, top + h + 12 * k + chip_row * (number + .5), voter,
+                                         round(20 * k))
+
+    def _rules_cast(self, canvas, box, cast):
+        """Three characters, each with the player you cast as them: you're one of them."""
+        x0, y0, x1, y1 = box
+        k = party_lobby.scale(self)
+        names = party_lobby.SAMPLE_NAMES
+        chosen = ((names[4], None), (names[0], None), (names[1], "YOU"))
+        chip_h, gap = round(44 * k), round(22 * k)
+        w = min(round((x1 - x0 - 2 * gap) / 3), round((y1 - y0 - chip_h - 10 * k) * IMAGE_ASPECT))
+        h = round(w / IMAGE_ASPECT)
+        left = round((x0 + x1 - (3 * w + 2 * gap)) / 2)
+        top = round(y0 + (y1 - y0 - h - chip_h - 10 * k) / 2)
+        for index, (person, (name, label)) in enumerate(zip(cast, chosen)):
+            x = left + index * (w + gap)
+            self._card(canvas, x, top, w, h, card=person)
+            party_lobby.centred_chip(self, ImageDraw.Draw(canvas), x + w / 2, top + h + 10 * k + chip_h / 2, name,
+                                     round(24 * k), label=label)
+
+    def _rules_role(self, canvas, box, person):
+        """A character with the player who got the role on its plate, and how many cast each player in it."""
+        x0, y0, x1, y1 = box
+        k = party_lobby.scale(self)
+        names = party_lobby.SAMPLE_NAMES
+        h = y1 - y0 - round(10 * k)
+        w = min(round(h * CARD_ASPECT), round((x1 - x0) * .48))
+        h = round(w / CARD_ASPECT)
+        x, top = x0 + round(24 * k), round(y0 + (y1 - y0 - h) / 2)
+        self._card(canvas, x, top, w, h, card=person, caption=person["name"], wrap=2, plate=names[0],
+                   plate_colors=self.colors(names[0]))
+        draw = ImageDraw.Draw(canvas)
+        ink = _panel_colors(False)[1]
+        tx, ty = x + w + round(30 * k), top + round(24 * k)
+        draw.text((tx, ty), "CAST AS", font=_font(round(20 * k)), fill=(*ink[:3], 190), anchor="lm")
+        for index, (name, count) in enumerate(((names[0], 4), (names[3], 1), (names[4], 1))):
+            mid = ty + round(46 * k) + index * round(48 * k)
+            chip_w = self._name_chip(draw, tx, mid, name, _font(round(26 * k)))
+            draw.text((tx + chip_w + round(12 * k), mid), f"\u00d7{count}", font=_font(round(26 * k)), fill=ink,
+                      anchor="lm")
 
     def _animation(self, view, since):
         phase = view["phase"]

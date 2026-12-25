@@ -7,6 +7,7 @@ stays off the timeline and doesn't count.
 
 from collections import Counter
 from dataclasses import dataclass
+import random
 
 from _app_scripts.queue_round import party_history
 from _app_scripts.queue_round.party_game import ALL_IN_SECONDS, PartyGame, token_flight
@@ -17,6 +18,7 @@ MIN_PLAYERS = 1         # fine solo too
 TOKEN_LINGER = 1.0      # every pick in its gap for a moment before the answer
 CARDS_PER_RECAP = 5     # completed placements, including ones nobody scored on
 RECAP_SECONDS = 5       # time to show the standings before the next card
+SAMPLE_CARDS = 4        # the lobby's pictures: a timeline of three years and the anime placed on it
 
 
 def tokens_seconds(count):
@@ -79,6 +81,7 @@ class Game(PartyGame):
         self.outcomes = {}          # player -> "correct", "close" (one off) or None, for the current card
         self._place_starting_cards(max(1, settings.start_cards))
         self.upcoming = self._draw()
+        self.samples = None         # the lobby's sample timeline and anime (see rules_samples)
 
     def _place_starting_cards(self, count):
         """The cards on the timeline at the start: well-known ones spread evenly across the deck's years
@@ -286,6 +289,30 @@ class Game(PartyGame):
             "points": {names[key]: points for key, points in self.results.items() if points},
         }
 
+    def rules_samples(self):
+        """For the lobby's pictures, picked once: three well-known anime from different years on a timeline and one
+        to place between two of them. They leave the deck, years and all, so none is dealt knowing its year."""
+        if self.samples is None:
+            rng = random.Random()
+            self.samples = {}
+            for tier in sorted(self.tiers):
+                pile = self.tiers[tier]
+                by_year = {}
+                for card in pile[:max(SAMPLE_CARDS, len(pile) // 2)]:      # the next to be dealt are kept
+                    by_year.setdefault(self.cards[card].year, []).append(card)
+                if len(by_year) < SAMPLE_CARDS:
+                    continue
+                picked = sorted((rng.choice(by_year[year]) for year in rng.sample(sorted(by_year), SAMPLE_CARDS)),
+                                key=lambda card: self.cards[card].year)
+                for card in picked:
+                    pile.remove(card)
+                place = rng.randrange(1, SAMPLE_CARDS - 1)
+                timeline = picked[:place] + picked[place + 1:]
+                self.samples = {"timeline": [self.card_view(card, dated=True) for card in timeline],
+                                "card": self.card_view(picked[place], dated=True), "correct": place}
+                break
+        return self.samples
+
     def card_view(self, card_id, dated=False):
         card = self.cards[card_id]
         view = {"id": card.id, "title": card.title, "cover": card.cover}
@@ -344,4 +371,5 @@ class Game(PartyGame):
             "seats": [{"name": self.seats[player].name} for player in self.rotation
                       if player in active and self.phase == "lobby"],
             "standings": self._standings_view(key, shown_points),
+            "rules_samples": self.rules_samples() if key is None and self.phase == "lobby" else None,
         }

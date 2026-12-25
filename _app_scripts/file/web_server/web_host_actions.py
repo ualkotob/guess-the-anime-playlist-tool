@@ -338,10 +338,11 @@ def _handle_host_action(action: str, data: dict):
                         'toggle_higher_lower', 'toggle_majority', 'toggle_fake_title', 'toggle_fan_art',
                         'toggle_hot_takes', 'toggle_whod_win', 'toggle_safe_bet', 'toggle_plot_points',
                         'toggle_vibe_check', 'toggle_bidding_war', 'toggle_witness', 'toggle_casting',
-                        'toggle_cash_out', 'toggle_getting_warmer', 'toggle_ranking', 'toggle_not_this_year'):
-            from _app_scripts.queue_round import (bidding_war, cash_out, casting, crossover, fake_title, fan_art, getting_warmer,
-                                                  higher_lower, hot_takes, imposter, majority, not_this_year, plot_points, ranking,
-                                                  safe_bet, storyteller, timeline, vibe_check, whod_win, witness)
+                        'toggle_cash_out', 'toggle_getting_warmer', 'toggle_ranking', 'toggle_not_this_year',
+                        'toggle_bingo', 'toggle_abridged', 'toggle_overlap'):
+            from _app_scripts.queue_round import (abridged, bidding_war, bingo, cash_out, casting, crossover, fake_title, fan_art, getting_warmer,
+                                                  higher_lower, hot_takes, imposter, majority, not_this_year, overlap, plot_points,
+                                                  ranking, safe_bet, storyteller, timeline, vibe_check, whod_win, witness)
             game = {'toggle_storyteller': storyteller, 'toggle_timeline': timeline, 'toggle_imposter': imposter,
                     'toggle_crossover': crossover,
                     'toggle_higher_lower': higher_lower,
@@ -350,7 +351,8 @@ def _handle_host_action(action: str, data: dict):
                     'toggle_plot_points': plot_points, 'toggle_vibe_check': vibe_check,
                     'toggle_bidding_war': bidding_war, 'toggle_witness': witness, 'toggle_casting': casting,
                     'toggle_cash_out': cash_out, 'toggle_getting_warmer': getting_warmer,
-                    'toggle_ranking': ranking, 'toggle_not_this_year': not_this_year}[action]
+                    'toggle_ranking': ranking, 'toggle_not_this_year': not_this_year,
+                    'toggle_bingo': bingo, 'toggle_abridged': abridged, 'toggle_overlap': overlap}[action]
             game.toggle_queue(lambda message, error=False: web_server.push_party_queue_message(
                 data.get('_sid'), message, error=error))
         elif action in ('stop_queues', 'stop_lightning'):

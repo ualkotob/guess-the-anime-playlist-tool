@@ -10,11 +10,12 @@ The bottom of the screen is kept for the anime's info popup from the first quest
 
 from PIL import Image, ImageDraw
 
+from _app_scripts.queue_round import party_lobby
 from _app_scripts.queue_round.party_stage import (
     CARD_ASPECT, RECAP_DONE, WHITE, PartyStage, _fit, _font, _mid_ink, _need_more, _panel_colors, _smooth, _width,
 )
 from _app_scripts.queue_round.ranking_game import (
-    FILL_FLY, FILL_LEAD, FILL_STEP, FIRST_GROW, FIRST_HOLD, FIRST_FLY, FIRST_LAND, WHERE, ordinal,
+    FILL_FLY, FILL_LEAD, FILL_STEP, FIRST_GROW, FIRST_HOLD, FIRST_FLY, FIRST_LAND, WHERE, WHICH, ordinal,
 )
 
 
@@ -92,7 +93,59 @@ class Stage(PartyStage):
         return info_text(view, self.join_url)
 
     def _cover_cards(self, view):
-        return list(view.get("board") or ())
+        return list(view.get("board") or ()) + list((view.get("rules_samples") or {}).get("board", ()))
+
+    # ── the lobby ─────────────────────────────────────────────────────────
+    def lobby_rules(self, view):
+        """How to play in three pictures: a ranking on the player page, a question about the room's ranking, and
+        its answer."""
+        samples = view.get("rules_samples") or {}
+        if not samples:
+            return None
+        return party_lobby.Rules(
+            goal="Predict **the room's ranking**, made from everyone's own.",
+            steps=((f"Everyone sees a **prompt** and the same **{view['size']} anime**, and ranks their **top "
+                    f"{view['k']}** in secret.", lambda canvas, box: self._rules_rank(canvas, box, samples)),
+                   ("The rankings add up to **the room's ranking**. Then guess it, **one question** at a time.",
+                    lambda canvas, box: self._rules_question(canvas, box, samples, view, answered=False)),
+                   ("Each **right answer** scores.",
+                    lambda canvas, box: self._rules_question(canvas, box, samples, view, answered=True))),
+            scoring=(("pts", view["scoring"]["right"], "**Each right answer**"),),
+            ending=party_lobby.game_end(view))
+
+    def _rules_rank(self, canvas, box, samples):
+        """The prompt over the anime, three of them numbered as someone ranks them."""
+        x0, y0, x1, y1 = box
+        prompt_h = round((y1 - y0) * .3)
+        self._draw_prompt(canvas, (x0, y0, x1, y0 + prompt_h), samples["prompt"])
+        top = y0 + prompt_h + round((y1 - y0) * .06)
+        card_w, card_h, xs = self._row(len(samples["board"]), (x0, top, x1, y1), y1 - top)
+        for card, x, number in zip(samples["board"], xs, (2, None, 1, 3)):
+            self._anime_card(canvas, (x, top + (y1 - top - card_h) // 2, card_w, card_h), card, number=number)
+
+    def _rules_question(self, canvas, box, samples, view, answered):
+        """"Which anime came 2nd?" over the room's ranking, its places empty; answered, the second filled in and
+        who got it."""
+        x0, y0, x1, y1 = box
+        names = party_lobby.SAMPLE_NAMES
+        band_h = round((y1 - y0) * .38)
+        players = [{"name": name, "done": True} for name in names[:2]] + [{"name": names[2], "done": False}]
+        question = {"kind": WHICH, "text": "Which anime came 2nd?", "place": 2, "anime": samples["second"],
+                    "right": [names[0], names[2]]}
+        self._draw_band(canvas, {"phase": "reveal" if answered else "question", "question": question,
+                                 "players": players, "board": samples["board"], "scoring": view["scoring"]},
+                        (x0, y0, x1, y0 + band_h), 99.0)
+        top = y0 + band_h + round((y1 - y0) * .06)
+        card_w, card_h, xs = self._row(len(samples["board"]), (x0, top, x1, y1), y1 - top)
+        top += (y1 - top - card_h) // 2
+        draw = ImageDraw.Draw(canvas)
+        for place, x in enumerate(xs, 1):
+            if place == 2:
+                self._frame(draw, x, top, card_w, card_h)
+            if place == 2 and answered:
+                self._anime_card(canvas, (x, top, card_w, card_h), samples["board"][samples["second"]], thick=True)
+            else:
+                self._empty_place(canvas, (x, top, card_w, card_h), place)
 
     def _reserved_bottom(self, view, h):
         return round(h * STRIP_SHARE) if view["phase"] in ("locked", "question", "reveal", "final") else 0

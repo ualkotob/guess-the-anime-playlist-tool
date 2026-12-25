@@ -22,12 +22,14 @@ Anyone playing can rank while rankings are open and answer any question, so play
 
 from collections import Counter
 from dataclasses import dataclass, field
+import random
 
 from _app_scripts.queue_round import party_history
 from _app_scripts.queue_round.party_game import ALL_IN_SECONDS, RECAP_SECONDS, PartyGame
 
 
 TITLE = "Ranking"
+SAMPLE_BOARD = 4        # the lobby's anime
 MIN_PLAYERS = 2
 MIN_BALLOTS = 2         # a combined ranking needs at least two
 MIX = (5, 2, 1)         # well known : middling : obscure on a board, scaled to its size
@@ -139,6 +141,7 @@ class Game(PartyGame):
         self.board = []             # card ids, in the order they're shown
         self.size = 0               # anime on this round's board
         self.k = 0                  # anime each player ranks this round
+        self.samples = None         # the lobby's sample prompt and anime (see rules_samples)
         self._clear_round()
 
     @staticmethod
@@ -443,6 +446,22 @@ class Game(PartyGame):
         card = self.cards[card_id]
         return {"id": card.id, "title": card.title, "cover": card.cover}
 
+    def rules_samples(self):
+        """For the lobby's pictures, picked once: a prompt and four well-known anime, the room's second place among
+        them."""
+        if self.samples is None:
+            rng = random.Random()
+            cards = list(self.cards.values())
+            least = min((card.tier for card in cards), default=0)
+            known = [card for card in cards if card.tier == least]
+            known = known if len(known) >= SAMPLE_BOARD else cards
+            self.samples = {}
+            if len(known) >= SAMPLE_BOARD and self.groups_of:
+                self.samples = {"prompt": rng.choice(sorted(self.groups_of)),
+                                "board": [self.card_view(card.id) for card in rng.sample(known, SAMPLE_BOARD)],
+                                "second": rng.randrange(SAMPLE_BOARD)}
+        return self.samples
+
     def player_view(self, now, key, host=False):
         return self.view(now, key)
 
@@ -519,6 +538,7 @@ class Game(PartyGame):
             "scoring": {"right": self.settings.right},
             "playing": self._playing(now),
             "last_turn": phase == "recap" and self._limits_reached(),
+            "rules_samples": self.rules_samples() if key is None and phase == "lobby" else None,
             "seats": [{"name": name[player]} for player in self.rotation if player in active and phase == "lobby"],
             "standings": self._standings_view(key, self.results if phase in ("reveal", "final", "recap") else None),
         }

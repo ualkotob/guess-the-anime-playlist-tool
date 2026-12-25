@@ -2,23 +2,29 @@
 it's up.
 
 A deck (a round) is one anime for each of the last 33 years (not_this_year_deck). Nine are set aside unseen and the
-other 24 turn up one at a time. On your turn you take the anime, with every chip on it, or say "not this year" and
-put a chip on it, and it moves on to the next player. With no chips you have to take it. Whoever takes it sees its
+other 24 turn up one at a time. On your turn you take the anime, with every chip on it, or pass: put a chip on it, and
+it moves on to the next player. With no chips you have to take it. Whoever takes it sees its
 year with everyone else, and turns up the next one. Time's up passes for you if you have a chip, and takes if you
 don't; an away player's turn does the same after a short beat, so nobody wins by being away.
 
 Old anime are cheap and new ones expensive: the oldest year costs 3 and each year after it one more. A run of years
-in a row costs only its oldest. At the end of the deck, the years set aside are shown, then everyone's chips, the
+in a row costs only its oldest.
+
+Show the years (a setting, to learn the rules): each anime's year and cost show while it's up, so it plays as No
+Thanks! with anime, and a take has no year to roll in. It's fixed for a deck, so turning it off mid-game hides the
+years from the next deck on. At the end of the deck, the years set aside are shown, then everyone's chips, the
 secret all deck, from the highest score down to the winner: each run's oldest card added up, minus chips. Lowest
-wins. The deck pays by finishing order: points for each quarter of the other players you finish ahead of. Ties
-share the average points for their occupied places, rounded down. A deck
+wins. The deck pays by finishing order: first place gets the points setting, last gets nothing, and the places
+between are spread evenly to the nearest point. Ties share the average points for their occupied places, rounded
+down. A deck
 the host ends early pays nothing. Players who arrive during a deck play from the next one.
 """
 
 from dataclasses import dataclass
+import random
 
 from _app_scripts.queue_round.not_this_year_deck import LOWEST, SET_ASIDE, YEARS, cards_total, cost, deal, runs
-from _app_scripts.queue_round.party_game import PartyGame, quarter_points
+from _app_scripts.queue_round.party_game import PartyGame, place_points
 
 
 TITLE = "Not This Year"
@@ -32,6 +38,12 @@ COUNT_HOLD = 5.0        # ...then the places and points
 RESULTS_SECONDS = 8.0   # the overall standings between decks
 YEAR_AT = 1.8           # seconds into a take when the screen's odometer lands the year; the player page holds it back
                         # until then, so nobody reads it there first
+OPEN_YEAR_AT = 0.6      # ...with the years shown there's nothing to roll in: the info comes once the pile's swept up
+
+
+def year_at(open_years):
+    """Seconds into a take when its year is out on the screen (the info popup and the ruler wait for it)."""
+    return OPEN_YEAR_AT if open_years else YEAR_AT
 
 
 def chips_for(players):
@@ -48,7 +60,8 @@ class Settings:
     rounds: int = 0         # decks per game; 0 plays on until the host ends it
     turn: int = 10          # seconds for each turn, plus FIRST_TURN_EXTRA on a new anime
     reveal: int = 5         # seconds on each take: the year rolls in, then the title and the anime's info
-    points: int = 2         # points for each quarter of the other players you finish a deck ahead of
+    points: int = 8         # first place's points in a deck; the places after get evenly less, down to 0 for last
+    open_years: bool = False    # each anime's year shows while it's up: a way to learn the rules (from the next deck)
 
 
 class Game(PartyGame):
@@ -79,6 +92,9 @@ class Game(PartyGame):
         self.results = {}           # at the count: player -> {"cards", "chips", "score", "place", "points"}
         self.order = []             # the count's order: the highest score first, the winner last
         self.awarded = True         # the count's points have gone to the scoreboard
+        self.open_years = False     # this deck shows each anime's year while it's up (the setting, as the deck began)
+        self.was_open = False       # ...and the deck before it did
+        self.samples = None         # the lobby's sample anime (see rules_samples)
 
     def _round_limit(self):
         return self.settings.rounds
@@ -113,6 +129,7 @@ class Game(PartyGame):
         self.current, self.pile, self.passes, self.last = None, 0, 0, None
         self.results, self.order, self.awarded = {}, [], True
         self.deck_index += 1
+        self.was_open, self.open_years = self.open_years, self.settings.open_years
         self._mark_played(players)
         self._set_phase("deal", now, DEAL_SECONDS)
 
@@ -175,7 +192,7 @@ class Game(PartyGame):
         for key in self.players:
             place = 1 + sum(scores[other] < scores[key] for other in self.players)
             tied = sum(score == scores[key] for score in scores.values())
-            points = sum(quarter_points(len(self.players) - rank, others, self.settings.points)
+            points = sum(place_points(len(self.players) - rank, others, self.settings.points)
                          for rank in range(place, place + tied)) // tied
             self.results[key] = {"cards": scores[key] + self.chips[key], "chips": self.chips[key],
                                  "score": scores[key], "place": place,
@@ -206,7 +223,7 @@ class Game(PartyGame):
 
     # ── actions ───────────────────────────────────────────────────────────
     def submit(self, key, event, now):
-        """Take it, or pass ("not this year"): only the player whose turn it is, on this turn, before time's up. A pass
+        """Take it, or pass: only the player whose turn it is, on this turn, before time's up. A pass
         needs a chip. Final once it lands."""
         if (self.phase != "turn" or self.paused or key != self._player() or key not in self._active()
                 or event.get("game") != self.id or event.get("turn") != self.turn or event.get("phase") != "turn"
@@ -274,7 +291,7 @@ class Game(PartyGame):
 
     def deck_record(self):
         """The deck's count, for the session log."""
-        return {"deck": self.deck_index,
+        return {"deck": self.deck_index, "open_years": self.open_years,
                 "players": [{"name": self.seats[key].name, "years": sorted(self._years(key)), **self.results[key]}
                             for key in self.order],
                 "set_aside": sorted(self.cards[card_id].year for card_id in self.out)}
@@ -285,6 +302,40 @@ class Game(PartyGame):
         if year:
             view["year"] = card.year
         return view
+
+    def rules_samples(self):
+        """Anime for the lobby's pictures, picked once from the pool: one for an anime up (its year hidden, unless the
+        years are shown) and a run of two years in a row, well-known ones where the pool has them. The run's years
+        show, so the decks prefer other anime for those two years."""
+        if self.samples is None:
+            rng = random.Random()
+            by_year = {}
+            for card in self.pool.cards:
+                if self.first <= card.year < self.first + YEARS:
+                    by_year.setdefault(card.year, []).append(card)
+            known = {year: min(card.tier for card in cards) for year, cards in by_year.items()}
+            middle = self.first + YEARS / 2
+
+            def pick(year):
+                return rng.choice([card for card in by_year[year] if card.tier == known[year]])
+
+            pairs = sorted((year for year in by_year if year + 1 in by_year),
+                           key=lambda year: (known[year] + known[year + 1], abs(year - middle)))
+            if pairs:
+                best = [year for year in pairs if known[year] + known[year + 1] == known[pairs[0]] + known[pairs[0] + 1]]
+                year = rng.choice(best[:8])
+                run = [pick(year), pick(year + 1)]
+            else:
+                run = [pick(next(iter(by_year)))] if by_year else []
+            others = [card for year, cards in by_year.items() if year not in {card.year for card in run}
+                      for card in cards]
+            least = min((card.tier for card in others), default=0)
+            hidden = rng.choice([card for card in others if card.tier == least]) if others else None
+            for card in run:
+                self.ages[card.id] = 0
+            self.samples = {"hidden": self.card_view(hidden.id) if hidden else None,
+                            "run": [self.card_view(card.id) for card in run]}
+        return self.samples
 
     def _run_view(self, key):
         """A collection as runs, oldest first, each with its cost."""
@@ -319,6 +370,7 @@ class Game(PartyGame):
         current = self.current if phase in ("turn", "reveal") else None
         revealed = phase == "reveal"
         counting = phase == "count" or (phase in ("recap", "finished") and bool(self.results) and self.awarded)
+        open_years = self.open_years if in_deck else self.settings.open_years      # (between decks: the next one's)
         players = []
         if self.players and phase not in ("lobby", "waiting"):
             for index, player in enumerate(self.players):
@@ -343,8 +395,11 @@ class Game(PartyGame):
             **self._base_view(now, key),
             "deck_number": self.deck_index,
             "first_year": self.first, "years": YEARS, "lowest": LOWEST, "set_aside": SET_ASIDE,
-            "current": (self.card_view(current, year=revealed)
+            "current": (self.card_view(current, year=revealed or open_years)
                         if current else None),
+            "open_years": open_years,
+            # A new deck that hides the years after one that showed them: the screen says so as it's dealt.
+            "years_hidden_now": phase == "deal" and not open_years and self.was_open,
             "pile": self.pile if current else 0,
             "passes": self.passes if current else 0,
             "left": len(self.deck) if in_deck else 0,
@@ -355,7 +410,7 @@ class Game(PartyGame):
             "last": self._last_view(full, key),
             # A take: how long until the screen lands its year (the player page waits for it).
             "year_in": (round(max(0.0, self.clock_start + YEAR_AT - self._clock(now)), 2)
-                        if phase == "reveal" and self.clock_start is not None else 0),
+                        if phase == "reveal" and self.clock_start is not None and not open_years else 0),
             "upcoming": self.card_view(upcoming, title=False, year=False) if upcoming else None,
             "players": players,
             "order": [self.seats[player].name for player in self.order] if counting else [],
@@ -366,6 +421,8 @@ class Game(PartyGame):
             "can_pass": my_turn and self.chips[key] > 0,
             "watching": key is not None and not dealt and key in self.seats and in_deck,
             "chips_each": chips_each,
+            # The lobby's pictures (the screen's alone: the player page has no use for them).
+            "rules_samples": self.rules_samples() if full and phase in ("lobby", "waiting") else None,
             "scoring": {"points": self.settings.points, "turn": self.settings.turn,
                         "first_turn_extra": FIRST_TURN_EXTRA},
             # The anime's theme: while it's up and through its take; the last one taken carries on under the count

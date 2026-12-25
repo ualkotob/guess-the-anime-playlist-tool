@@ -3593,8 +3593,10 @@ HTML = r"""<!DOCTYPE html>
   <script>
     (function() {
       function _scaleUI() {
-        var scale = Math.min(window.innerWidth / 500, window.innerHeight / 780);
-        document.documentElement.style.zoom = Math.max(scale, 1.0);
+        var scale = Math.max(Math.min(window.innerWidth / 500, window.innerHeight / 780), 1.0);
+        document.documentElement.style.zoom = scale;
+        // Viewport units ignore the zoom: a box sized by them divides by this to fit the window.
+        document.documentElement.style.setProperty('--ui-zoom', scale);
       }
       _scaleUI();
       window.addEventListener('resize', () => { _scaleUI(); _scFitScroll(); _plRefreshTrunc(); });
@@ -10416,13 +10418,17 @@ HTML = r"""<!DOCTYPE html>
                       data.casting_queued || data.casting_active || data.cash_out_queued || data.cash_out_active ||
                       data.getting_warmer_queued || data.getting_warmer_active ||
                       data.ranking_queued || data.ranking_active ||
-                      data.not_this_year_queued || data.not_this_year_active),
+                      data.not_this_year_queued || data.not_this_year_active ||
+                      data.bingo_queued || data.bingo_active ||
+                      data.abridged_queued || data.abridged_active ||
+                      data.overlap_queued || data.overlap_active),
         'lt_dice': data.light_mode === 'variety',
         'yt':      !!data.yt_queued,
         'fl':      !!data.fl_queued,
         'party': ['fake_title', 'fan_art', 'higher_lower', 'hot_takes', 'imposter', 'majority', 'plot_points',
                   'safe_bet', 'storyteller', 'timeline', 'vibe_check', 'whod_win', 'bidding_war', 'witness',
-                  'casting', 'cash_out', 'getting_warmer', 'ranking', 'not_this_year'].some(
+                  'casting', 'cash_out', 'getting_warmer', 'ranking', 'not_this_year', 'bingo', 'abridged',
+                  'overlap'].some(
           key => data[key + '_queued'] || data[key + '_active']),
         'storyteller': !!data.storyteller_queued,
         'timeline': !!data.timeline_queued,

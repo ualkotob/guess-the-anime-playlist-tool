@@ -21,15 +21,17 @@ stays as it is), or nobody picking.
 
 from collections import Counter
 from dataclasses import dataclass
+import random
 
 from _app_scripts.queue_round import party_history
 from _app_scripts.queue_round.party_game import (
     ALL_IN_SECONDS, RECAP_SECONDS, REROLL, PartyGame, quarter_points, quarter_points_text, token_flight,
 )
-from _app_scripts.queue_round.plot_points_words import Titles, load_words
+from _app_scripts.queue_round.plot_points_words import Titles, load_words, words_of
 
 
 TITLE = "Plot Points"
+SAMPLE_BOARD = 9        # the lobby's board: 3 by 3
 MIN_PLAYERS = 2
 BOARD = 16              # 4 rows of 4
 COLUMNS = 4
@@ -64,6 +66,14 @@ class Card:
     tracks: tuple = ()
     metadata_entry: str | None = None
     tier: int = 0           # popularity group: 0 well known, 1 middling, 2 obscure
+    tags: tuple = ()        # its central AniList tags, genres and MAL themes, for the lobby's sample words
+
+
+def fits_tag(word, tags):
+    """Whether a board word is one of these tags or genres, in any of its forms ("Demon" and "Demons")."""
+    names = {words_of(tag) for tag in tags}
+    names |= {(*name[:-1], name[-1][:-1]) for name in names if name and name[-1].endswith("s")}
+    return any(form in names for form in word.forms)
 
 
 def board_places(choice, size):
@@ -112,6 +122,7 @@ class Game(PartyGame):
         self.found = {}             # guesser -> how many of the two words they found
         self.results = {}           # player -> points this round
         self.scored = False
+        self.samples = None         # the lobby's sample anime and words (see rules_samples)
         self._fill_board()
 
     def _round_limit(self):
@@ -399,6 +410,33 @@ class Game(PartyGame):
         card = self.cards[card_id]
         return {"id": card.id, "title": card.title, "cover": card.cover}
 
+    def rules_samples(self):
+        """For the lobby's pictures, picked once: three anime to choose from (well known, middling, obscure), the
+        first with two words it has as tags or genres, on a small board of words it doesn't (none in its titles)."""
+        if self.samples is None:
+            rng = random.Random()
+            cards = list(self.cards.values())
+            rng.shuffle(cards)
+            cards.sort(key=lambda card: card.tier)
+            self.samples = {}
+            for card in cards:
+                titles = self.titles[card.id]
+                fitting = [word for word in self.words.values() if fits_tag(word, card.tags)]
+                pair = [word for word in fitting if not titles.gives_away(word)]
+                others = [word for word in self.words.values() if word not in fitting and not titles.gives_away(word)]
+                if len(pair) < 2 or len(others) < SAMPLE_BOARD - 2:
+                    continue
+                board = rng.sample(pair, 2) + rng.sample(others, SAMPLE_BOARD - 2)
+                found = {board[0].text, board[1].text}
+                rng.shuffle(board)
+                offers = [card] + [rng.choice(group) for tier in (1, 2)
+                                   if (group := [other for other in cards if other.tier == tier and other is not card])]
+                self.samples = {"anime": self.card_view(card.id), "offers": [offer.title for offer in offers],
+                                "board": [word.text for word in board],
+                                "pair": [place for place, word in enumerate(board) if word.text in found]}
+                break
+        return self.samples
+
     def player_view(self, now, key, host=False):
         return self.view(now, key)
 
@@ -454,6 +492,7 @@ class Game(PartyGame):
                                      and len(self.picks.get(player, ())) < PICKS))],
             "playing": self.anime if out and phase != "finished" else None,
             "last_turn": phase == "recap" and self._limits_reached(),
+            "rules_samples": self.rules_samples() if key is None and phase == "lobby" else None,
             "seats": [{"name": self.seats[player].name} for player in self.rotation
                       if player in active and phase == "lobby"],
             "standings": self._standings_view(key, Counter(self.results) if phase in ("answer", "recap") else None),

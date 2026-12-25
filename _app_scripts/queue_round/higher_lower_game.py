@@ -6,6 +6,7 @@ call and nobody's made one yet that round."""
 from collections import Counter
 from dataclasses import dataclass
 import math
+import random
 
 from _app_scripts.queue_round import party_history
 from _app_scripts.queue_round.party_game import ALL_IN_SECONDS, RECAP_SECONDS, PartyGame, token_flight
@@ -115,12 +116,43 @@ class Game(PartyGame):
         self.asked = []             # this round's questions, for the log
         self.results = {}           # player -> points for the round
         self.scored = False
+        self.samples = None         # the lobby's sample pair (see rules_samples)
 
     def _round_limit(self):
         return self.settings.rounds
 
     def _measures(self):
         return [measure for measure in MEASURES if getattr(self.settings, measure)] or list(MEASURES)
+
+    def rules_samples(self):
+        """For the lobby's pictures: two well-known anime from different series, picked once, a middling call
+        apart on both measures if it can, shown on the first measure in play."""
+        if self.samples is None:
+            rng = random.Random()
+            cards = [card for card in self.cards.values() if card.score > 0 and card.members > 0]
+            least = min((card.tier for card in cards), default=0)
+            known = [card for card in cards if card.tier == least]
+            known = known if len(known) >= 2 else cards
+            pair = None
+            for _attempt in range(200 if len(known) >= 2 else 0):
+                a, b = rng.sample(known, 2)
+                if a.series and a.series == b.series:
+                    continue
+                pair = pair or (a, b)
+                if all(BANDS[measure]["medium"][0] <= gap(measure, value_of(a, measure), value_of(b, measure))
+                       < BANDS[measure]["medium"][1] for measure in MEASURES):
+                    pair = (a, b)
+                    break
+            self.samples = [{"id": card.id, "title": card.title, "cover": card.cover, "score": card.score,
+                             "members": card.members} for card in pair] if pair else []
+        if not self.samples:
+            return {}
+        measure = self._measures()[0]
+        anchor, challenger = ({"id": card["id"], "title": card["title"], "cover": card["cover"],
+                               "value": card[measure], "text": value_text(measure, card[measure])}
+                              for card in self.samples)
+        return {"measure": measure, "anchor": anchor, "challenger": challenger,
+                "answer": "higher" if challenger["value"] > anchor["value"] else "lower"}
 
     # ── matchups ──────────────────────────────────────────────────────────
     def key_of(self, card):
@@ -381,7 +413,7 @@ class Game(PartyGame):
                    for player in self.rotation if player in active or player in self.picks]
         return {
             **self._base_view(now, key),
-            "measure": self.measure if playing else None,
+            "measure": self.measure if playing else None, "measures": self._measures(),
             "question": self.question, "group": self.settings.group,
             "anchor": self.card_view(self.anchor) if playing and self.anchor else None,
             "challenger": self.card_view(self.challenger, shown=revealed) if playing and self.challenger else None,
@@ -400,6 +432,7 @@ class Game(PartyGame):
             "playing": (self.challenger if revealed else self.anchor) if playing else
             (self.challenger if phase == "recap" else None),
             "last_turn": phase == "recap" and self._limits_reached(),
+            "rules_samples": self.rules_samples() if key is None and phase == "lobby" else None,
             "seats": [{"name": self.seats[player].name} for player in self.rotation
                       if player in active and phase == "lobby"],
             "standings": self._standings_view(key, Counter(self.results) if phase == "recap" else None),

@@ -15,6 +15,7 @@ import math
 
 from PIL import Image, ImageDraw
 
+from _app_scripts.queue_round import party_lobby
 from _app_scripts.queue_round.party_sounds import BID_STEPS
 from _app_scripts.queue_round.party_stage import (
     CAPTION_RATIO, CARD_ASPECT, IMAGE_ASPECT, LABEL_INK, MUTED, RECAP_DONE, TICK_GREEN, WHITE, PartyStage, _fit, _font, _grid, _mid_ink, _smooth,
@@ -138,7 +139,8 @@ class Stage(PartyStage):
         cards += view.get("unsold") or []
         for player in view.get("everyone") or []:
             cards += player["bought"]
-        return cards
+        samples = view.get("rules_samples") or {}
+        return cards + ([samples["lot"]] if samples else [])
 
     def _animation(self, view, since):
         phase = view["phase"]
@@ -224,6 +226,93 @@ class Stage(PartyStage):
             flipped = sum(since >= at for at in self._flips(view))
             return ("card_up", flipped) if flipped else None
         return None
+
+    # ── the lobby ─────────────────────────────────────────────────────────
+    def lobby_rules(self, view):
+        """How to play in three pictures: a player's secret goals, a bid on an anime, and the goals revealed on what
+        they bought."""
+        samples = view.get("rules_samples") or {}
+        if not samples:
+            return None
+        scoring = view["scoring"]
+        goals = list(zip(samples["goals"], (scoring["easy"], scoring["hard"]), (True, False)))
+        price = min(samples["price"], scoring["credits"])
+        rows = [("pts", scoring["easy"], "**Your easier goal**, on an anime you buy"),
+                ("pts", scoring["hard"], "**Your harder goal**, on an anime you buy")]
+        if scoring["savings"]:
+            rows.append(("pts", scoring["savings"], "**Most credits left** at the end"))
+        return party_lobby.Rules(
+            goal="Buy the anime that have your **secret goals**, without running out of **credits**.",
+            steps=(("You get **two secret goals**, each a **genre or tag**. Look out for anime that have them.",
+                    lambda canvas, box: self._rules_goals(canvas, box, goals)),
+                   (f"Anime go up **one at a time**. You have **{scoring['credits']} credits** across all auctions. "
+                    "**Highest bid** wins.", lambda canvas, box: self._rules_bid(canvas, box, samples["lot"], price)),
+                   ("Once they're all sold, **goals are revealed**. Score for yours on the anime you bought.",
+                    lambda canvas, box: self._rules_reveal(canvas, box, samples["lot"], price, goals))),
+            scoring=tuple(rows), ending=party_lobby.game_end(view))
+
+    def _rules_goals(self, canvas, box, goals):
+        """The first sample player's two goals, as their page shows them."""
+        x0, y0, x1, y1 = box
+        k = party_lobby.scale(self)
+        draw = ImageDraw.Draw(canvas)
+        owner = party_lobby.SAMPLE_NAMES[0]
+        chip_h, tag = round(40 * k), _font(round(40 * k))
+        row_h, gap = round(tag.size * 1.4), round(18 * k)
+        top = y0 + (y1 - y0 - chip_h - 2 * row_h - gap) / 2
+        party_lobby.centred_chip(self, draw, (x0 + x1) / 2, top + chip_h / 2, owner, round(22 * k),
+                                 label=f"{owner.upper()}'S SECRET GOALS")
+        y = top + chip_h + round(10 * k)
+        for name, points, _found in goals:
+            text = f"{name}  +{points}"
+            font = tag
+            while _width(font, text) + font.size > x1 - x0 - 20 * k and font.size > 10:
+                font = _font(font.size - 1)
+            width = round(_width(font, text)) + 2 * round(font.size * .45)
+            self._label_tag(draw, text, round((x0 + x1 - width) / 2), y + row_h / 2, font, WHITE)
+            y += row_h + gap
+
+    def _rules_bid(self, canvas, box, lot, price):
+        """The anime up for auction beside its top bid."""
+        x0, y0, x1, y1 = box
+        k = party_lobby.scale(self)
+        w = min(round((y1 - y0) * CARD_ASPECT), round((x1 - x0) * .42))
+        h = round(w / CARD_ASPECT)
+        top, gap = y0 + (y1 - y0 - h) // 2, round(14 * k)
+        left = round(x0 + (x1 - x0 - w - gap - w * 1.25) / 2)
+        self._card(canvas, left, top, w, h, card=lot, caption=lot["title"], wrap=2, thick=True)
+        panel = (left + w + gap, top, round(left + w + gap + w * 1.25), top + h)
+        ink = self._panel(ImageDraw.Draw(canvas), panel)
+        self._draw_bid(canvas, {"leader": party_lobby.SAMPLE_NAMES[0], "price": price}, panel, ink, 99)
+
+    def _rules_reveal(self, canvas, box, lot, price, goals):
+        """What the first sample player bought, its price, and their goals beside it: one met, one not."""
+        x0, y0, x1, y1 = box
+        k = party_lobby.scale(self)
+        h = y1 - y0
+        w = round(h * CARD_ASPECT)
+        gap = round(20 * k)
+        texts = [f"{name}  +{points}" for name, points, _found in goals]
+
+        def side_of(font):     # the goals' width, and a tick's
+            return max(round(_width(font, text)) + font.size for text in texts) + round(font.size * 1.4)
+        tag = _font(round(30 * k))
+        while w + gap + side_of(tag) > x1 - x0 - round(12 * k) and tag.size > 10:
+            tag = _font(tag.size - 1)
+        left = round(x0 + (x1 - x0 - w - gap - side_of(tag)) / 2)
+        self._card(canvas, left, y0, w, h, card=lot, caption=lot["title"], wrap=2)
+        self._price_tag(canvas, left + w, y0, w, price)
+        draw = ImageDraw.Draw(canvas)
+        tx, row = left + w + gap, round(tag.size * 1.9)
+        top = y0 + (h - 4 * row) / 2 + row / 2
+        self._name_chip(draw, tx, top, party_lobby.SAMPLE_NAMES[0], _font(round(tag.size * 1.05)))
+        for index, (text, (_name, _points, found)) in enumerate(zip(texts, goals)):
+            mid = top + (index + 1) * row
+            width = self._label_tag(draw, text, tx, mid, tag, WHITE if found else (*_mid_ink()[:3], 255))
+            if found:
+                self._tick(draw, tx + width + round(8 * k), round(mid - tag.size * .55), round(tag.size * 1.1))
+        points = sum(points for _name, points, found in goals if found)
+        self._label_tag(draw, f"+{points} PTS", tx, top + 3 * row, _font(round(tag.size * 1.1)), TICK_GREEN)
 
     # ── pieces ────────────────────────────────────────────────────────────
     def _stamp(self, canvas, x, y, w, h, text, fill, appear=1.0):

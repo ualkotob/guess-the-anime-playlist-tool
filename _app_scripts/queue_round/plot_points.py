@@ -15,6 +15,7 @@ from _app_scripts.queue_round.plot_points_stage import Stage
 
 BANNER = "banners/plot_points_round.webp"      # drawn by tools/build_plot_points_banner.py
 BOOK_BADGE = "\U0001F4D6"       # scoreboard badge for the Clue Giver
+TAG_RANK = 60           # an AniList tag counts for the lobby's sample words when it's this central (0-100)
 
 
 def _coming_up():
@@ -48,6 +49,16 @@ def _franchises(data, key):
     return frozenset(keys)
 
 
+def _tags(data):
+    """Its central AniList tags (no spoilers), genres and MAL themes, for the lobby's sample words."""
+    anilist_id = data.get("anilist")
+    entry = state.metadata.anilist_metadata.get(str(anilist_id)) if anilist_id else None
+    names = [tag["name"] for tag in (entry or {}).get("tags") or () if isinstance(tag, dict) and tag.get("name")
+             and not tag.get("spoiler") and (tag.get("rank") or 0) >= TAG_RANK]
+    names += [*(data.get("genres") or ()), *(data.get("themes") or ())]
+    return tuple(dict.fromkeys(str(name) for name in names))
+
+
 def _build_deck(source, ranges):
     """The playlist's anime, one per franchise, each in its popularity group (on the deck worker)."""
     cards = []
@@ -55,7 +66,7 @@ def _build_deck(source, ranges):
         mal = str(data.get("mal") or data.get("mal_id") or "").strip()
         key = f"mal:{mal}" if mal else f"title:{title.casefold()}"
         cards.append(Card(key, title, data["cover"], _franchises(data, key), _names(data), tuple(themes), entry,
-                          party_session.tier_of(data, ranges)))
+                          party_session.tier_of(data, ranges), _tags(data)))
     return cards
 
 

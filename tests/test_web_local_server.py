@@ -261,6 +261,84 @@ def test_witness_question_and_answer_reach_the_party_action_queue(web_app, monke
     assert web_server.next_party_action() is None
 
 
+def test_bingo_square_reaches_the_party_action_queue(web_app, monkeypatch):
+    monkeypatch.setattr(web_server, "_party_game", "current")
+    monkeypatch.setattr(web_server, "_party_connections", {})
+    monkeypatch.setattr(web_server, "_connected_players", {})
+    monkeypatch.setattr(web_server, "_party_actions", Queue())
+    player = web_server._socketio.test_client(web_app)
+    player.emit("set_name", {"name": "Ann"})
+    player.emit("party_hello", {"key": "b" * 48})
+    action = {"game": "current", "turn": 1, "phase": "call", "deal": 1}
+    for cell in (0, 24):
+        payload = {**action, "cell": cell}
+        assert player.emit("party_action", payload, callback=True) is True
+        assert web_server.next_party_action()[1] == payload
+    for invalid in (None, False, "0", [], -1):
+        assert player.emit("party_action", {**action, "cell": invalid}, callback=True) is False
+    assert web_server.next_party_action() is None
+
+
+def test_overlap_placements_and_solves_reach_the_party_action_queue(web_app, monkeypatch):
+    monkeypatch.setattr(web_server, "_party_game", "current")
+    monkeypatch.setattr(web_server, "_party_connections", {})
+    monkeypatch.setattr(web_server, "_connected_players", {})
+    monkeypatch.setattr(web_server, "_party_actions", Queue())
+    player = web_server._socketio.test_client(web_app)
+    player.emit("set_name", {"name": "Ann"})
+    player.emit("party_hello", {"key": "c" * 48})
+    action = {"game": "current", "turn": 1, "phase": "place"}
+    rules = ["Has a double letter", "Aired in an even year", "Adventure"]
+    for fields in ({"area": 0}, {"area": 7}, {"solve": rules}, {"solve": rules[:2]}, {"solve": None}):
+        payload = {**action, **fields}
+        assert player.emit("party_action", payload, callback=True) is True
+        assert web_server.next_party_action()[1] == payload
+    for fields in ({"area": -1}, {"area": 8}, {"area": True}, {"solve": "Adventure"}, {"solve": []},
+                   {"solve": [None, "Adventure"]}, {"solve": ["x" * 161, "Adventure"]}):
+        assert player.emit("party_action", {**action, **fields}, callback=True) is False
+    assert web_server.next_party_action() is None
+
+
+def test_getting_warmers_tag_sentence_reaches_the_party_action_queue(web_app, monkeypatch):
+    monkeypatch.setattr(web_server, "_party_game", "current")
+    monkeypatch.setattr(web_server, "_party_connections", {})
+    monkeypatch.setattr(web_server, "_connected_players", {})
+    monkeypatch.setattr(web_server, "_party_actions", Queue())
+    player = web_server._socketio.test_client(web_app)
+    player.emit("set_name", {"name": "Ann"})
+    player.emit("party_hello", {"key": "d" * 48})
+    clue = {"game": "current", "turn": 1, "phase": "prepare", "role_revision": 0, "deal": 1, "question": "genre",
+            "tag": "Mostly female cast"}
+    assert player.emit("party_action", clue, callback=True) is True
+    assert web_server.next_party_action()[1] == clue        # the tag too: without it the game reads a comparison
+    for invalid in (1, None, "x" * 65):
+        assert player.emit("party_action", {**clue, "tag": invalid}, callback=True) is False
+    assert web_server.next_party_action() is None
+
+
+def test_every_field_a_party_page_sends_gets_through_to_the_game():
+    """The server passes on only the fields it lists: one a page sends that isn't there never reaches the game (the
+    unit tests call the games directly, so they can't see that)."""
+    import glob
+    import os
+    import re
+
+    folder = os.path.dirname(web_server.__file__)
+    with open(os.path.join(folder, "web_server.py"), encoding="utf-8") as file:
+        source = file.read()
+    listed = re.search(r"data = \{field: data\[field\] for field in \(([^)]*)\)", source)
+    passed = set(re.findall(r"'(\w+)'", listed.group(1)))
+    sent = {}
+    for path in glob.glob(os.path.join(folder, "*_html.py")):
+        with open(path, encoding="utf-8") as file:
+            page = file.read()
+        for body in re.findall(r"(?:Party\.send|\bsend)\(\s*(?:\w+\s*\?\s*)?\{([^{}]*)\}", page):
+            for field in re.findall(r"(?:^|,)\s*([A-Za-z_]\w*)\s*(?::|(?=,|$))", body):
+                sent.setdefault(field, set()).add(os.path.basename(path))
+    assert {"tag", "area", "solve", "cell", "card"} <= set(sent)       # the scan finds them
+    assert {field: pages for field, pages in sent.items() if field not in passed} == {}
+
+
 def test_a_player_in_the_game_opens_and_closes_the_drawing_and_a_new_game_or_leaving_closes_it(web_app, monkeypatch):
     monkeypatch.setattr(web_server, "_party_game", "current")
     monkeypatch.setattr(web_server, "_party_connections", {})
@@ -287,6 +365,21 @@ def test_a_player_in_the_game_opens_and_closes_the_drawing_and_a_new_game_or_lea
     assert web_server.party_ink_watching(sid)
     player.disconnect()
     assert not web_server._party_ink_watchers
+
+
+def test_a_party_image_is_served_as_the_kind_it_is(web_app, monkeypatch):
+    from io import BytesIO
+    from PIL import Image
+
+    monkeypatch.setattr(web_server, "_party_images", {})
+    for token, kind in (("cover", "JPEG"), ("rules-1", "WEBP")):
+        data = BytesIO()
+        Image.new("RGB", (4, 4)).save(data, kind)
+        web_server.set_party_image(token, data.getvalue())
+    client = web_app.test_client()
+    assert client.get("/party_image/cover").mimetype == "image/jpeg"        # Fake Title's censored covers
+    assert client.get("/party_image/rules-1").mimetype == "image/webp"      # the rules' pictures
+    assert client.get("/party_image/gone").status_code == 404
 
 
 def test_text_responses_negotiate_gzip_and_revalidate(web_app, monkeypatch):
@@ -512,3 +605,37 @@ def test_hidden_host_keeps_control_changes_and_catches_up_when_reopened(web_app)
     web_server.push_playback_state(4000, 60000, True, volume=55)
     web_server.push_playback_state(5000, 60000, False, volume=55)
     assert positions(hidden) == [4000, 5000]
+
+
+def test_card_details_go_only_to_the_player_who_asks_and_only_what_the_game_allows(web_app, monkeypatch):
+    monkeypatch.setattr(web_server, "_party_game", "current")
+    monkeypatch.setattr(web_server, "_party_connections", {})
+    monkeypatch.setattr(web_server, "_connected_players", {})
+    asked = []
+
+    def lookup(key, card_id):
+        asked.append((key, card_id))
+        return {"title": "Bleach"} if card_id == "mal:1" else None
+    monkeypatch.setattr(web_server, "_party_card_info", lookup)
+    player = web_server._socketio.test_client(web_app)
+    other = web_server._socketio.test_client(web_app)
+    stranger = web_server._socketio.test_client(web_app)
+    for client, name, key in ((player, "Ann", "a"), (other, "Bob", "b")):
+        client.emit("set_name", {"name": name})
+        client.emit("party_hello", {"key": key * 48})
+    for client in (player, other, stranger):
+        client.get_received()
+
+    def answers(client):
+        return [message["args"][0] for message in client.get_received() if message["name"] == "party_card_info"]
+
+    player.emit("party_card_info", {"game": "current", "id": "mal:1"})
+    player.emit("party_card_info", {"game": "current", "id": "mal:2"})
+    assert answers(player) == [{"game": "current", "id": "mal:1", "card": {"title": "Bleach"}},
+                               {"game": "current", "id": "mal:2", "card": None}]
+    assert answers(other) == []
+    for bad in ({"game": "previous", "id": "mal:1"}, {"game": "current", "id": 1}, {"game": "current", "id": "x" * 65}):
+        player.emit("party_card_info", bad)
+    stranger.emit("party_card_info", {"game": "current", "id": "mal:1"})
+    assert answers(player) == [] and answers(stranger) == []
+    assert [card_id for _key, card_id in asked] == ["mal:1", "mal:2"] and asked[0][0] == asked[1][0]

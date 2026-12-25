@@ -18,6 +18,7 @@ import math
 from PIL import Image, ImageDraw
 
 from _app_scripts.playback import osd_text
+from _app_scripts.queue_round import party_lobby
 from _app_scripts.queue_round.fake_title_game import PICK_MOVE, PICK_WAIT, RISE, SETTLE, VERDICT, pick_step, reveal_plan
 from _app_scripts.queue_round.party_stage import (
     IMAGE_ASPECT, RECAP_DONE, WHITE, PartyStage, _drawable, _fit, _font, _mid_ink, _panel_colors, _smooth, _width,
@@ -114,7 +115,8 @@ class Stage(PartyStage):
         return info_text(view, self.join_url)
 
     def _cover_cards(self, view):
-        return [view["card"]] if view.get("card") else []
+        samples = view.get("rules_samples") or {}
+        return [card for card in (view.get("card"), samples.get("card")) if card]
 
     def _reserved_bottom(self, view, h):
         # Kept the whole round, so the board never moves under the strip or the info popup.
@@ -147,6 +149,67 @@ class Stage(PartyStage):
                 self._draw_titles(canvas, view, side, columns, since if phase == "reveal" else float("inf"))
             if phase in ("write", "vote"):
                 self._draw_strip(canvas, view)
+
+    # ── the lobby ─────────────────────────────────────────────────────────
+    def lobby_rules(self, view):
+        """How to play in three pictures: a censored cover, a fake title typed in, and the titles revealed."""
+        samples = view.get("rules_samples") or {}
+        if not samples:
+            return None
+        scoring = view["scoring"]
+        return party_lobby.Rules(
+            goal="**Spot the real title**, and **fool the others** with your fake one.",
+            steps=(("An anime you've **probably never seen** comes up, its **title hidden**.",
+                    lambda canvas, box: self._rules_cover(canvas, box, samples["card"])),
+                   ("Everyone **makes up a title** for it, one that could pass for the real thing.",
+                    lambda canvas, box: self._rules_write(canvas, box, samples["fakes"][0])),
+                   ("Then everyone **votes** for the one they think is the **real title**.",
+                    lambda canvas, box: self._rules_pick(canvas, box, samples, scoring))),
+            scoring=(("pts", scoring["found"], "**Picking the real title**"),
+                     ("pts", scoring["fooled"], "**Each player** who picks your fake")),
+            ending=party_lobby.game_end(view))
+
+    def _rules_cover(self, canvas, box, card):
+        x0, y0, x1, y1 = box
+        w = round((y1 - y0) * IMAGE_ASPECT)
+        self._card(canvas, round((x0 + x1 - w) / 2), y0, w, y1 - y0, card=card)
+
+    def _rules_write(self, canvas, box, fake):
+        """The player page's box with a fake title typed in, and its button."""
+        x0, y0, x1, y1 = box
+        k = party_lobby.scale(self)
+        draw = ImageDraw.Draw(canvas)
+        width = min(x1 - x0 - round(20 * k), round(400 * k))
+        left = round((x0 + x1 - width) / 2)
+        label = _font(round(20 * k))
+        field_h, button_h, gap = round(64 * k), round(56 * k), round(14 * k)
+        top = y0 + (y1 - y0 - label.size * 1.6 - field_h - gap - button_h) / 2
+        draw.text((left, top), "YOUR FAKE TITLE", font=label, fill=_mid_ink())
+        top += round(label.size * 1.6)
+        draw.rectangle((left, top, left + width, top + field_h), fill=(20, 20, 20, 255), outline=(120, 120, 120, 255),
+                       width=max(2, round(2 * k)))
+        font, fake = _fit(fake, 30 * k, 10, width - round(40 * k))
+        draw.text((left + round(16 * k), top + field_h / 2), fake, font=font, fill=WHITE, anchor="lm")
+        caret = left + round(16 * k) + round(_width(font, fake)) + round(4 * k)
+        draw.line((caret, top + field_h * .22, caret, top + field_h * .78), fill=WHITE, width=max(2, round(3 * k)))
+        top += field_h + gap
+        party_lobby.button(self, draw, (left, top, left + width, top + button_h), "SUBMIT")
+
+    def _rules_pick(self, canvas, box, samples, scoring):
+        """Three titles revealed: a fake that fooled someone, the real one, and a fake nobody picked."""
+        x0, y0, x1, y1 = box
+        names = party_lobby.SAMPLE_NAMES
+        gap = round(10 * party_lobby.scale(self))
+        row_h = (y1 - y0 - 2 * gap) // 3
+        fakes = samples["fakes"]
+        options = [{"id": "A", "text": fakes[0], "authors": [names[1]], "voters": [names[0]]},
+                   {"id": "B", "text": samples["title"], "real": True, "voters": [names[2], names[3]]},
+                   {"id": "C", "text": fakes[1], "authors": [names[0]], "voters": []}]
+        rects = [(x0, y0 + index * (row_h + gap), x1, y0 + index * (row_h + gap) + row_h) for index in range(3)]
+        _letter, (left, top, right, bottom), _under = self._row_boxes(rects[0], True)
+        px = self._title_size([option["text"] for option in options], right - left, bottom - top, round(row_h * .3), 2)
+        for rect, option in zip(rects, options):
+            self._draw_title_row(canvas, rect, option, True, px, 2, scoring)
 
     # ── layout ────────────────────────────────────────────────────────────
     @staticmethod

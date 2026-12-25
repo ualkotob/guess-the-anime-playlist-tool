@@ -14,6 +14,7 @@ from math import cos, pi
 
 from PIL import Image, ImageDraw
 
+from _app_scripts.queue_round import party_lobby
 from _app_scripts.queue_round.party_game import TOKEN_MOVE_TIME, TOKEN_WAIT, token_flight, token_step
 from _app_scripts.queue_round.party_stage import (
     CARD_ASPECT, RECAP_DONE, TICK_GREEN, PartyStage, _font, _mid_ink, _panel_colors, _smooth, _width,
@@ -111,7 +112,8 @@ class Stage(PartyStage):
         return info_text(view, self.join_url)
 
     def _cover_cards(self, view):
-        return [view["anime"]] if view.get("anime") else []
+        samples = view.get("rules_samples") or {}
+        return [card for card in (view.get("anime"), samples.get("anime")) if card]
 
     def _reserved_bottom(self, view, h):
         # Kept the whole round, so the board never moves under the players or the info popup.
@@ -149,6 +151,73 @@ class Stage(PartyStage):
         if any(count == PICKS for count in found):
             return "tada", 0
         return ("right", 0) if any(found) else ("nobody", 0)
+
+    # ── the lobby ─────────────────────────────────────────────────────────
+    def lobby_rules(self, view):
+        """How to play in three pictures: the Clue Giver's choice of anime, their two words, and the guesses."""
+        samples = view.get("rules_samples") or {}
+        if not samples:
+            return None
+        scoring = view["scoring"]
+        return party_lobby.Rules(
+            goal="Find the **two words** the Clue Giver matched to their anime.",
+            steps=(("Each round, the **Clue Giver** secretly picks **one of three anime**...",
+                    lambda canvas, box: party_lobby.choices(self, canvas, box, samples["offers"],
+                                                            ("",) * len(samples["offers"]), 0)),
+                   ("...and the **two words** it fits best, from a board of **16**.",
+                    lambda canvas, box: self._rules_board(canvas, box, samples, found=False)),
+                   ("Everyone else **picks the two words** they think the Clue Giver chose.",
+                    lambda canvas, box: self._rules_board(canvas, box, samples, found=True))),
+            scoring=(("pts", scoring["word"], "**Each word** you find"),
+                     ("pts", scoring["both"], "**Finding both**, on top"),
+                     ("pts", party_lobby.quarters(scoring["giver"]), "**The Clue Giver**, by how many words are "
+                                                                      "found")),
+            ending=party_lobby.game_end(view))
+
+    def _rules_board(self, canvas, box, samples, found):
+        """The anime beside a small board: its two words picked out in gold, or found, in green, with the
+        guessers' picks on them (and one stray)."""
+        x0, y0, x1, y1 = box
+        k = party_lobby.scale(self)
+        gap, side = round(8 * k), round(14 * k)
+        card_w = min(round((y1 - y0) * CARD_ASPECT), round((x1 - x0) * CARD_MOST))
+        card_h = round(card_w / CARD_ASPECT)
+        tile_w = (x1 - x0 - card_w - side - 2 * gap) // 3
+        tile_h = min((y1 - y0 - 2 * gap) // 3, round(tile_w * TILE_SHAPE))
+        grid_h = 3 * tile_h + 2 * gap
+        left = x0 + (x1 - x0 - card_w - side - 3 * tile_w - 2 * gap) // 2
+        top = y0 + (y1 - y0 - max(grid_h, card_h)) // 2
+        card_y = top + (max(grid_h, card_h) - card_h) // 2
+        draw = ImageDraw.Draw(canvas)
+        self._frame(draw, left, card_y, card_w, card_h, GIVER_GOLD)
+        self._card(canvas, left, card_y, card_w, card_h, card=samples["anime"], caption=samples["anime"]["title"],
+                   thick=True, wrap=2)
+        gx, gy = left + card_w + side, top + (max(grid_h, card_h) - grid_h) // 2
+        boxes = [(gx + place % 3 * (tile_w + gap), gy + place // 3 * (tile_h + gap), tile_w, tile_h)
+                 for place in range(len(samples["board"]))]
+        pair = samples["pair"]
+        draw = ImageDraw.Draw(canvas)
+        fill, ink = _panel_colors()
+        for place, (word, tile) in enumerate(zip(samples["board"], boxes)):
+            if place not in pair:
+                self._draw_word_tile(draw, tile, word, fill, ink, _mid_ink(), self.border)
+            elif not found:     # the Clue Giver's two, on their page
+                self._draw_word_tile(draw, tile, word, fill, ink, GIVER_GOLD, self.border * 2)
+        if not found:
+            return
+        layer = Image.new("RGBA", canvas.size)
+        for place, (x, y, w, h) in enumerate(boxes):
+            if place not in pair:
+                ImageDraw.Draw(layer).rectangle((x, y, x + w - 1, y + h - 1), fill=DIM)
+        canvas.alpha_composite(layer)
+        self._draw_answer_tiles(canvas, [{"word": word} for word in samples["board"]], boxes, pair, 1.0)
+        names = party_lobby.SAMPLE_NAMES[1:4]
+        stray = next(place for place in range(len(boxes)) if place not in pair)
+        picks = {pair[0]: [names[0], names[1]], pair[1]: [names[0], names[2]], stray: [names[1]]}
+        draw = ImageDraw.Draw(canvas)
+        for place, pickers in picks.items():
+            for index, name in enumerate(pickers):
+                self._token_chip(draw, self._pick_spot(boxes[place], index, len(pickers)), name, name[:1])
 
     # ── layout ────────────────────────────────────────────────────────────
     def _layout(self, area):

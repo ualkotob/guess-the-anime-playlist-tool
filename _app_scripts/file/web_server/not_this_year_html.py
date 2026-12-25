@@ -1,6 +1,10 @@
 """Not This Year on the player page: the anime up now with the chips on it, the two choices on your turn, your secret
 chips and your collection, everyone's collections and a compact year ruler, and each deck's count (shared parts in
-party_html). Collections come as years only, so each update stays small on the tunnel."""
+party_html). Collections come as years only, so each update stays small on the tunnel.
+
+With Show the years on (to learn the rules), the anime up now shows its year and cost, a line says what taking it
+would do to your score, your own score so far shows under your chips, and the ruler outlines its year. All of it is
+worked out here from the view: no extra traffic."""
 
 HTML = r"""
 <style>
@@ -28,6 +32,9 @@ HTML = r"""
     background: #ffc428; color: #000; font-size: 1.5em; font-weight: 800; letter-spacing: .04em }
   #not-this-year .nty-year[data-hidden="true"] { background: #222; color: #666 }
   #not-this-year .nty-whose { margin: 8px 0 0; color: #ccc }
+  #not-this-year .nty-effect { margin: 8px 0 0; color: #ccc; font-size: .92em; line-height: 1.4 }
+  #not-this-year .nty-effect strong, #not-this-year .nty-score strong { color: #fff }
+  #not-this-year .nty-score { margin: 6px 0 0; color: #ccc; font-size: .92em; line-height: 1.4 }
   #not-this-year .nty-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px }
   #not-this-year .nty-choices button { min-height: 64px; padding: 6px 8px; border: none; border-radius: 8px; color: #fff;
     font: inherit; font-size: 1.15em; font-weight: 800; cursor: pointer; transition: background .15s }
@@ -56,6 +63,7 @@ HTML = r"""
     color: #888; font-size: .72em; font-weight: 700; text-align: center; line-height: 1.15 }
   #not-this-year .nty-ruler span small { display: block; color: #ffc428; font-size: .95em }
   #not-this-year .nty-ruler span[data-out="true"] { background: #333; color: #bbb; text-decoration: line-through }
+  #not-this-year .nty-ruler span[data-up="true"] { border-color: #fff; box-shadow: 0 0 0 1px #fff; color: #fff }
   #not-this-year .nty-results li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px }
   #not-this-year .nty-results .nty-sum { flex: 1 1 10em; color: #ccc }
   #not-this-year .nty-results .nty-points { padding: 2px 10px; border-radius: 5px; background: #3cc85a; color: #000;
@@ -89,6 +97,7 @@ HTML = r"""
             <p class="nty-up-title"></p>
             <p class="nty-pile"></p>
             <span class="nty-year"></span>
+            <p class="nty-effect" hidden></p>
             <p class="nty-whose"></p>
           </div>
         </div>
@@ -104,6 +113,7 @@ HTML = r"""
     <section class="pp-shelf nty-own-shelf" hidden>
       <h3>Your chips and collection</h3>
       <p class="nty-chips"></p>
+      <p class="nty-score" hidden></p>
       <ul class="nty-runs nty-own-runs"></ul>
     </section>
   </div>
@@ -141,6 +151,9 @@ HTML = r"""
     });
     return runs;
   }
+
+  const cardsTotal = years => runsOf(years, view.first_year, view.lowest).reduce((sum, run) => sum + run.cost, 0);
+  const signed = value => value > 0 ? '+' + value : value < 0 ? '−' + -value : '±0';
 
   // On a take the screen rolls the year in on its plate: the page keeps the year back until it lands there
   // (year_in seconds after the take), so nobody reads it here first.
@@ -181,26 +194,30 @@ HTML = r"""
 
   function renderRules() {
     const first = view.first_year, last = view.first_year + view.years - 1, low = view.lowest;
-    const key = JSON.stringify([first, view.scoring, view.chips_each]);
+    const shown = Boolean(view.open_years);
+    const key = JSON.stringify([first, view.scoring, view.chips_each, shown]);
     const rules = $('.nty-rules');
     if (rules.dataset.key === key) return;
     rules.dataset.key = key;
     rules.replaceChildren(
       item('Each card is an anime, and its number is ', bold('the year it aired'), ': ' + first + ' costs ' + low + ', '
-        + last + ' costs ' + (low + view.years - 1) + '. The year stays hidden until someone takes it.'),
-      item('On your turn, ', bold('take it'), ' (the anime and every chip on it) or pay a chip to say ', bold('not this year'),
-        '. With no chips, you have to take it.'),
+        + last + ' costs ' + (low + view.years - 1) + '. ', ...(shown ? [bold('The years are shown'),
+        ' while each anime is up, to learn the rules. The full game hides them until someone takes it.']
+        : ['The year stays hidden until someone takes it.'])),
+      item('On your turn, ', bold('take it'), ' (the anime and every chip on it) or ', bold('pay a chip to pass'),
+        ' it on. With no chips, you have to take it.'),
       item('The first turn on each anime gets ', bold(view.scoring.first_turn_extra + ' extra seconds'), '.'),
-      item('Whoever takes it sees its year with everyone, and turns up the next one.'),
+      item(shown ? 'Whoever takes it turns up the next one.' : 'Whoever takes it sees its year with everyone, and turns up the next one.'),
       item(bold('A run of years in a row costs only its oldest.'), ' ' + view.set_aside
         + ' years are set aside unseen, so a run can have a gap nobody can fill.'),
       item('Everyone starts each deck with ' + chipsText(view.chips_each) + '. Chips are secret until the count.'));
     const points = view.scoring.points;
     $('.nty-scoring').replaceChildren(
       item(bold('Your score:'), ' each run’s oldest card added up, minus your chips. ', bold('Lowest wins.')),
-      item('No running totals: keep track yourself, as at the table.'),
-      item(bold('Each deck:'), ' +' + pointsText(points) + ' for each quarter of the other players you beat (ahead of everyone: +'
-        + pointsText(4 * points) + '). Ties share their places’ points, rounded down.'));
+      item(shown ? 'While the years are shown, your page keeps your score so far for you.'
+        : 'No running totals: keep track yourself, as at the table.'),
+      item(bold('Each deck:'), ' first place +' + pointsText(points) + ', last place nothing, and the places between '
+        + 'evenly spread, to the nearest point. Ties share their places’ points, rounded down.'));
   }
 
   function renderUp() {
@@ -222,6 +239,7 @@ HTML = r"""
     const badge = $('.nty-cost');
     setText(badge, String(cardValue));
     badge.setAttribute('aria-label', 'Card value: ' + cardValue);
+    renderEffect(current);
     const whose = $('.nty-whose');
     const last = view.last;
     if (view.phase === 'reveal' && last) {
@@ -231,12 +249,32 @@ HTML = r"""
     } else whose.replaceChildren();
   }
 
+  // With the years shown: what taking the anime up now would do to your score (lowest wins).
+  function renderEffect(current) {
+    const effect = $('.nty-effect');
+    effect.hidden = !(view.open_years && current.year && view.own && view.phase === 'turn');
+    if (effect.hidden) return;
+    const mine = view.own.years, year = current.year;
+    const cards = cardsTotal([...mine, year]) - cardsTotal(mine);
+    const runs = runsOf(mine, view.first_year, view.lowest);
+    const below = runs.find(run => run.years.at(-1) === year - 1), above = runs.find(run => run.years[0] === year + 1);
+    const named = run => run.years.length > 1 ? run.years[0] + '–' + run.years.at(-1) : String(run.years[0]);
+    const card = below && above ? 'it links your ' + named(below) + ' and ' + named(above) + ', so your cards cost ' + -cards + ' less'
+      : below ? 'it follows your ' + named(below) + ', so it costs nothing more'
+      : above ? 'it goes in front of your ' + named(above) + ', so your cards cost ' + -cards + ' less'
+      : 'the card costs ' + cards;
+    const chips = view.pile ? '; the ' + chipsText(view.pile) + ' on it ' + (view.pile === 1 ? 'takes' : 'take') + ' '
+      + view.pile + ' off' : '';
+    effect.replaceChildren(view.my_turn ? 'If you take it: ' : 'If you took it: ', bold('score ' + signed(cards - view.pile)),
+      ' (' + card + chips + ').');
+  }
+
   function renderChoices() {
     if (!view.current) return;
     const take = $('.nty-take'), pass = $('.nty-pass');
     take.replaceChildren('Take it', Object.assign(document.createElement('small'),
       { textContent: view.pile ? '+' + chipsText(view.pile) : 'no chips on it' }));
-    pass.replaceChildren('Not this year', Object.assign(document.createElement('small'), { textContent: '−1 chip' }));
+    pass.replaceChildren('Pass', Object.assign(document.createElement('small'), { textContent: '−1 chip' }));
     take.disabled = !socket.connected || !view.my_turn;
     pass.disabled = !socket.connected || !view.can_pass;
     take.onclick = () => { if (view?.my_turn) Party.send({ choice: 'take' }); };
@@ -253,6 +291,13 @@ HTML = r"""
     shelf.hidden = !own;
     if (!own) return;
     $('.nty-chips').replaceChildren(bold(String(own.chips)), (own.chips === 1 ? 'chip' : 'chips') + ' · only you can see them');
+    const score = $('.nty-score');
+    score.hidden = !view.open_years;
+    if (view.open_years) {
+      const cards = cardsTotal(own.years);
+      score.replaceChildren('Your score so far: cards ' + cards + ' − ' + chipsText(own.chips) + ' = ',
+        bold(String(cards - own.chips)), '. Lowest wins.');
+    }
     const list = $('.nty-own-runs');
     const key = JSON.stringify(own.runs);
     if (list.dataset.key !== key) {
@@ -290,7 +335,8 @@ HTML = r"""
     view.players.forEach(row => row.years.forEach(year => { owners[year] = row.name; }));
     const out = new Set(view.out || []);
     const ruler = $('.nty-ruler');
-    const key = JSON.stringify([owners, [...out], view.first_year, view.colors]);
+    const up = view.open_years && view.phase === 'turn' ? view.current?.year : null;
+    const key = JSON.stringify([owners, [...out], view.first_year, view.colors, up]);
     if (ruler.dataset.key === key) return;
     ruler.dataset.key = key;
     ruler.replaceChildren(...Array.from({ length: view.years }, (_, index) => {
@@ -306,6 +352,10 @@ HTML = r"""
       } else if (out.has(year)) {
         cell.dataset.out = 'true';
         cell.title = year + ': set aside';
+      }
+      if (year === up) {
+        cell.dataset.up = 'true';
+        cell.title = year + ': up now';
       }
       return cell;
     }));
@@ -351,7 +401,11 @@ HTML = r"""
       info = (view.status ? view.status + ' ' : '') + view.active_players + ' joined. '
         + (needMore || (view.starting ? 'Starting…' : 'Waiting for the host to start.'));
     } else if (view.phase === 'waiting') info = needMore || view.status || 'The next deck starts soon.';
-    else if (view.phase === 'deal') info = deck + 'A new deck: ' + view.left + ' anime, ' + chipsText(view.chips_each) + ' each.';
+    else if (view.phase === 'deal') {
+      info = deck + 'A new deck: ' + view.left + ' anime, ' + chipsText(view.chips_each) + ' each.'
+        + (view.open_years ? ' The years are shown this deck.'
+          : view.years_hidden_now ? ' The years are hidden from now on: a year shows only when someone takes it.' : '');
+    }
     else if (view.phase === 'turn') info = deck + view.left + ' left in the deck after this one.';
     else if (view.phase === 'reveal' && last?.held) info = 'Its year is rolling in on the screen…';
     else if (view.phase === 'reveal' && last) {

@@ -20,6 +20,7 @@ answer in is skipped, uncounted.
 from collections import Counter
 from dataclasses import dataclass
 import math
+import random
 
 from _app_scripts.queue_round import party_history
 from _app_scripts.queue_round.party_game import ALL_IN_SECONDS, DROP_IN_SECONDS, RECAP_SECONDS, PartyGame
@@ -62,6 +63,16 @@ PROMPTS = (
     PromptType("never_said", "Never Said", "A line you'll never hear in {anime}", True, "quote"),
 )
 PROMPT_TYPES = {prompt.key: prompt for prompt in PROMPTS}
+SAMPLE_TITLE = 24       # the longest title the lobby's sample prompt uses, if it can
+SAMPLE_ANSWERS = {      # the lobby's two answers for each prompt type, made to suit any anime (stars for a review)
+    "review": (("I said one episode. It's 4 a.m. and I have work.", 5),
+               ("Too many feelings. I wanted a nap, not a crisis.", 2)),
+    "rejected_title": (("Everyone Yells: The Anime", None), ("Episode One of Nine Hundred", None)),
+    "filler_arc": (("The whole cast opens a café. Nobody can cook.", None),
+                   ("A beach episode, but it rains the entire time.", None)),
+    "bad_description": (("Some people have a very long week.", None), ("Hair, mostly. Also feelings.", None)),
+    "never_said": (("Let's talk this out calmly over tea.", None), ("No need for a flashback, I'll just tell you.", None)),
+}
 
 
 @dataclass(frozen=True)
@@ -157,9 +168,31 @@ class Game(PartyGame):
         self.write_cap = None       # ...and when it starts anyway
         self.results = Counter()    # this round's points, for the round scores
         self.history = []           # this round's matchups, for the session log
+        self.samples = None         # the lobby's sample anime and prompt types (see rules_samples)
 
     def _round_limit(self):
         return self.settings.rounds
+
+    def rules_samples(self):
+        """For the lobby's pictures: a well-known anime, picked once, with a prompt of a type in play about it and two
+        made-up answers."""
+        if self.samples is None:
+            rng = random.Random()
+            cards = list(self.cards.values())
+            least = min((card.tier for card in cards), default=0)
+            known = [card for card in cards if card.tier == least]
+            known = [card for card in known if len(card.title) <= SAMPLE_TITLE] or known     # the prompt fits whole
+            types = [prompt.key for prompt in PROMPTS]
+            rng.shuffle(types)
+            self.samples = {"card": rng.choice(known), "types": types} if known else {}
+        if not self.samples:
+            return {}
+        card, in_play = self.samples["card"], self.prompt_types()
+        kind = PROMPT_TYPES[next(key for key in self.samples["types"] if key in in_play)]
+        answers = [{"id": letter, "text": shown_answer(text, kind.style), "stars": stars if kind.rated else None}
+                   for letter, (text, stars) in zip(LETTERS, SAMPLE_ANSWERS[kind.key])]
+        return {"type": kind.key, "label": kind.label, "text": kind.wording.replace("{anime}", card.title),
+                "anime": card.title, "cover": card.cover, "style": kind.style, "rated": kind.rated, "answers": answers}
 
     # ── dealing ───────────────────────────────────────────────────────────
     def prompt_types(self):
@@ -676,6 +709,7 @@ class Game(PartyGame):
             "scoring": {"win": self.settings.win, "sweep": self.settings.sweep, "loser": self.settings.loser,
                         "tie": self.settings.tie},
             "prompts_each": self.settings.prompts,
+            "rules_samples": self.rules_samples() if key is None and phase == "lobby" else None,
             "last_turn": phase == "recap" and self._limits_reached(),
             "seats": [{"name": self.seats[player].name} for player in self.rotation
                       if player in active and phase == "lobby"],

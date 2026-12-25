@@ -13,10 +13,12 @@ lineup, with all characters named and marked. The strip leaves its room to the i
 
 from PIL import Image, ImageDraw
 
+from _app_scripts.queue_round import party_lobby
 from _app_scripts.queue_round.party_stage import (
-    CARD_ASPECT, LABEL_INK, MUTED, RECAP_DONE, WHITE, PartyStage, _fit, _font, _mid_ink, _smooth, _width,
+    CARD_ASPECT, LABEL_INK, MUTED, RECAP_DONE, WHITE, PartyStage, _fit, _font, _grid, _mid_ink, _panel_colors,
+    _smooth, _width,
 )
-from _app_scripts.queue_round.witness_game import CUTS, QUESTION_SECONDS
+from _app_scripts.queue_round.witness_game import CUTS, LETTERS, LINEUP, QUESTION_SECONDS
 
 
 HEADER = "Witness"
@@ -126,7 +128,96 @@ class Stage(PartyStage):
         cards = list(view.get("lineup") or [])
         if view.get("secret"):
             cards.append(view["secret"])
-        return cards
+        return cards + list((view.get("rules_samples") or {}).get("lineup", ()))
+
+    # ── the lobby ─────────────────────────────────────────────────────────
+    def lobby_rules(self, view):
+        """How to play in three pictures: the lineup with the witness's target, a question answered, and a
+        shortlist kept."""
+        samples = view.get("rules_samples") or {}
+        if not samples:
+            return None
+        scoring = view["scoring"]
+        keeps, left = [], LINEUP
+        for cut in view["cuts"]:
+            left -= cut
+            keeps.append(f"**{left}**")
+        keeping = keeps[0] if len(keeps) == 1 else ", ".join(keeps[:-1]) + f" and {keeps[-1]}"
+        return party_lobby.Rules(
+            goal="Find the **target** in a lineup of characters, from the witness's **yes or no** answers.",
+            steps=(("One player, the **witness**, secretly knows the **target**.",
+                    lambda canvas, box: self._rules_lineup(canvas, box, view, samples, kept=False)),
+                   (f"They answer **{view['questions']} personality questions**, **yes or no**.",
+                    lambda canvas, box: self._rules_question(canvas, box, samples)),
+                   (f"Shortlist {keeping}, then **name the target**.",
+                    lambda canvas, box: self._rules_lineup(canvas, box, view, samples, kept=True))),
+            scoring=(("pts", scoring["safe"], f"**Each shortlist** with the target on it (up to "
+                                              f"{len(view['cuts'])})"),
+                     ("pts", scoring["named"], "**Naming the target**"),
+                     ("pts", party_lobby.quarters(scoring["witness"]), "**The witness**, by how many name the "
+                                                                        "target")),
+            ending=party_lobby.game_end(view))
+
+    def _rules_lineup(self, canvas, box, view, samples, kept):
+        """The small lineup: the target framed as the witness's page shows it, or one guesser's shortlist framed
+        and the rest dimmed."""
+        k = party_lobby.scale(self)
+        lineup = samples["lineup"]
+        frame = max(2, self.border) + max(3, round(self.border * 1.5))     # (as far as _frame reaches out)
+        card_w, card_h, positions = _grid(len(lineup), box, CARD_ASPECT, 2 * frame + round(4 * k))
+        draw = ImageDraw.Draw(canvas)
+        shade = Image.new("RGBA", canvas.size)
+        shade_draw = ImageDraw.Draw(shade)
+        for place, (portrait, (x, y)) in enumerate(zip(lineup, positions)):
+            caption = portrait["name"] if view["names"] else f"Suspect {LETTERS[place]}"
+            if kept:
+                self._card(canvas, x, y, card_w, card_h, card=portrait, caption=caption, wrap=2)
+                if place in samples["kept"]:
+                    self._frame(draw, x, y, card_w, card_h, party_lobby.PICKED)
+                else:
+                    shade_draw.rectangle((x, y, x + card_w - 1, y + card_h - 1), fill=(0, 0, 0, round(255 * DIM)))
+            elif place == samples["target"]:
+                self._frame(draw, x, y, card_w, card_h, TARGET_RED)
+                self._card(canvas, x, y, card_w, card_h, card=portrait, caption=caption, plate="TARGET",
+                           plate_colors=(TARGET_RED, WHITE), wrap=2)
+            else:
+                self._card(canvas, x, y, card_w, card_h, card=portrait, caption=caption, wrap=2)
+        canvas.alpha_composite(shade)
+
+    def _rules_question(self, canvas, box, samples):
+        """The witness, then a question and its answer, as the board shows each before it goes into the case
+        file."""
+        x0, y0, x1, y1 = box
+        k = party_lobby.scale(self)
+        draw = ImageDraw.Draw(canvas)
+        ink, mid = _panel_colors()[1], _mid_ink()
+        width = min(x1 - x0, round(440 * k))
+        for shrink in (1, .9, .8, .7, .6, .5):      # (a short box: everything shrinks together)
+            label, chip = _font(round(18 * k * shrink)), _font(round(22 * k * shrink))
+            px, rows = self._title_rows(samples["question"], round(30 * k * shrink), width, 3)
+            line_h = round(px * 1.25)
+            answer = _font(round(30 * k * shrink))
+            gap = round(12 * k * shrink)
+            height = round(chip.size * 1.4) + gap + len(rows) * line_h + gap + round(answer.size * 1.35)
+            if height <= y1 - y0:
+                break
+        top = y0 + max(0, (y1 - y0 - height) // 2)
+        name = party_lobby.SAMPLE_NAMES[0]
+        label_w = _width(label, "THE WITNESS")
+        chip_gap = round(10 * k)
+        left = round((x0 + x1 - label_w - chip_gap - self._chip_width(name, chip)) / 2)
+        mid_y = top + chip.size * .7
+        draw.text((left, mid_y), "THE WITNESS", font=label, fill=mid, anchor="lm")
+        self._name_chip(draw, round(left + label_w + chip_gap), mid_y, name, chip)
+        y = top + round(chip.size * 1.4) + gap
+        for line in rows:
+            font = _font(px, line)
+            draw.text(((x0 + x1) / 2, y + line_h / 2), line, font=font, fill=ink, anchor="mm")
+            y += line_h
+        self._answer_tag(draw, samples["answer"], answer, x0, y + gap, x1 - x0, center=1)
+
+    def _chip_width(self, name, font):
+        return round(_width(font, name)) + 2 * round(font.size * .45)
 
     def _animation(self, view, since):
         phase = view["phase"]

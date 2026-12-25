@@ -23,3 +23,15 @@ def _seats_in_join_order(monkeypatch):
     from _app_scripts.queue_round.party_game import PartyGame
 
     monkeypatch.setattr(PartyGame, "SHUFFLE_SEATS", False)
+
+
+@pytest.fixture(autouse=True)
+def _no_scoreboard_teams(monkeypatch):
+    """Party sessions look for the scoreboard's teams; tests never reach a real scoreboard, and teams never carry over
+    from one test to the next (tests/test_party_teams.py brings back the real lookup with a stand-in scoreboard)."""
+    from _app_scripts.queue_round import party_teams
+
+    party_teams.reset()
+    monkeypatch.setattr(party_teams, "_scoreboard", lambda now: (False, {}))
+    yield
+    party_teams.reset()

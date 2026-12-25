@@ -17,6 +17,7 @@ import re
 from PIL import Image, ImageDraw
 
 from _app_scripts.playback import osd_text
+from _app_scripts.queue_round import party_lobby
 from _app_scripts.queue_round.fan_art_stage import spaced
 from _app_scripts.queue_round.getting_warmer_game import HINT_BLANKS, HINT_LETTER, REVEAL_AT
 from _app_scripts.queue_round.party_stage import (
@@ -39,6 +40,7 @@ POINTS_AT = REVEAL_AT + .5  # when the points start coming in...
 POINTS_STEP = 0.3           # ...one line after another
 CARD_IN, CARD_STEP = 0.35, 0.12     # the face-down cards rising in while the Clue Giver chooses
 FRAMES = 30
+RULES_LEVELS = ("EASY", "MEDIUM", "HARD")    # the lobby's choices
 
 
 def points_text(points):
@@ -49,8 +51,10 @@ def rules_lines(view):
     lines = [
         "Each round, one player is the **Clue Giver**: they secretly choose one of three anime, **easy, medium or "
         "hard**. Everyone sees which.",
-        "Everyone else **guesses as often as they like**, searching for anime by name. Any season or spin-off of the "
-        "right show counts.",
+        ("**Their team guesses** as often as they like, searching for anime by name; the other teams watch. Any season "
+         "or spin-off of the right show counts." if view.get("team_play") else
+         "Everyone else **guesses as often as they like**, searching for anime by name. Any season or spin-off of the "
+         "right show counts."),
         "Clues say what it **is or has** (“It's set in the past.”), or **compare it with a guess** (“It reminds me "
         "of K-On!”). The first one comes before guessing opens.",
         "From **half time**, rarer and more telling clues can come up.",
@@ -58,8 +62,20 @@ def rules_lines(view):
     if view.get("hints"):
         lines.append(f"With **{HINT_BLANKS} seconds left** the title shows as blanks, and its first letter with "
                      f"{HINT_LETTER} left.")
-    lines.append("The **first right guess** ends the round, and the next player gives the clues.")
+    if view.get("team_play"):
+        lines.append("The **first right guess** ends the round. Clue Givers go **team by team**, and every team gets "
+                     "the same number of turns.")
+        lines.append("A team of one has nobody to guess for them, so **every team** can guess their clues.")
+    else:
+        lines.append("The **first right guess** ends the round, and the next player gives the clues.")
     return tuple(lines)
+
+
+def team_guessing(view):
+    """Who guesses this turn, in team play: '' otherwise."""
+    if not (view.get("team_play") and view.get("turn_team")):
+        return ""
+    return "EVERY TEAM GUESSES" if view.get("open_turn") else f"{view['turn_team']} GUESSES".upper()
 
 
 def scoring_lines(view):
@@ -91,10 +107,11 @@ def info_text(view, join_url=""):
         return f"JOIN: {join_url}" if join_url else _need_more(view) or "JOIN ON THE PLAYER PAGE"
     if phase == "waiting":
         return _need_more(view) or (view["status"].rstrip(".").upper() if view.get("status") else "NEXT ROUND SOON")
+    team = f" · {team_guessing(view)}" if team_guessing(view) else ""
     if phase == "pick":
-        return f"{view['giver'] or 'THE CLUE GIVER'} IS CHOOSING A SECRET ANIME".upper()
+        return f"{view['giver'] or 'THE CLUE GIVER'} IS CHOOSING A SECRET ANIME".upper() + team
     if phase == "prepare":
-        return f"{view['giver'] or 'THE CLUE GIVER'} IS PREPARING THE FIRST CLUE".upper()
+        return f"{view['giver'] or 'THE CLUE GIVER'} IS PREPARING THE FIRST CLUE".upper() + team
     return None     # the reference or answer info popup has this space
 
 
@@ -146,7 +163,7 @@ def draw_clue(draw, x, y, px, laid, ink, end, band=None, center_width=None):
     for index, line in enumerate(lines):
         left, mid = x, y + (index + .5) * px * 1.3
         suffix = end if index == len(lines) - 1 else ""
-        suffix_gap = px * .16 if band else 0
+        suffix_gap = px * .16 if band and line and line[-1][1] else 0      # (clear of a highlighted title's band)
         if center_width is not None:
             line_width = sum(_width(title_font if is_title else stem_font, word) for word, is_title in line)
             line_width += space * (len(line) - 1)
@@ -236,6 +253,8 @@ class Stage(PartyStage):
 
     def _cover_cards(self, view):
         cards = list(view.get("references") or ()) if view["phase"] in ("guess", "result") else []
+        samples = view.get("rules_samples") or {}
+        cards += [samples["answer"], samples["guess"]] if samples else []
         return cards + ([view["card"]] if view.get("card") and view["phase"] == "result" else [])
 
     def _reserved_bottom(self, view, h):
@@ -268,6 +287,89 @@ class Stage(PartyStage):
             self._draw_round(canvas, view, area)
         elif phase == "result" and view.get("card"):
             self._draw_result(canvas, view, area, since)
+
+    # ── the lobby ─────────────────────────────────────────────────────────
+    def lobby_rules(self, view):
+        """How to play in three pictures: the Clue Giver's choice, two kinds of clue, and the guesses."""
+        samples = view.get("rules_samples") or {}
+        if not samples:
+            return None
+        scoring, team = view["scoring"], view.get("team_play")
+        if team:
+            goal = "Guess your **Clue Giver's** anime from their clues, as **fast** as you can."
+            guess = ("**Their team guesses** on the player page; the others watch. The **first right guess** wins "
+                     "it, and **sooner** scores more.")
+        else:
+            goal = "**Guess the anime** from the Clue Giver's clues, before anyone else does."
+            guess = ("Everyone **guesses** on the player page. The **first right guess** wins it, and **sooner** "
+                     "scores more.")
+        return party_lobby.Rules(
+            goal=goal,
+            steps=(("Each round, the **Clue Giver** secretly picks an **easy, medium or hard** anime. Harder scores "
+                    "more.", lambda canvas, box: party_lobby.choices(
+                        self, canvas, box, [card["title"] for card in samples["offers"]], RULES_LEVELS, 0)),
+                   ("Clues say what it **is or has**, or **compare it** with a guess, from cards they're dealt.",
+                    lambda canvas, box: self._rules_clues(canvas, box, samples)),
+                   (guess, lambda canvas, box: self._rules_guesses(canvas, box, samples, scoring["solver"]))),
+            scoring=(("pts", scoring["solver"], f"**Right guess**, to the guesser and the Clue Giver: 1 less every "
+                                                f"{scoring['band']} seconds"),
+                     ("pts", scoring["helper"], "**Most guesses used** in clues")),
+            ending=party_lobby.game_end(view))
+
+    def _rules_clues(self, canvas, box, samples):
+        """The latest clue, a comparison, beside its guess's cover; under it, the first clue, a tag."""
+        x0, y0, x1, y1 = box
+        k = party_lobby.scale(self)
+        ink = _panel_colors()[1]
+        split = y0 + round((y1 - y0) * .66)
+        card_h = split - y0 - round(26 * k)
+        card_w = round(card_h * IMAGE_ASPECT)
+        self._card(canvas, x1 - card_w, y0 + round(22 * k), card_w, card_h, card=samples["guess"])
+        draw = ImageDraw.Draw(canvas)
+        left, right = x0, x1 - card_w - round(12 * k)
+        small = _font(round(18 * k))
+        draw.text(((left + right) / 2, y0 + small.size * .6), f"CLUE 2 · {party_lobby.SAMPLE_NAMES[0].upper()}",
+                  font=small, fill=_mid_ink(), anchor="mm")
+        top = y0 + round(small.size * 1.6)
+        clue = samples["compare"]
+        px, laid = fit_clue(clue, right - left, split - top, round(44 * k), round(14 * k))
+        draw_clue(draw, left, top + (split - top - len(laid[0]) * px * 1.3) / 2, px, laid, ink, clue["end"],
+                  band=self._highlight(), center_width=right - left)
+        line = split + round(8 * k)
+        draw.line((x0, line, x1, line), fill=(*_mid_ink()[:3], 120), width=max(1, round(2 * k)))
+        number = round(30 * k)
+        px, laid = fit_clue(samples["tag"], x1 - x0 - number, y1 - line - round(8 * k), round(26 * k), round(12 * k),
+                            bold=False, rows=1)
+        mid = (line + round(4 * k) + y1) / 2
+        draw.text((x0, mid), "1", font=_font(round(20 * k)), fill=_mid_ink(), anchor="lm")
+        draw_clue(draw, x0 + number, mid - px * 1.3 / 2, px, laid, ink, samples["tag"]["end"], band=self._highlight())
+
+    def _rules_guesses(self, canvas, box, samples, points):
+        """The guesses: the one clue 2 used, then the right one; the guesser and the Clue Giver score."""
+        x0, y0, x1, y1 = box
+        k = party_lobby.scale(self)
+        names = party_lobby.SAMPLE_NAMES
+        ink = _panel_colors()[1]
+        gap = round(8 * k)
+        width = min(x1 - x0, round(400 * k))
+        left = round((x0 + x1 - width) / 2)
+        row_h = (y1 - y0 - 2 * gap) // 3
+        mark, chip = round(row_h * .42), round(24 * k)
+        right = left + width - round(110 * k)      # room for the right guess's tick and points
+        chip_x = right + round(18 * k) + mark
+        rows = [{**samples["guess"], "by": names[1], "used": 1}, {**samples["answer"], "by": names[2], "used": 0}]
+        for index, row in enumerate(rows):
+            top = y0 + index * (row_h + gap)
+            self._draw_guess(canvas, row, (left, top, right if index else left + width, top + row_h), ink)
+            if index:
+                draw = ImageDraw.Draw(canvas)
+                self._tick(draw, right + round(10 * k), round(top + row_h / 2 - mark / 2), mark)
+                party_lobby.pts_chip(self, draw, chip_x, top + row_h / 2, points, chip)
+        draw = ImageDraw.Draw(canvas)
+        mid = y0 + 2 * (row_h + gap) + row_h / 2
+        x = left + self._name_chip(draw, left, mid, names[0], _font(round(24 * k))) + round(10 * k)
+        draw.text((x, mid), "CLUE GIVER", font=_font(round(18 * k)), fill=_mid_ink(), anchor="lm")
+        party_lobby.pts_chip(self, draw, chip_x, mid, points, chip)
 
     # ── choosing ──────────────────────────────────────────────────────────
     def _draw_choosing(self, canvas, view, area, since):
@@ -347,7 +449,8 @@ class Stage(PartyStage):
             cover_x = ox + width
         left, right = ox + pad, cover_x - pad
         difficulty = f"{view['difficulty'].upper()} ANIME · " if view.get("difficulty") else ""
-        label = f"{difficulty}CLUE {len(view['clues'])} · {view['giver'] or 'CLUE GIVER'}"
+        team = f" · {team_guessing(view)}" if team_guessing(view) else ""
+        label = f"{difficulty}CLUE {len(view['clues'])} · {view['giver'] or 'CLUE GIVER'}{team}"
         label_font, label = _fit(label, small.size, 8, right - left)
         draw.text((left, oy + pad + label_h / 2), label, font=label_font,
                   fill=_mid_ink(), anchor="lm")

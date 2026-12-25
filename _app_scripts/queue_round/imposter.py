@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from core.game_state import state
 from _app_scripts.queue_round import party_history, party_session
-from _app_scripts.queue_round.imposter_game import GRID, TITLE, Card, Game, Settings, Theme
+from _app_scripts.queue_round.imposter_game import CLUE_LENGTH, GRID, TITLE, Card, Game, Settings, Theme
 from _app_scripts.queue_round.imposter_stage import Stage
 from _app_scripts.queue_round.party_session import PartyMode, PartySession
 
@@ -54,6 +54,12 @@ def _tags(data):
     return tags
 
 
+def _clue_words(tags, data):
+    """Its tags and genres that are one word, for the lobby's sample clues: "Vampire", "Comedy"."""
+    names = [*tags.values(), *(str(genre) for genre in data.get("genres") or ())]
+    return tuple(dict.fromkeys(name for name in names if name.isalpha() and len(name) <= CLUE_LENGTH))
+
+
 def _label(kind, value, names):
     if kind == "studio":        # "Studio Pierrot" already says so
         return value if value.casefold().startswith("studio") else f"Studio: {value}"
@@ -77,10 +83,11 @@ def _build_deck(playlist, ranges):
             continue
         series = [str(name).casefold().strip() for name in metadata_display.series_list(data, fallback_title=False)]
         series = [name for name in series if name not in ("", "n/a", "none", "unknown")]
+        tags = _tags(data)
         card = Card(uuid4().hex, title, data["cover"], party_session.tier_of(data, ranges),
-                    series[0] if series else title.casefold(), themes, entry)
+                    series[0] if series else title.casefold(), themes, entry, _clue_words(tags, data))
         cards[card.id] = card
-        for key, name in _tags(data).items():
+        for key, name in tags.items():
             members[("tag", key)].add(card.id)
             names.setdefault(key, name)
         for studio in data.get("studios") or []:
