@@ -180,6 +180,25 @@ HTML = r"""
   .pp-dialog-body { overflow-y: auto; overscroll-behavior: contain }
   #pp-rules-dialog .pp-rules { margin: 0; border: 0; container-type: inline-size; container-name: party-content }
   #pp-rules-dialog:has(.pp-steps) { width: min(880px, calc(100vw / var(--ui-zoom, 1) - 32px)) }
+  /* Browsing the games between them: a list of banners and summaries, then a game's how to play. */
+  #pp-games-dialog h2 { flex: 1 }
+  #pp-games-dialog:has(.pp-games-rules:not([hidden]) .pp-steps) { width: min(880px, calc(100vw / var(--ui-zoom, 1) - 32px)) }
+  #pp-games-dialog .pp-games-rules { margin: 0; border: 0; container-type: inline-size; container-name: party-content }
+  #pp-games-dialog .pp-games-status { margin: 0; padding: 14px 16px; color: #888; font-size: .9em }
+  #pp-games-dialog .pp-games-list { list-style: none; margin: 0; padding: 10px; display: grid; gap: 6px }
+  #pp-games-dialog .pp-games-list button { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 12px;
+    align-items: center; width: 100%; padding: 8px; border: 1px solid #2e2e2e; border-radius: 8px; background: #202020;
+    color: #fff; font: inherit; text-align: left; cursor: pointer }
+  #pp-games-dialog .pp-games-list button:hover { border-color: #4a4a4a; background: #262626 }
+  #pp-games-dialog .pp-game-banner { width: 96px; aspect-ratio: 16 / 9; border-radius: 5px; background-color: #242424;
+    background-repeat: no-repeat }
+  #pp-games-dialog .pp-game-name { display: block; font-weight: bold; line-height: 1.3 }
+  #pp-games-dialog .pp-game-chip { margin-left: 8px; color: #8899dd; font-size: .72em; letter-spacing: .06em;
+    text-transform: uppercase }
+  #pp-games-dialog .pp-game-about { display: -webkit-box; margin-top: 2px; overflow: hidden; color: #999; font-size: .84em;
+    line-height: 1.35; -webkit-line-clamp: 2; -webkit-box-orient: vertical }
+  #pp-games-dialog .pp-games-rules > p { margin: 0 0 10px; color: #ccc }
+  #pp-games-dialog .pp-games-rules > .pp-games-note { margin: 12px 0 0; color: #888; font-style: italic }
   #pp-manage-dialog .pp-dialog-body { padding: 12px 16px 16px }
   #pp-manage-dialog .pp-action-status { margin: 0 0 8px }
   #pp-settings-dialog .pp-dialog-body { padding: 12px 16px 16px }
@@ -204,6 +223,18 @@ HTML = r"""
     <form method="dialog"><button type="submit" class="pp-seat-btn" autofocus>Close</button></form>
   </header>
   <div class="pp-rules pp-dialog-body" tabindex="0"></div>
+</dialog>
+<dialog id="pp-games-dialog" class="party-panel pp-dialog" aria-labelledby="pp-games-title">
+  <header>
+    <button type="button" class="pp-seat-btn pp-games-back" hidden>&lsaquo; All games</button>
+    <h2 id="pp-games-title">Party games</h2>
+    <form method="dialog"><button type="submit" class="pp-seat-btn">Close</button></form>
+  </header>
+  <div class="pp-dialog-body" tabindex="0">
+    <p class="pp-games-status" role="status" hidden></p>
+    <ul class="pp-games-list"></ul>
+    <div class="pp-rules pp-games-rules" hidden></div>
+  </div>
 </dialog>
 <dialog id="pp-manage-dialog" class="party-panel pp-dialog" aria-labelledby="pp-manage-title">
   <header>
@@ -1125,7 +1156,96 @@ HTML = r"""
     row.querySelector('button').disabled = !socket.connected;
   }
 
+  // ── browsing the games between them: the Party games link in the waiting box opens the list (asked for each time
+  //    it opens, so what's queued is current), and a game opens its lobby's how to play. Until the host's PC has drawn
+  //    a game's pictures (a few seconds, the first time) its page shows the game's summary. ──
+  const gamesDialog = document.getElementById('pp-games-dialog');
+  const gamesTitle = document.getElementById('pp-games-title');
+  const gamesBack = gamesDialog.querySelector('.pp-games-back');
+  const gamesStatus = gamesDialog.querySelector('.pp-games-status');
+  const gamesList = gamesDialog.querySelector('.pp-games-list');
+  const gamesRules = gamesDialog.querySelector('.pp-games-rules');
+  const gamesBody = gamesRules.parentElement;
+  const gamePages = new Map();        // key -> the last page the PC sent for it
+  let gamesCatalog = null;
+  let gameShown = null;
+  function status(text) {
+    gamesStatus.hidden = !text;
+    gamesStatus.textContent = text || '';
+  }
+  function showGameList() {
+    gameShown = null;
+    gamesBack.hidden = true;
+    gamesRules.hidden = true;
+    gamesList.hidden = false;
+    setText(gamesTitle, 'Party games');
+    const games = gamesCatalog?.games || [];
+    status(!gamesCatalog ? 'Loading the games…' : games.length ? '' : 'No party games are available.');
+    const sheet = /^\/party_image\/[\w-]+$/.test(gamesCatalog?.banners || '') ? gamesCatalog.banners : null;
+    gamesList.replaceChildren(...games.map((game, index) => {
+      const banner = element('span', 'pp-game-banner');
+      if (sheet) {         // every banner, one under the other in one image
+        banner.style.backgroundImage = 'url("' + sheet + '")';
+        banner.style.backgroundSize = '100% ' + games.length * 100 + '%';
+        banner.style.backgroundPosition = '0 ' + (games.length > 1 ? index / (games.length - 1) * 100 : 0) + '%';
+      }
+      const name = element('span', 'pp-game-name', game.title);
+      if (game.chip) name.append(element('span', 'pp-game-chip', game.chip));
+      const button = element('button', '', banner, element('span', '', name, element('span', 'pp-game-about', game.about)));
+      button.type = 'button';
+      button.onclick = () => showGame(game.key, game.title);
+      return element('li', '', button);
+    }));
+  }
+  function showGame(key, title) {
+    gameShown = key;
+    gamesBack.hidden = false;
+    gamesList.hidden = true;
+    gamesRules.hidden = false;
+    setText(gamesTitle, title);
+    renderGamePage(gamePages.get(key));
+    gamesBody.scrollTop = 0;
+    socket.emit('party_game_rules', { key });
+  }
+  function renderGamePage(page) {
+    if (!page) {
+      status('Loading the rules…');
+      gamesRules.replaceChildren();
+      return;
+    }
+    status('');
+    if (page.rules) {
+      gamesRules.replaceChildren(howToBox(page.rules));
+      return;
+    }
+    // The summary: its paragraphs, each with the screen's line breaks taken out.
+    gamesRules.replaceChildren(...String(page.about || '').split(/\n\s*\n/).filter(Boolean)
+      .map(paragraph => element('p', '', paragraph.replace(/\s*\n\s*/g, ' '))));
+    const note = page.pending ? 'The pictures are on their way…' : page.note;
+    if (note) gamesRules.append(element('p', 'pp-games-note', note));
+  }
+  function openGames() {
+    showGameList();
+    if (!gamesDialog.open) gamesDialog.showModal();
+    gamesBody.scrollTop = 0;
+    socket.emit('party_games');
+  }
+  gamesBack.onclick = () => {
+    showGameList();
+    gamesBody.scrollTop = 0;
+  };
+  socket.on('party_games', catalog => {
+    gamesCatalog = catalog;
+    if (gamesDialog.open && gameShown === null) showGameList();
+  });
+  socket.on('party_game_rules', page => {
+    if (!page?.key) return;
+    gamePages.set(page.key, page);
+    if (gamesDialog.open && gameShown === page.key) renderGamePage(page);
+  });
+
   window.Party = {
+    openGames,
     register(mode, entry) {
       const actions = document.createElement('div');
       actions.className = 'pp-header-actions';

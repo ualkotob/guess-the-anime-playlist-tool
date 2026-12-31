@@ -34,7 +34,8 @@ PARTY_GAMES = {"storyteller": "Storyteller", "timeline": "Timeline", "imposter":
                "vibe_check": "Vibe Check", "bidding_war": "Bidding War", "witness": "Witness",
                "casting": "Casting", "cash_out": "Cash Out", "getting_warmer": "Getting Warmer",
                "ranking": "Ranking", "not_this_year": "Not This Year", "bingo": "Bingo",
-               "abridged": "Abridged", "overlap": "Overlap"}
+               "abridged": "Abridged", "overlap": "Overlap", "doodle_chain": "Doodle Chain",
+               "key_frame": "Key Frame"}
 
 
 # ---------------------------------------------------------------------------
@@ -671,6 +672,22 @@ def generate_text_from_session_data(data=None):
         elif entry_type == "bingo_end":
             standings = ", ".join(f"{row.get('name')} {row.get('score')}" for row in entry.get("standings", []))
             session_string = f"{session_string} [BINGO END] {standings or 'no players'}"
+        elif entry_type == "bingo_cards_theme":
+            picks = "; ".join(f"{row.get('name')} {row.get('outcome')} on {row.get('square')}"
+                              for row in entry.get("picks", []))
+            session_string = f"{session_string} [BINGO CARDS] {entry.get('anime')} | {picks or 'no picks'}"
+        elif entry_type == "bingo_cards_finish":
+            session_string = (
+                f"{session_string} [BINGO CARD] {entry.get('name')} finished card {entry.get('number')} in "
+                f"{entry.get('themes')} themes: {entry.get('filled')} squares, +{entry.get('points')} | "
+                f"Line: {', '.join(entry.get('line', []))}"
+            )
+        elif entry_type == "bingo_cards_scored":
+            cards = ", ".join(f"{row.get('name')} +{row.get('points')} (card {row.get('number')})"
+                              for row in entry.get("cards", []))
+            session_string = f"{session_string} [BINGO CARDS SCORED] {cards or 'no squares filled'}"
+        elif entry_type == "bingo_cards_cleared":
+            session_string = f"{session_string} [BINGO CARDS CLEARED] {entry.get('cards', 0)} cards, no points"
         elif entry_type == "abridged_start":
             players = entry.get("players", [])
             session_string = f"{session_string} [ABRIDGED START] {len(players)} players: {', '.join(players)}"
@@ -855,6 +872,35 @@ def generate_text_from_session_data(data=None):
         elif entry_type == "casting_end":
             standings = ", ".join(f"{row.get('name')} {row.get('score')}" for row in entry.get("standings", []))
             session_string = f"{session_string} [CASTING END] {standings or 'no players'}"
+        elif entry_type == "doodle_chain_start":
+            players = entry.get("players", [])
+            session_string = f"{session_string} [DOODLE CHAIN START] {len(players)} players: {', '.join(players)}"
+        elif entry_type == "doodle_chain_turn":
+            chains = []
+            for chain in entry.get("chains") or []:
+                guesses = [step.get("anime") for step in chain.get("steps") or [] if step.get("kind") == "guess"]
+                trail = " → ".join([(chain.get("anime") or {}).get("title") or "?"] + guesses)
+                chains.append(f"{chain.get('starter')}: {trail}")
+            points = ", ".join(f"{name} +{value}" for name, value in (entry.get("points") or {}).items()) or "none"
+            session_string = (f"{session_string} [DOODLE CHAIN] {' | '.join(chains) or 'no chains'} | "
+                              f"Points: {points}")
+        elif entry_type == "doodle_chain_end":
+            standings = ", ".join(f"{row.get('name')} {row.get('score')}" for row in entry.get("standings", []))
+            session_string = f"{session_string} [DOODLE CHAIN END] {standings or 'no players'}"
+        elif entry_type == "key_frame_start":
+            players = entry.get("players", [])
+            session_string = f"{session_string} [KEY FRAME START] {len(players)} players: {', '.join(players)}"
+        elif entry_type == "key_frame_turn":
+            themes = []
+            for theme in entry.get("themes") or []:
+                guesses = ", ".join(f"{name} {second}" for name, second in (theme.get("guesses") or {}).items())
+                themes.append(f"{theme.get('anime')} {theme.get('theme')} at {theme.get('answer')} ({guesses or 'no guesses'})")
+            points = ", ".join(f"{name} +{value}" for name, value in (entry.get("points") or {}).items()) or "none"
+            session_string = (f"{session_string} [KEY FRAME ROUND {entry.get('turn')}] {' | '.join(themes) or 'no themes'} | "
+                              f"Points: {points}")
+        elif entry_type == "key_frame_end":
+            standings = ", ".join(f"{row.get('name')} {row.get('score')}" for row in entry.get("standings", []))
+            session_string = f"{session_string} [KEY FRAME END] {standings or 'no players'}"
         elif entry_type == "cash_out_start":
             players = entry.get("players", [])
             session_string = f"{session_string} [CASH OUT START] {len(players)} players: {', '.join(players)}"

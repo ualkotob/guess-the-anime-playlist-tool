@@ -572,3 +572,62 @@ def test_rotated_censors_are_clipped_to_visible_video(
         x < left or x > right or y < top or y > bottom
         for x, y in zip(coords[0::2], coords[1::2])
     )
+
+
+def _shown_color_after_change(monkeypatch, before, after):
+    """Show a censor in one color, change it while it's on screen, and return the color drawn."""
+    censor = {"start": 0.0, "end": 5.0, "size_w": 50.0, "size_h": 50.0,
+              "pos_x": 50.0, "pos_y": 50.0, "nsfw": False, "color": before}
+    monkeypatch.setattr(censors, "censors_enabled", True)
+    monkeypatch.setattr(censors, "censor_boxes", {})
+    monkeypatch.setattr(censors, "_censor_osd_last_size", (1920, 1080))
+    monkeypatch.setattr(censors, "get_file_censors", lambda _filename: [censor])
+    monkeypatch.setattr(censors, "show_censor", lambda _censor, _check_title=True: True)
+    monkeypatch.setattr(censors, "_is_filter_suppressing_censors", lambda: False)
+    monkeypatch.setattr(censors, "prewarm_dynamic_censor_color", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(censors.state.widgets, "player",
+                        SimpleNamespace(get_osd_size=lambda: (1920, 1080)))
+    drawn = []
+    monkeypatch.setattr(censors, "_commit_censor_osd", lambda: drawn.append(
+        [entry["color"] for entry in censors.censor_boxes.values()]))
+
+    censors.check_file_censors("theme.webm", 1.0)
+    censor["color"] = after
+    censors.check_file_censors("theme.webm", 1.1)
+    return drawn[-1]
+
+
+def test_picking_a_similar_fixed_color_redraws_the_censor(monkeypatch):
+    # The redraw threshold is for dynamic drift; a picked color must show exactly.
+    assert _shown_color_after_change(monkeypatch, "#2D2D2D", "#323232") == ["#323232"]
+
+
+def test_small_dynamic_color_drift_does_not_redraw_the_censor(monkeypatch):
+    colors = iter(["#2D2D2D", "#323232"])
+    monkeypatch.setattr(censors, "_get_dynamic_censor_color", lambda: next(colors))
+    assert _shown_color_after_change(monkeypatch, None, None) == ["#2D2D2D"]
+
+
+def _picker_preview_text(monkeypatch, screen_color, reads_dimmed):
+    """Return the hex code the color picker previews when a screenshot reads *screen_color*."""
+    monkeypatch.setattr(censors.pyautogui, "screenshot",
+                        lambda region=None: Image.new("RGB", (1, 1), screen_color))
+    shown = {}
+    picker = SimpleNamespace(
+        _after_id="pending", _reads_dimmed=reads_dimmed,
+        _swatch=SimpleNamespace(config=lambda **_options: None),
+        _hex_label=SimpleNamespace(config=lambda **options: shown.update(options)),
+        _preview=SimpleNamespace(wm_geometry=lambda _geometry: None),
+    )
+    censors.ColorPickerOverlay._update_preview(picker, 10, 10)
+    return shown["text"]
+
+
+def test_color_picker_preview_shows_the_screen_color(monkeypatch):
+    assert _picker_preview_text(monkeypatch, "#323232", reads_dimmed=False) == "#323232"
+
+
+def test_color_picker_preview_undoes_its_own_dimming(monkeypatch):
+    # Where the overlay can't be left out of screenshots, #323232 reads as #232323.
+    assert _picker_preview_text(monkeypatch, "#232323", reads_dimmed=True) == "#323232"
+    assert _picker_preview_text(monkeypatch, "#FFFFFF", reads_dimmed=True) == "#FFFFFF"

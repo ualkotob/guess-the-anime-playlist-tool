@@ -76,20 +76,18 @@ HTML = r"""<!DOCTYPE html>
       padding: 8px 12px; min-height: 44px; pointer-events: none;
       transition: left 0.25s ease, right 0.25s ease;
     }
-    /* ── History button (top-left) ── */
-    #history-btn {
-      pointer-events: auto;
+    /* ── Top-left buttons: history, party games, and the host's player link (copies the link players join at).
+       Without room beside the centre pill they show only their icons (_fitTopLinks). ── */
+    #top-links { display: flex; align-items: center; gap: 12px; flex: none; }
+    #top-links button {
+      pointer-events: auto; white-space: nowrap;
       background: transparent; border: none;
       color: #555; font-size: 0.78em; cursor: pointer; padding: 0 2px;
     }
-    #history-btn:hover { color: #888; }
-    /* ── Player link button (host only, beside history): copies the link players join at ── */
-    #player-link-btn {
-      pointer-events: auto;
-      background: transparent; border: none;
-      color: #555; font-size: 0.78em; cursor: pointer; padding: 0 2px; margin-left: 12px;
-    }
-    #player-link-btn:hover { color: #888; }
+    #top-links button:hover { color: #888; }
+    #top-links.tight { gap: 0; margin-left: -7px; }
+    #top-links.tight button { font-size: 1em; padding: 6px 7px; }
+    #top-links.tight .tl-text { display: none; }
     /* ── History modal ── */
     #history-overlay {
       display: none; position: fixed; inset: 0;
@@ -957,7 +955,7 @@ HTML = r"""<!DOCTYPE html>
     /* ── Confirmation modal ── */
     #confirm-overlay {
       display: none; position: fixed; inset: 0;
-      background: rgba(0,0,0,0.7); z-index: 500;
+      background: rgba(0,0,0,0.7); z-index: 900;   /* above the docked controller (750) and its popups */
       align-items: center; justify-content: center;
     }
     #confirm-overlay.active { display: flex; }
@@ -2661,8 +2659,11 @@ HTML = r"""<!DOCTYPE html>
 <body>
   <div id="timer-bar"><div id="timer-player"></div><div id="timer-display" style="display:none">0</div><div id="timer-title"><span class="tt-desktop">Guess The Anime</span><span class="tt-mobile">GUESS<br>THE ANIME</span></div></div>
   <div id="top-bar">
-    <button id="history-btn" onclick="_openHistory()" style="display:none">&#8635; SESSION HISTORY</button>
-    <button id="player-link-btn" onclick="_copyPlayerLink()" style="display:none">&#128279; PLAYER LINK</button>
+    <div id="top-links">
+      <button id="history-btn" type="button" onclick="_openHistory()" style="display:none" title="Session history" aria-label="Session history">&#8635;<span class="tl-text"> SESSION HISTORY</span></button>
+      <button id="party-games-btn" type="button" onclick="window.Party && Party.openGames()" style="display:none" title="The party games and how to play them" aria-label="Party games">&#127922;<span class="tl-text"> PARTY GAMES</span></button>
+      <button id="player-link-btn" type="button" onclick="_copyPlayerLink()" style="display:none" aria-label="Copy the player link">&#128279;<span class="tl-text"> PLAYER LINK</span></button>
+    </div>
     <div id="player-label" title="Click to change name">
       <span id="player-label-text" onclick="changeName()"></span>
       <span id="player-label-swatch" class="pl-swatch-empty" onclick="_openColorPicker(playerName)" title="Set your highlight color"></span>
@@ -3379,6 +3380,12 @@ HTML = r"""<!DOCTYPE html>
         <button class="ctrl-bonus-btn ctrl-sect-scoreboard" data-extra-id="scoreboard_grow" onclick="_ctrlExtraClick('scoreboard_grow')">Grow</button>
         <button class="ctrl-bonus-btn ctrl-sect-scoreboard" data-extra-id="scoreboard_shrink" onclick="_ctrlExtraClick('scoreboard_shrink')">Shrink</button>
       </div>
+      <div class="ctrl-extras-sect-row">
+        <span class="ctrl-extras-sect-label">Bingo Cards</span>
+        <button class="ctrl-bonus-btn ctrl-toggle-btn ctrl-sect-scoreboard" data-extra-id="bingo_cards" onclick="_ctrlExtraClick('bingo_cards')" title="Everyone's own Bingo card during regular themes. Off hides the cards; they stay saved.">Bingo Cards</button>
+        <button class="ctrl-bonus-btn ctrl-sect-scoreboard" data-extra-id="bingo_cards_score" onclick="_ctrlExtraClick('bingo_cards_score')" title="Score every player's Bingo card (1 point per filled square) and deal everyone a new card">Score Cards</button>
+        <button class="ctrl-bonus-btn ctrl-sect-scoreboard" data-extra-id="bingo_cards_clear" onclick="_ctrlExtraClick('bingo_cards_clear')" title="Clear every Bingo card with no points and deal everyone a new card">Clear Cards</button>
+      </div>
       <div class="ctrl-extras-sect-row" id="ctrl-extras-layout-sect" style="display:none">
         <!-- kept for legacy save/load; hidden -->
         <div id="ctrl-extras-layout-chips" style="display:none"></div>
@@ -3854,6 +3861,24 @@ HTML = r"""<!DOCTYPE html>
       // Re-assert name on the socket for consistency after reconnect races.
       socket.emit('set_name', { name: playerName });
     });
+    // The top-left buttons drop to icons when their words would reach the centre pill (the title, or a clock and names).
+    function _fitTopLinks() {
+      const links = document.getElementById('top-links');
+      const pill = document.getElementById('timer-bar').getBoundingClientRect();
+      const wasTight = links.classList.contains('tight');
+      links.classList.remove('tight');
+      const words = links.getBoundingClientRect();
+      // Once tight, it takes a little extra room to bring the words back, so a ticking clock can't flip them.
+      const gap = wasTight ? 32 : 12;
+      links.classList.toggle('tight', pill.width > 0 && words.right + gap > pill.left);
+    }
+    {
+      const watch = new ResizeObserver(_fitTopLinks);
+      watch.observe(document.getElementById('top-bar'));
+      watch.observe(document.getElementById('timer-bar'));
+      // The pill slides when a side panel opens, which isn't a resize.
+      document.getElementById('timer-bar').addEventListener('transitionend', _fitTopLinks);
+    }
     function showQuestionBox() {
       document.getElementById('name-screen').style.display = 'none';
       document.getElementById('question-box').style.display = 'block';
@@ -3862,6 +3887,8 @@ HTML = r"""<!DOCTYPE html>
       document.getElementById('player-list-wrap').style.display = 'block';
       document.getElementById('messages-wrap').style.display = 'block';
       document.getElementById('history-btn').style.display = 'block';
+      document.getElementById('party-games-btn').style.display = 'block';
+      _fitTopLinks();
       document.getElementById('emoji-bar').style.display = 'block';
       _renderHostMessages(_hostMessages);
     }
@@ -4954,6 +4981,7 @@ HTML = r"""<!DOCTYPE html>
       if (!btn) return;
       btn.style.display = _isHost && _playerLink ? 'block' : 'none';
       btn.title = _playerLink ? 'Copy the link players open to join: ' + _playerLink : '';
+      _fitTopLinks();
     }
     function _copyPlayerLink() {
       const link = _playerLink;
@@ -5739,6 +5767,7 @@ HTML = r"""<!DOCTYPE html>
       document.getElementById('messages-wrap').style.display   = 'none';
       document.getElementById('metadata-wrap').style.display  = 'none';
       document.getElementById('controls-wrap').style.display   = 'none';
+      document.getElementById('party-games-btn').style.display = 'none';
       document.getElementById('banned-screen').style.display  = 'block';
     });
 
@@ -10421,14 +10450,16 @@ HTML = r"""<!DOCTYPE html>
                       data.not_this_year_queued || data.not_this_year_active ||
                       data.bingo_queued || data.bingo_active ||
                       data.abridged_queued || data.abridged_active ||
-                      data.overlap_queued || data.overlap_active),
+                      data.overlap_queued || data.overlap_active ||
+                      data.doodle_chain_queued || data.doodle_chain_active ||
+                      data.key_frame_queued || data.key_frame_active),
         'lt_dice': data.light_mode === 'variety',
         'yt':      !!data.yt_queued,
         'fl':      !!data.fl_queued,
         'party': ['fake_title', 'fan_art', 'higher_lower', 'hot_takes', 'imposter', 'majority', 'plot_points',
                   'safe_bet', 'storyteller', 'timeline', 'vibe_check', 'whod_win', 'bidding_war', 'witness',
                   'casting', 'cash_out', 'getting_warmer', 'ranking', 'not_this_year', 'bingo', 'abridged',
-                  'overlap'].some(
+                  'overlap', 'doodle_chain', 'key_frame'].some(
           key => data[key + '_queued'] || data[key + '_active']),
         'storyteller': !!data.storyteller_queued,
         'timeline': !!data.timeline_queued,
@@ -10444,6 +10475,7 @@ HTML = r"""<!DOCTYPE html>
         'scoreboard_extend': !!data.scoreboard_open,
         'scoreboard_grow': !!data.scoreboard_open,
         'scoreboard_shrink': !!data.scoreboard_open,
+        'bingo_cards': !!data.bingo_cards_on,
       };
       for (const [eid, active] of Object.entries(tglProxyIds)) {
         document.querySelectorAll(`[data-proxy-extra="${eid}"],[data-extra-id="${eid}"]`).forEach(el => el.classList.toggle('ctrl-toggle-active', active));
@@ -10689,6 +10721,9 @@ HTML = r"""<!DOCTYPE html>
       'scoreboard_extend': { classes: 'ctrl-sect-scoreboard',                 html: 'Extend',    title: 'Toggle extended scoreboard stats' },
       'scoreboard_grow':   { classes: 'ctrl-sect-scoreboard',                 html: 'Grow',      title: 'Increase scoreboard size' },
       'scoreboard_shrink': { classes: 'ctrl-sect-scoreboard',                 html: 'Shrink',    title: 'Decrease scoreboard size' },
+      'bingo_cards':       { classes: 'ctrl-toggle-btn ctrl-sect-scoreboard', html: 'Bingo Cards', title: "Everyone's own Bingo card during regular themes. Off hides the cards; they stay saved." },
+      'bingo_cards_score': { classes: 'ctrl-sect-scoreboard',                 html: 'Score Cards', title: "Score every player's Bingo card (1 point for every 2 filled squares) and deal everyone a new card" },
+      'bingo_cards_clear': { classes: 'ctrl-sect-scoreboard',                 html: 'Clear Cards', title: 'Clear every Bingo card with no points and deal everyone a new card' },
     };
 
     const _ctrlExtraActions = {
@@ -10768,6 +10803,11 @@ HTML = r"""<!DOCTYPE html>
       'scoreboard_extend':      () => socket.emit('host_action',{action:'invoke', id:'scoreboard_extend'}),
       'scoreboard_grow':        () => socket.emit('host_action',{action:'invoke', id:'scoreboard_grow'}),
       'scoreboard_shrink':      () => socket.emit('host_action',{action:'invoke', id:'scoreboard_shrink'}),
+      'bingo_cards':            () => socket.emit('host_action',{action:'bingo_cards_toggle'}),
+      'bingo_cards_score':      () => { _ctrlCloseExtrasPopup(); _confirm('Score every Bingo card (1 point for every 2 filled squares) and give everyone a new card?',
+                                               'Score Cards', () => socket.emit('host_action',{action:'bingo_cards_score'})); },
+      'bingo_cards_clear':      () => { _ctrlCloseExtrasPopup(); _confirm('Clear every Bingo card with no points? Everyone gets a new card.',
+                                               'Clear Cards', () => socket.emit('host_action',{action:'bingo_cards_clear'})); },
       'difficulty':   () => { _ctrlCloseExtrasPopup(); _ctrlToggleDiffList(); },
       'tgl_fullscreen':() => socket.emit('host_action',{action:'invoke',id:'fullscreen'}),
       'tgl_always_on_top':() => socket.emit('host_action',{action:'invoke',id:'always_on_top'}),

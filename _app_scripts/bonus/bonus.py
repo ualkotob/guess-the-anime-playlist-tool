@@ -633,6 +633,18 @@ def get_random_tags():
     return ["", ""]
 
 
+# Points a shared genre/theme is worth when an option has no AniList tags. Matches what tagged anime sharing the
+# same number of genres score on average; higher and untagged (mostly obscure) anime crowd out the real matches.
+_UNTAGGED_GENRE_POINTS = 0.6
+# Points an option loses per 10 years from the correct anime, up to 20 years. A nudge: tags still decide.
+_YEAR_GAP_POINTS = 0.5
+
+
+def _get_air_year(anime):
+    match = re.search(r"\d{4}", str(anime.get("season") or "")) or re.search(r"\d{4}", str(anime.get("aired") or ""))
+    return int(match.group()) if match else None
+
+
 def get_random_titles(amount=4):
     currently_playing = state.playback.currently_playing
     data = currently_playing.get("data")
@@ -643,13 +655,6 @@ def get_random_titles(amount=4):
     correct_series = metadata_display.series_list(data)
     titles = [correct_title]
     used_series = set(correct_series)
-
-    GENERIC_WORDS = {"the", "a", "an", "of", "and", "in", "to", "for", "with", "on", "season", "part", "new", "as", "is", "at", "by", "from",
-                        "it", "this", "that", "these", "those", "animation", "movie", "ova", "special", "tv", "series", "episode", "episodes",
-                        "no"}
-
-    def get_words(title):
-        return set(w.lower() for w in re.findall(r'\w+', title) if w.lower() not in GENERIC_WORDS)
 
     def get_series_key(anime):
         return metadata_display.series_primary(anime) or ""
@@ -673,6 +678,9 @@ def get_random_titles(amount=4):
     correct_studios = set(data.get("studios", []))
     correct_tags = set(information_popup.get_tags(data))
     correct_anilist_tags = mal_to_anilist_tags.get(correct_mal_id, {})
+    correct_year = _get_air_year(data)
+    # Without AniList tags on the correct anime every option is scored by genre, so there is no scale to match.
+    genre_points = _UNTAGGED_GENRE_POINTS if correct_anilist_tags else 2
 
     def get_similarity_score(entry):
         mal_id, anime = entry
@@ -683,7 +691,10 @@ def get_random_titles(amount=4):
             score += sum(min(correct_anilist_tags[name], candidate_tags[name]) / 100
                          for name in correct_anilist_tags if name in candidate_tags)
         else:
-            score += len(set(information_popup.get_tags(anime)) & correct_tags) * 2
+            score += len(set(information_popup.get_tags(anime)) & correct_tags) * genre_points
+        year = _get_air_year(anime)
+        if correct_year and year:
+            score -= _YEAR_GAP_POINTS * min(20, abs(year - correct_year)) / 10
         score -= max(0, (series_title_count.get(get_series_key(anime), 1) - 2))
         score -= used_multiple_titles.get(get_series_key(anime), 0) * 2
         return score

@@ -646,7 +646,7 @@ HTML = r"""
         : [item('The ', bold('first right guess'), ' ends the round, and the next player gives the clues.')]));
     $('.gw-scoring').replaceChildren(
       item(bold('Right guess:'), ' +' + pointsText(scoring.solver) + ' in the first ' + band + ' seconds, then 1 less every ' + band
-           + ' seconds. The guesser and the Clue Giver both score it.'),
+           + ' seconds.' + (scoring.hint_floor ? ' Once the title hints show, it’s +1.' : '') + ' The guesser and the Clue Giver both score it.'),
       item(bold('Medium or hard anime:'), ' the guesser +' + scoring.solver_bonus[1] + ' / +' + scoring.solver_bonus[2]
            + ', the Clue Giver +' + scoring.giver_bonus[1] + ' / +' + scoring.giver_bonus[2] + ' on top.'),
       item(bold('Most guesses used in clues:'), ' +' + pointsText(scoring.helper)

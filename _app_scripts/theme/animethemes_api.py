@@ -8,6 +8,8 @@ not depend on the API's own field names.
 
 from __future__ import annotations
 
+import base64
+import json
 import os
 import time
 
@@ -20,6 +22,13 @@ GRAPHQL_URL = "https://rs.animethemes.moe/graphql"
 PAGE_SIZE = 100
 REQUEST_TIMEOUT = 30
 RATE_LIMIT_ATTEMPTS = 4
+# The API allows 90 requests a minute per address and reports the remainder
+# in ``X-RateLimit-Remaining``.  Once that runs out it answers HTTP 500 with
+# no ``Retry-After`` (seen 2026-12-26), not 429, so paged fetches slow down
+# before running out and treat a 500 as a reason to wait and retry.
+RATE_LIMIT_RESERVE = 10
+RATE_LIMIT_PAUSE = 20
+SERVER_ERROR_WAIT = 30
 
 _MALFORMED_ERRORS = (AttributeError, IndexError, KeyError, TypeError)
 
@@ -80,19 +89,65 @@ query ($ids: [Int!]) {
 }
 """
 
+# ``tracks`` is a paginated connection: without ``pagination`` it returns
+# only the first 15 tracks, and ``first`` is capped at 100.
 _PLAYLIST_QUERY = """
-query ($id: String!) {
+query ($id: String!, $after: String, $first: Int!) {
   playlist(id: $id) {
     name
     tracksCount
-    tracks(sort: [POSITION]) { video { path } }
+    tracks(sort: [POSITION], pagination: {first: $first, after: $after}) {
+      pageInfo { hasNextPage endCursor }
+      nodes { video { path } }
+    }
   }
 }
 """
 
 
+# The fast path asks for many pages of one playlist in a single request, as
+# aliased ``tracks`` fields.  Each alias starts after a cursor built from a
+# track position: the API's cursors are unpadded base64 of the last row's sort
+# values, ``{"values":[{"BigInteger":position},{"UnsignedInteger":track id}]}``,
+# and the largest id makes the page start right after that position.  This is
+# undocumented, so the result is checked to hold positions 1..tracksCount in
+# order, and the cursor walk above is the fallback.  An aliased request costs
+# one request of the rate limit.
+PLAYLIST_PAGES_PER_REQUEST = 50
+_LAST_TRACK_ID = 2**64 - 1
+
+
+def _track_cursor(position):
+    values = {"values": [{"BigInteger": position}, {"UnsignedInteger": _LAST_TRACK_ID}]}
+    raw = json.dumps(values, separators=(",", ":")).encode()
+    return base64.b64encode(raw).decode().rstrip("=")
+
+
+def _playlist_pages_query(first_page, page_count):
+    aliases = []
+    for page in range(first_page, first_page + page_count):
+        after = f', after: "{_track_cursor(page * PAGE_SIZE)}"' if page else ""
+        aliases.append(
+            f"p{page}: tracks(sort: [POSITION], pagination: {{first: {PAGE_SIZE}{after}}}) "
+            "{ nodes { position video { path } } }"
+        )
+    return (
+        "query ($id: String!) {\n  playlist(id: $id) {\n    name\n    tracksCount\n    "
+        + "\n    ".join(aliases)
+        + "\n  }\n}"
+    )
+
+
 class AnimeThemesApiError(ValueError):
     """An AnimeThemes request failed or returned an unusable response."""
+
+
+class AnimeThemesQueryError(AnimeThemesApiError):
+    """AnimeThemes answered, but reported an error in the query's result."""
+
+
+class _PositionPagesUnusable(Exception):
+    """The fast playlist path got a result it cannot vouch for."""
 
 
 def _retry_after_seconds(response) -> float:
@@ -100,6 +155,13 @@ def _retry_after_seconds(response) -> float:
         return max(0.0, float(response.headers.get("Retry-After", 1)))
     except (AttributeError, TypeError, ValueError):
         return 1.0
+
+
+def _remaining_requests(response):
+    try:
+        return int(response.headers.get("X-RateLimit-Remaining"))
+    except (AttributeError, TypeError, ValueError):
+        return None
 
 
 def execute(
@@ -111,11 +173,16 @@ def execute(
     request_session=requests,
     sleep_func=time.sleep,
     nullable_field=None,
+    pace=False,
 ) -> dict:
     """Return a query's ``data``, raising on any HTTP or GraphQL failure.
 
     GraphQL reports failures with HTTP 200 and can pair them with partial
     data. The server reports a missing nullable resource as a field error.
+
+    With ``attempts`` above 1, HTTP 429 and 500 are retried after a wait.
+    With ``pace``, a nearly spent rate limit pauses before returning, so the
+    caller's next page does not run it out.
     """
     for attempt in range(attempts):
         try:
@@ -132,12 +199,24 @@ def execute(
             )
         except requests.RequestException as exc:
             raise AnimeThemesApiError(f"AnimeThemes request failed: {exc}") from exc
-        if response.status_code != 429 or attempt == attempts - 1:
+        if response.status_code not in (429, 500) or attempt == attempts - 1:
             break
-        sleep_func(_retry_after_seconds(response))
+        if response.status_code == 429:
+            sleep_func(_retry_after_seconds(response))
+        else:
+            print(f"AnimeThemes returned HTTP 500; retrying in {SERVER_ERROR_WAIT} s.")
+            sleep_func(SERVER_ERROR_WAIT)
 
     if response.status_code != 200:
         raise AnimeThemesApiError(f"AnimeThemes returned HTTP {response.status_code}.")
+    if pace:
+        remaining = _remaining_requests(response)
+        if remaining is not None and remaining < RATE_LIMIT_RESERVE:
+            print(
+                f"AnimeThemes rate limit nearly reached ({remaining} left); "
+                f"pausing {RATE_LIMIT_PAUSE} s."
+            )
+            sleep_func(RATE_LIMIT_PAUSE)
     try:
         payload = response.json()
     except ValueError as exc:
@@ -156,7 +235,7 @@ def execute(
         ):
             return {nullable_field: None}
         message = first.get("message") if isinstance(first, dict) else first
-        raise AnimeThemesApiError(f"AnimeThemes reported an error: {message}")
+        raise AnimeThemesQueryError(f"AnimeThemes reported an error: {message}")
     if not isinstance(data, dict):
         raise AnimeThemesApiError("AnimeThemes returned an unexpected response.")
     return data
@@ -261,6 +340,7 @@ def fetch_playable_anime_page(
         attempts=RATE_LIMIT_ATTEMPTS,
         request_session=request_session,
         sleep_func=sleep_func,
+        pace=True,
     )
     try:
         connection = data["animeConnection"]
@@ -340,22 +420,87 @@ def fetch_playlist(
     Auto-update replaces a saved playlist with this result, so anything short
     of the complete track list raises instead of being returned.
     """
-    data = execute(
-        _PLAYLIST_QUERY,
-        {"id": hashid},
-        attempts=RATE_LIMIT_ATTEMPTS,
-        request_session=request_session,
-        sleep_func=sleep_func,
-        nullable_field="playlist",
-    )
     try:
-        playlist = data["playlist"]
-        if playlist is None:
-            return None
-        name, expected = playlist["name"], playlist["tracksCount"]
-        paths = [track["video"]["path"] for track in playlist["tracks"]]
-    except _MALFORMED_ERRORS as exc:
-        raise AnimeThemesApiError("AnimeThemes returned a malformed playlist.") from exc
+        return _fetch_playlist_by_position(hashid, request_session, sleep_func)
+    except (_PositionPagesUnusable, AnimeThemesQueryError) as exc:
+        print(f"AnimeThemes quick playlist load failed ({exc}); loading page by page.")
+    return _fetch_playlist_by_cursor(hashid, request_session, sleep_func)
+
+
+def _fetch_playlist_by_position(hashid, request_session, sleep_func):
+    name = expected = None
+    tracks = []
+    first_page = 0
+    while True:
+        data = execute(
+            _playlist_pages_query(first_page, PLAYLIST_PAGES_PER_REQUEST),
+            {"id": hashid},
+            attempts=RATE_LIMIT_ATTEMPTS,
+            request_session=request_session,
+            sleep_func=sleep_func,
+            nullable_field="playlist",
+            pace=True,
+        )
+        try:
+            playlist = data["playlist"]
+            if playlist is None:
+                if not first_page:
+                    return None
+                raise _PositionPagesUnusable("the playlist disappeared while loading")
+            if not first_page:
+                name, expected = playlist["name"], playlist["tracksCount"]
+            elif playlist["tracksCount"] != expected:
+                raise _PositionPagesUnusable("the playlist changed while loading")
+            for page in range(first_page, first_page + PLAYLIST_PAGES_PER_REQUEST):
+                tracks.extend(
+                    (track["position"], track["video"]["path"])
+                    for track in playlist[f"p{page}"]["nodes"]
+                )
+            first_page += PLAYLIST_PAGES_PER_REQUEST
+            done = first_page * PAGE_SIZE >= expected
+            complete = [position for position, _path in tracks] == list(range(1, expected + 1))
+        except _MALFORMED_ERRORS as exc:
+            raise AnimeThemesApiError("AnimeThemes returned a malformed playlist.") from exc
+        if done:
+            break
+    if not complete:
+        raise _PositionPagesUnusable("track positions do not run 1 to the track count")
+    return {"name": name, "paths": [path for _position, path in tracks]}
+
+
+def _fetch_playlist_by_cursor(hashid, request_session, sleep_func):
+    name = expected = None
+    paths = []
+    after = None
+    while True:
+        data = execute(
+            _PLAYLIST_QUERY,
+            {"id": hashid, "after": after, "first": PAGE_SIZE},
+            attempts=RATE_LIMIT_ATTEMPTS,
+            request_session=request_session,
+            sleep_func=sleep_func,
+            nullable_field="playlist",
+            pace=True,
+        )
+        try:
+            playlist = data["playlist"]
+            if playlist is None:
+                if after is None:
+                    return None
+                raise AnimeThemesApiError("AnimeThemes playlist disappeared while loading.")
+            if after is None:
+                name, expected = playlist["name"], playlist["tracksCount"]
+            tracks = playlist["tracks"]
+            paths.extend(track["video"]["path"] for track in tracks["nodes"])
+            info = tracks["pageInfo"]
+            if not info["hasNextPage"]:
+                break
+            cursor = info["endCursor"]
+        except _MALFORMED_ERRORS as exc:
+            raise AnimeThemesApiError("AnimeThemes returned a malformed playlist.") from exc
+        if not cursor or cursor == after:
+            raise AnimeThemesApiError("AnimeThemes returned an unusable playlist cursor.")
+        after = cursor
     if len(paths) != expected:
         raise AnimeThemesApiError(
             f"AnimeThemes returned {len(paths)} of {expected} playlist tracks."

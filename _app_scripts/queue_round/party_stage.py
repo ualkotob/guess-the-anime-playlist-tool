@@ -343,7 +343,8 @@ class PartyStage:
         self.zoom = None
         self.scene = None
         self.scene_start = 0.0
-        self.sounds = PartySounds(self.SOUNDS)
+        headless = getattr(player, "headless", False)   # drawing the rules' pictures off screen (party_rules_book)
+        self.sounds = PartySounds(() if headless else self.SOUNDS)
         self.frame_sound = None     # (effect, beat) for the frame on the TV
         self.tokens_end = float("inf")  # when the vote tokens finish flying to where they voted
         self.join_url = ""          # set by the session: the address players open to join
@@ -354,6 +355,9 @@ class PartyStage:
         self.extended_at = None         # ...and when it last went up: the "+15 SEC" badge's start
         self.paint_key = None
         self.backdrop_key = None
+        if headless:        # the screen is left as it is
+            self.force_window = "no"
+            return
         option = player._p.force_window
         self.force_window = "yes" if option is True else option or "no"
         player._p.command("set", "force-window", "immediate")

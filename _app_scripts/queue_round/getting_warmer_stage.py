@@ -40,7 +40,6 @@ POINTS_AT = REVEAL_AT + .5  # when the points start coming in...
 POINTS_STEP = 0.3           # ...one line after another
 CARD_IN, CARD_STEP = 0.35, 0.12     # the face-down cards rising in while the Clue Giver chooses
 FRAMES = 30
-RULES_LEVELS = ("EASY", "MEDIUM", "HARD")    # the lobby's choices
 
 
 def points_text(points):
@@ -71,6 +70,14 @@ def rules_lines(view):
     return tuple(lines)
 
 
+def _choice_text(levels):
+    """What the Clue Giver chooses from: the difficulties the playlist (or its difficulty mode) has."""
+    names = [name for name in ("easy", "medium", "hard") if name in levels]
+    if len(names) == 1:
+        return f"one of three **{names[0]}** anime."
+    return f"{'an' if names[0] == 'easy' else 'a'} **{', '.join(names[:-1])} or {names[-1]}** anime. Harder scores more."
+
+
 def team_guessing(view):
     """Who guesses this turn, in team play: '' otherwise."""
     if not (view.get("team_play") and view.get("turn_team")):
@@ -83,8 +90,9 @@ def scoring_lines(view):
     band, solver = scoring["band"], scoring["solver"]
     _easy, solver_medium, solver_hard = scoring["solver_bonus"]
     _easy, giver_medium, giver_hard = scoring["giver_bonus"]
-    return (f"**Right guess:** +{points_text(solver)} in the first {band} seconds, then 1 less every {band} seconds. "
-            "The guesser and the Clue Giver both score it.",
+    hinted = " Once the title hints show, it's +1." if scoring.get("hint_floor") else ""
+    return (f"**Right guess:** +{points_text(solver)} in the first {band} seconds, then 1 less every {band} seconds."
+            f"{hinted} The guesser and the Clue Giver both score it.",
             f"**Medium or hard anime:** the guesser +{solver_medium} / +{solver_hard}, the Clue Giver "
             f"+{giver_medium} / +{giver_hard} on top.",
             f"**Most guesses used in clues:** +{points_text(scoring['helper'])}, if someone gets it. Each guess "
@@ -295,6 +303,7 @@ class Stage(PartyStage):
         if not samples:
             return None
         scoring, team = view["scoring"], view.get("team_play")
+        levels = [card["difficulty"].lower() for card in samples["offers"]]
         if team:
             goal = "Guess your **Clue Giver's** anime from their clues, as **fast** as you can."
             guess = ("**Their team guesses** on the player page; the others watch. The **first right guess** wins "
@@ -305,9 +314,10 @@ class Stage(PartyStage):
                      "scores more.")
         return party_lobby.Rules(
             goal=goal,
-            steps=(("Each round, the **Clue Giver** secretly picks an **easy, medium or hard** anime. Harder scores "
-                    "more.", lambda canvas, box: party_lobby.choices(
-                        self, canvas, box, [card["title"] for card in samples["offers"]], RULES_LEVELS, 0)),
+            steps=((f"Each round, the **Clue Giver** secretly picks {_choice_text(levels)}",
+                    lambda canvas, box: party_lobby.choices(
+                        self, canvas, box, [card["title"] for card in samples["offers"]],
+                        [level.upper() for level in levels], 0)),
                    ("Clues say what it **is or has**, or **compare it** with a guess, from cards they're dealt.",
                     lambda canvas, box: self._rules_clues(canvas, box, samples)),
                    (guess, lambda canvas, box: self._rules_guesses(canvas, box, samples, scoring["solver"]))),

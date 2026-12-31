@@ -8,7 +8,7 @@ AniList tags of the answer and of whatever's been guessed, indexed here when the
 from core.game_state import state
 from _app_scripts.queue_round import majority_search, party_history, party_session
 from _app_scripts.queue_round.fan_art import _franchises
-from _app_scripts.queue_round.getting_warmer_game import DECK_MINIMUM, TITLE, Card, Game, Settings
+from _app_scripts.queue_round.getting_warmer_game import DECK_MINIMUM, TITLE, Card, Game, Settings, band_text
 from _app_scripts.queue_round.getting_warmer_stage import Stage
 from _app_scripts.queue_round.getting_warmer_tags import anilist_tags
 from _app_scripts.queue_round.party_session import PartyMode, PartySession
@@ -26,10 +26,14 @@ def _coming_up():
     def points(value):
         return f"{value} PT" if value == 1 else f"{value} PTS"
 
+    seconds = band_text(settings.guess / max(1, settings.solver))
+    band = "1 second" if seconds == 1 else f"{seconds} seconds"
+    hinted = ", 1 once the title hints show" if settings.hints and settings.solver > 1 else ""
+
     return ("One player secretly picks an anime and prepares the first clue. Everyone else guesses at once.\n"
             "Clues say what it is or has, or compare it with a guess. Rarer clues from half time.\n\n"
-            f"Right guess in the first 30 seconds: {points(settings.solver)} each to the guesser and the Clue Giver, "
-            "1 less every 30 seconds\n"
+            f"Right guess in the first {band}: {points(settings.solver)} each to the guesser and the Clue Giver, "
+            f"1 less every {band}{hinted}\n"
             f"Medium or hard: guesser +{settings.solver_medium} / +{settings.solver_hard}, Clue Giver "
             f"+{settings.medium} / +{settings.hard} · Most guesses used: {points(settings.helper)}")
 
@@ -121,10 +125,11 @@ POINTS = "Points:"
 MODE = PartyMode(
     key="getting_warmer", title=TITLE, settings=Settings,
     # After the first playtest: 2 took clues and guesses from 90 to 120 seconds; 3 raised the points; 4 brought in
-    # tag sentences and points that fall with time (medium and hard became bonuses on top).
-    version=4,
+    # tag sentences and points that fall with time (medium and hard became bonuses on top). 5 extended first-clue prep.
+    version=6,
     old_defaults={"guess": {1: 90},     # by the version they were saved with
-                  "solver": {1: 2, 2: 2}, "medium": {1: 3, 2: 3, 3: 5}, "hard": {1: 4, 2: 4, 3: 7},
+                  "prepare": {1: 20, 2: 20, 3: 20, 4: 20},
+                  "solver": {1: 2, 2: 2, 3: 5, 4: 5, 5: 5}, "medium": {1: 3, 2: 3, 3: 5}, "hard": {1: 4, 2: 4, 3: 7},
                   "helper": {1: 1, 2: 1, 3: 2}},
     labels={"pick": "Choose an anime (seconds)", "prepare": "Prepare the first clue (seconds)",
             "guess": "Clues and guesses (seconds)",
@@ -135,8 +140,8 @@ MODE = PartyMode(
             "rounds": "Rounds per game: one Clue Giver each (0 for no limit)",
             "target": "Target score (0 for none)",
             "tiebreak": "Tie for the lead: play on until someone's ahead",
-            "solver": f"{POINTS} a right guess in the first 30 seconds, to the guesser and the Clue Giver each "
-                      "(1 less for every 30 seconds after, at least 1)",
+            "solver": f"{POINTS} a quick right guess, to the guesser and the Clue Giver each (the guessing time is "
+                      "cut into one step per point: 1 less each step, at least 1, and 1 once the title hints show)",
             "solver_medium": f"{POINTS} extra for the guesser, if it's a medium anime",
             "solver_hard": f"{POINTS} extra for the guesser, if it's a hard anime",
             "medium": f"{POINTS} extra for the Clue Giver, if it's a medium anime",

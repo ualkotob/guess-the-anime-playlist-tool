@@ -1139,6 +1139,14 @@ def toggle_title_popup(show, info_type=None, instant=False):
         if not state.info_display.title_info_only:
             web_server.set_info_public(True)
             _schedule_revealed_session_history_publish()
+        if not state.info_display.title_info_only:
+            try:        # the info is up: Bingo cards check their picks (the title alone doesn't lock them: the host
+                        # shows it once a player has guessed, as in Bingo, where the title shows with each call)
+                from _app_scripts.queue_round import bingo_cards
+                bingo_cards.title_revealed()
+            except Exception:
+                from core.app_logging import log_exception
+                log_exception("Bingo cards: the reveal failed")
     else:
         state.info_display.title_info_only = False
         state.info_display.artist_info_display = False

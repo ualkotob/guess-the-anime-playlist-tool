@@ -125,6 +125,14 @@ def lobby_game(name, players):
         from _app_scripts.queue_round.storyteller_stage import Stage
         from test_storyteller_game import make_game as make
         return make(players=max(players, 3), start=False)[0], Stage
+    if name == "key_frame":
+        from _app_scripts.queue_round.key_frame_stage import Stage
+        from test_key_frame_game import make_game as make
+        return make(players=players, start=False)[0], Stage
+    if name == "doodle_chain":
+        from _app_scripts.queue_round.doodle_chain_stage import Stage
+        from test_doodle_chain_game import make_game as make
+        return make(players=players, start=False)[0], Stage
     if name == "casting":
         from _app_scripts.queue_round.casting_stage import Stage
         from test_casting_game import make_game as make
@@ -227,8 +235,8 @@ def any_stage(monkeypatch, cls, size):
 
 
 STEPS = {"not_this_year": 3, "bingo": 3, "overlap": 4, "storyteller": 4, "casting": 3, "abridged": 3,
-         "bidding_war": 3, "fake_title": 3, "fan_art": 3, "getting_warmer": 3,
-         "higher_lower": 3, "hot_takes": 3, "imposter": 3, "majority": 3, "plot_points": 3, "ranking": 3,
+         "bidding_war": 3, "doodle_chain": 3, "fake_title": 3, "fan_art": 3, "getting_warmer": 3,
+         "higher_lower": 3, "hot_takes": 3, "imposter": 3, "key_frame": 3, "majority": 3, "plot_points": 3, "ranking": 3,
          "safe_bet": 3, "timeline": 2, "witness": 3}
 
 
@@ -500,7 +508,8 @@ def test_the_page_gets_the_screens_goal_captions_scoring_and_end(monkeypatch):
     doc = party_lobby.page_rules(view, rules)
     assert doc["goal"] == rules.goal and doc["steps"] == [caption for caption, _picture in rules.steps]
     text, top = rules.scoring[0][1:]
-    assert doc["scoring"] == [{"text": text, "places": [list(tile) for tile in party_lobby.ladder(6, top)]}]
+    assert doc["scoring"] == [{"text": text, "places": [list(tile) for tile in party_lobby.ladder(6, top)], "top": top}]
+    assert doc["min_players"] == view["min_players"]       # (browsing the games remakes the tiles for the room)
     assert doc["ending"] == "Ends after **3 decks**."
     assert json.loads(json.dumps(doc)) == doc       # (it goes to the page as it is)
     rules = party_lobby.Rules("Goal", (("Step", None),), scoring=(("pts", 3, "**Find it**"), ("text", "Ties share")))

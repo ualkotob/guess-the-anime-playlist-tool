@@ -6,6 +6,7 @@ recorded from the current endpoint, with shortened synopses.
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 
@@ -63,14 +64,20 @@ def _stub_post(monkeypatch, *responses):
     return session
 
 
-def _playlist_response(paths, total, name="Example Playlist"):
+def _playlist_response(paths, total, name="Example Playlist", next_cursor=None):
     return _Response(
         {
             "data": {
                 "playlist": {
                     "name": name,
                     "tracksCount": total,
-                    "tracks": [{"video": {"path": path}} for path in paths],
+                    "tracks": {
+                        "pageInfo": {
+                            "hasNextPage": next_cursor is not None,
+                            "endCursor": next_cursor,
+                        },
+                        "nodes": [{"video": {"path": path}} for path in paths],
+                    },
                 }
             }
         }
@@ -336,23 +343,152 @@ def test_mal_lookup_skips_ids_the_api_would_reject(monkeypatch, mal_id):
 # Playlists
 # ---------------------------------------------------------------------------
 
-def test_playlist_collects_every_track_in_position_order():
-    session = _Session(_playlist_response(_paths(0, 150), 150))
+def _pages_response(paths, total, first_page=0, positions=None, name="Example Playlist"):
+    """One aliased-pages response; track i of ``paths`` lands on page i // 100."""
+    pages = animethemes_api.PLAYLIST_PAGES_PER_REQUEST
+    if positions is None:
+        positions = range(first_page * 100 + 1, first_page * 100 + 1 + len(paths))
+    playlist = {"name": name, "tracksCount": total}
+    for page in range(first_page, first_page + pages):
+        playlist[f"p{page}"] = {"nodes": []}
+    for index, (position, path) in enumerate(zip(positions, paths)):
+        playlist[f"p{first_page + index // 100}"]["nodes"].append(
+            {"position": position, "video": {"path": path}}
+        )
+    return _Response({"data": {"playlist": playlist}})
+
+
+def _decoded_cursor(cursor):
+    return json.loads(base64.b64decode(cursor + "=" * (-len(cursor) % 4)))
+
+
+def test_playlist_loads_every_page_in_one_request():
+    session = _Session(_pages_response(_paths(0, 150), 150))
 
     playlist = animethemes_api.fetch_playlist("hash", request_session=session)
 
     assert playlist == {"name": "Example Playlist", "paths": _paths(0, 150)}
-    assert [body["variables"] for body in session.bodies] == [{"id": "hash"}]
-    assert "sort: [POSITION]" in session.bodies[0]["query"]
+    assert len(session.bodies) == 1
+    assert session.bodies[0]["variables"] == {"id": "hash"}
+    query = session.bodies[0]["query"]
+    assert "sort: [POSITION]" in query
+    assert f"p0: tracks(sort: [POSITION], pagination: {{first: 100}})" in query
+    assert f'p1: tracks(sort: [POSITION], pagination: {{first: 100, after: "{animethemes_api._track_cursor(100)}"}})' in query
+
+
+def test_track_cursor_matches_the_api_format():
+    cursor = animethemes_api._track_cursor(1600)
+
+    assert "=" not in cursor
+    assert _decoded_cursor(cursor) == {
+        "values": [{"BigInteger": 1600}, {"UnsignedInteger": 2**64 - 1}]
+    }
+
+
+def test_large_playlist_spreads_its_pages_over_several_requests(monkeypatch):
+    monkeypatch.setattr(animethemes_api, "PLAYLIST_PAGES_PER_REQUEST", 2)
+    session = _Session(
+        _pages_response(_paths(0, 200), 450, first_page=0),
+        _pages_response(_paths(200, 400), 450, first_page=2),
+        _pages_response(_paths(400, 450), 450, first_page=4),
+    )
+
+    playlist = animethemes_api.fetch_playlist("hash", request_session=session)
+
+    assert playlist["paths"] == _paths(0, 450)
+    assert len(session.bodies) == 3
+    assert "p2: " in session.bodies[1]["query"] and "p1: " not in session.bodies[1]["query"]
+
+
+def test_playlist_with_gaps_in_its_positions_falls_back_to_the_cursor_walk():
+    gapped = list(range(1, 100)) + list(range(101, 152))
+    session = _Session(
+        _pages_response(_paths(0, 150), 150, positions=gapped),
+        _playlist_response(_paths(0, 100), 150, next_cursor="c1"),
+        _playlist_response(_paths(100, 150), 150),
+    )
+
+    playlist = animethemes_api.fetch_playlist("hash", request_session=session)
+
+    assert playlist["paths"] == _paths(0, 150)
+    assert [body["variables"] for body in session.bodies[1:]] == [
+        {"id": "hash", "after": None, "first": 100},
+        {"id": "hash", "after": "c1", "first": 100},
+    ]
+
+
+def test_playlist_that_changes_between_requests_falls_back_to_the_cursor_walk(monkeypatch):
+    monkeypatch.setattr(animethemes_api, "PLAYLIST_PAGES_PER_REQUEST", 1)
+    session = _Session(
+        _pages_response(_paths(0, 100), 150, first_page=0),
+        _pages_response(_paths(100, 151), 151, first_page=1),
+        _playlist_response(_paths(0, 151), 151),
+    )
+
+    assert animethemes_api.fetch_playlist("hash", request_session=session)["paths"] == _paths(0, 151)
+
+
+def test_query_error_on_the_quick_path_falls_back_to_the_cursor_walk():
+    session = _Session(
+        _Response({"errors": [{"message": "Invalid cursor"}]}),
+        _playlist_response(_paths(0, 30), 30),
+    )
+
+    assert animethemes_api.fetch_playlist("hash", request_session=session)["paths"] == _paths(0, 30)
+
+
+def test_playlist_pauses_when_the_rate_limit_is_nearly_spent(monkeypatch):
+    monkeypatch.setattr(animethemes_api, "PLAYLIST_PAGES_PER_REQUEST", 1)
+    low = _pages_response(_paths(0, 100), 150, first_page=0)
+    low.headers = {"X-RateLimit-Remaining": "3"}
+    plenty = _pages_response(_paths(100, 150), 150, first_page=1)
+    plenty.headers = {"X-RateLimit-Remaining": "50"}
+    session = _Session(low, plenty)
+    slept = []
+
+    playlist = animethemes_api.fetch_playlist(
+        "hash", request_session=session, sleep_func=slept.append
+    )
+
+    assert playlist["paths"] == _paths(0, 150)
+    assert slept == [animethemes_api.RATE_LIMIT_PAUSE]
+
+
+def test_playlist_retries_the_server_error_sent_for_a_spent_rate_limit():
+    session = _Session(
+        _Response({}, status=500),
+        _pages_response(_paths(0, 150), 150),
+    )
+    slept = []
+
+    playlist = animethemes_api.fetch_playlist(
+        "hash", request_session=session, sleep_func=slept.append
+    )
+
+    assert playlist["paths"] == _paths(0, 150)
+    assert slept == [animethemes_api.SERVER_ERROR_WAIT]
+    assert session.bodies[0] == session.bodies[1]
+
+
+def test_playlist_cursor_that_does_not_advance_raises():
+    session = _Session(
+        _Response({"errors": [{"message": "Invalid cursor"}]}),
+        _playlist_response(_paths(0, 100), 300, next_cursor="c1"),
+        _playlist_response(_paths(100, 200), 300, next_cursor="c1"),
+    )
+
+    with pytest.raises(animethemes_api.AnimeThemesApiError, match="cursor"):
+        animethemes_api.fetch_playlist("hash", request_session=session)
 
 
 def test_empty_playlist_is_returned_as_empty():
-    session = _Session(_playlist_response([], 0))
+    session = _Session(_pages_response([], 0))
 
     assert animethemes_api.fetch_playlist("hash", request_session=session) == {
         "name": "Example Playlist",
         "paths": [],
     }
+    assert len(session.bodies) == 1
 
 
 def test_unknown_playlist_returns_none():
@@ -362,7 +498,10 @@ def test_unknown_playlist_returns_none():
 
 
 def test_playlist_short_of_its_track_count_raises():
-    session = _Session(_playlist_response(_paths(0, 100), 150))
+    session = _Session(
+        _pages_response(_paths(0, 100), 150),
+        _playlist_response(_paths(0, 100), 150),
+    )
 
     with pytest.raises(animethemes_api.AnimeThemesApiError, match="100 of 150"):
         animethemes_api.fetch_playlist("hash", request_session=session)
@@ -373,11 +512,13 @@ def test_playlist_short_of_its_track_count_raises():
     [
         _Response({}, status=503),
         _Response({"errors": [{"message": "Internal server error"}]}),
-        _Response({"data": {"playlist": {"name": "x", "tracksCount": 150, "tracks": [{}]}}}),
+        _Response({"data": {"playlist": {"name": "x", "tracksCount": 150, "p0": [{}]}}}),
+        _Response({"data": {"playlist": {"name": "x", "tracksCount": 150, "p0": {"nodes": [{}]}}}}),
     ],
 )
 def test_playlist_failure_raises_instead_of_returning_a_partial_list(response):
-    session = _Session(response)
+    # A query error falls back to the cursor walk, which gets the same answer.
+    session = _Session(response, response)
 
     with pytest.raises(animethemes_api.AnimeThemesApiError):
         animethemes_api.fetch_playlist("hash", request_session=session)

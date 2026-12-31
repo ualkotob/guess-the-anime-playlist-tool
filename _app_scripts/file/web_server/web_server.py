@@ -25,6 +25,7 @@ from collections import deque
 from functools import lru_cache
 
 from _app_scripts.utils import color_to_rgb
+from core.app_logging import log_exception
 
 logging.getLogger('werkzeug').setLevel(logging.ERROR)
 logging.getLogger('flask.app').setLevel(logging.ERROR)
@@ -113,6 +114,8 @@ _party_search = None    # a game's own anime search (Safe Bet's namer): (seat ke
 _party_card_info = None     # a game's card details for one player, on request (Abridged's synopses): (seat key, id) -> dict
 _party_images = {}      # token -> JPEG or WebP bytes a party game made (Fake Title's censored covers, the rules' pictures), at /party_image/<token>
 _party_ink_watchers: set = set()    # sids showing Fan Art's drawing on the player page (it's on the TV)
+_book_images = {}       # token -> WebP bytes for browsing the party games (party_rules_book), kept across games
+_party_games_hooks = None   # the party games to browse: {catalog(sid), rules(key, sid)} (party_rules_book.hooks())
 _player_meta: dict = {}         # sid → name, IP and join information
 _player_join_order = itertools.count()
 _submitted_sids: set = set()    # SIDs that submitted in the current question
@@ -180,6 +183,7 @@ _host_action_callback = None  # callable(action, data) set by main app for remot
 _on_buzz_callback = None       # callable(rank: int, name: str, buzz_id: int) called when a player buzzes in
 _on_buzzer_reset_callback = None  # callable() clears host-side buzzer timers/popups
 _on_skip_grant_callback = None # callable(name: str) called when skip grant changes (empty = cleared)
+_bingo_cards_hooks = None      # Bingo cards during themes: {joined, picked, party} (bingo_cards.hooks())
 _on_skip_decline_callback = None # callable(name: str, declined: bool); empty name clears all
 _on_vote_skip_changed_callback = None # callable(name: str, voted: bool); empty name clears all
 _on_vote_skip_passed_callback = None # callable() when a strict majority votes to skip
@@ -1240,6 +1244,50 @@ def get_connected_player_names():
     return list(_connected_players.values())
 
 
+def set_party_games_hooks(hooks):
+    """Browsing the party games between them: catalog(sid) and rules(key, sid), on the server's thread (they hand
+    the work to the app's)."""
+    global _party_games_hooks
+    _party_games_hooks = hooks
+
+
+def set_book_image(token, data):
+    """Serve an image for browsing the party games at /party_image/<token>, for as long as the server runs."""
+    _book_images[token] = data
+
+
+def push_party_games(catalog, sid):
+    if _socketio is not None:
+        _socketio.emit('party_games', catalog, to=sid)
+
+
+def push_party_game_rules(page, sid):
+    if _socketio is not None:
+        _socketio.emit('party_game_rules', page, to=sid)
+
+
+def set_bingo_cards_hooks(hooks):
+    """Bingo cards during themes: joined(name) -> view or None, picked(name, theme, cell) -> view or None (both on
+    the server's thread), party(active) when a party game starts or ends."""
+    global _bingo_cards_hooks
+    _bingo_cards_hooks = hooks
+
+
+def bingo_card_names():
+    """The players on the page who play Bingo cards: named, and not kicked or banned."""
+    return sorted({name for name in list(_connected_players.values())
+                   if name and name not in _shadow_kicked_players and name not in _banned_names})
+
+
+def push_bingo_card(name, view):
+    """A player's Bingo card, to each page open under their name."""
+    if _socketio is None:
+        return
+    for sid, connected in list(_connected_players.items()):
+        if connected == name:
+            _socketio.emit('bingo_card', view, to=sid)
+
+
 def get_removals():
     """Drain and return answers removed by the host as {name, answer} dicts.
 
@@ -1808,6 +1856,11 @@ def set_party_game(game_id):
     _party_card_info = None
     _party_images.clear()
     _party_ink_watchers.clear()
+    if _bingo_cards_hooks:
+        try:
+            _bingo_cards_hooks['party'](game_id is not None)
+        except Exception:
+            log_exception('Bingo cards: a party game change failed')
 
 
 def set_party_search(search):
@@ -1944,12 +1997,15 @@ def _build_app(*, same_origin=False, using_ngrok=False):
         from _app_scripts.file.web_server.bingo_html import HTML as bingo_html
         from _app_scripts.file.web_server.abridged_html import HTML as abridged_html
         from _app_scripts.file.web_server.overlap_html import HTML as overlap_html
+        from _app_scripts.file.web_server.doodle_chain_html import HTML as doodle_chain_html
+        from _app_scripts.file.web_server.key_frame_html import HTML as key_frame_html
+        from _app_scripts.file.web_server.bingo_cards_html import HTML as bingo_cards_html
         # The shared party-game code first: each game's panel registers with it (and the drawing games make pads).
         panels = (party_html + sketch_script + storyteller_html + timeline_html + imposter_html + crossover_html + higher_lower_html
                   + majority_html + fake_title_html + fan_art_html + hot_takes_html + whod_win_html + safe_bet_html
                   + plot_points_html + vibe_check_html + bidding_war_html + witness_html + casting_html
                   + cash_out_html + getting_warmer_html + ranking_html + not_this_year_html + bingo_html
-                  + abridged_html + overlap_html)
+                  + abridged_html + overlap_html + doodle_chain_html + key_frame_html + bingo_cards_html)
         return render_template_string(_HTML.replace('</body>', panels + '</body>', 1))
 
     @_app.route('/')
@@ -2037,7 +2093,7 @@ def _build_app(*, same_origin=False, using_ngrok=False):
 
     @_app.route('/party_image/<token>')
     def party_image(token):
-        data = _party_images.get(token)
+        data = _party_images.get(token) or _book_images.get(token)
         if data is None:
             return Response('Not Found', status=404)
         webp = data[:4] == b'RIFF' and data[8:12] == b'WEBP'
@@ -2110,6 +2166,14 @@ def _build_app(*, same_origin=False, using_ngrok=False):
             _party_ink_watchers.discard(_req.sid)
         _connected_players[_req.sid] = name
         emit('party_hello', {'name': name})
+        if _bingo_cards_hooks and name not in _shadow_kicked_players and name not in _banned_names:
+            try:
+                card = _bingo_cards_hooks['joined'](name)
+            except Exception:
+                log_exception('Bingo cards: a player joining failed')
+                card = None
+            if card is not None:
+                emit('bingo_card', card)
         # Record per-device metadata (join time + IP) for the host duplicate view.
         # Keep the original join time if this sid is just re-asserting its name.
         existing = _player_meta.get(_req.sid)
@@ -2181,6 +2245,47 @@ def _build_app(*, same_origin=False, using_ngrok=False):
             _party_actions.put_nowait((request.sid, data, time.monotonic()))
         except queue.Full:
             return False
+        return True
+
+    @_socketio.on('party_games')
+    def handle_party_games(_data=None):
+        """The party games to browse between them (the waiting box's Party games link)."""
+        from flask import request
+        if not _party_games_hooks or request.sid not in _connected_players:
+            return False
+        _party_games_hooks['catalog'](request.sid)
+        return True
+
+    @_socketio.on('party_game_rules')
+    def handle_party_game_rules(data):
+        """One game's how to play, for browsing: its summary at once, its lobby's pictures once they're made."""
+        from flask import request
+        key = data.get('key') if isinstance(data, dict) else None
+        if (not _party_games_hooks or request.sid not in _connected_players or not isinstance(key, str)
+                or not re.fullmatch(r'[a-z_]{1,40}', key)):
+            return False
+        _party_games_hooks['rules'](key, request.sid)
+        return True
+
+    @_socketio.on('bingo_card_pick')
+    def handle_bingo_card_pick(data):
+        """A player put the playing theme on a square of their Bingo card (or moved it)."""
+        from flask import request
+        name = _connected_players.get(request.sid)
+        if (not _bingo_cards_hooks or not name or name in _shadow_kicked_players or name in _banned_names
+                or not isinstance(data, dict)):
+            return False
+        theme, cell = data.get('theme'), data.get('cell')
+        if not isinstance(theme, str) or len(theme) > 400 or type(cell) is not int or not 0 <= cell < 25:
+            return False
+        try:
+            view = _bingo_cards_hooks['picked'](name, theme, cell)
+        except Exception:
+            log_exception('Bingo cards: a pick failed')
+            return False
+        if view is None:
+            return False
+        push_bingo_card(name, view)
         return True
 
     @_socketio.on('party_ink')

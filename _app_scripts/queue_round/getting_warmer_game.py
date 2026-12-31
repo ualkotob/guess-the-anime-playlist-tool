@@ -15,8 +15,9 @@ useful comes up, the Clue Giver can ask for new ones once they've gone a while w
 half time has passed. With 30 seconds left the title shows as blanks, and its first letter with 10 left (a setting).
 The game never checks whether a clue is true: that's theirs to get right.
 
-The first right guess ends the round (any anime of the franchise counts). It's worth full points in the first 30
-seconds and one less for each 30 seconds after; the guesser and the Clue Giver both score that, plus a bonus for a
+The first right guess ends the round (any anime of the franchise counts). The guessing time is cut into one band per
+point: full points in the first band, one less in each after, never below 1, and only 1 once the title hints show.
+The guesser and the Clue Giver both score that, plus a bonus for a
 medium or hard anime (a bigger one for the Clue Giver). Whoever's guesses were used in comparisons the most (counted
 once each) scores too. Nobody scores if nobody gets it. A round nobody plays is skipped, uncounted: no anime chosen,
 no clue given, or no guess made.
@@ -41,7 +42,6 @@ GUESS_GAP = 1.0         # seconds a player waits between guesses
 GIVER_GRACE = 6.0       # seconds the Clue Giver can be gone (a dropped connection) before their turn ends
 EARLY = 0.3             # new phrases asked for this much before they're ready (the page's clock is a little off) are fine
 REVEAL_AT = 1.3         # seconds into the result the secret anime turns over: who got it comes first
-BAND = 30               # seconds a right guess holds its points for: one less after each
 HINT_BLANKS = 30        # seconds left when the title shows as blanks...
 HINT_LETTER = 10        # ...and when its first letter fills in
 NEW_PHRASES = "phrases"     # the choice that asks for new phrases
@@ -52,7 +52,7 @@ SAMPLE_PHRASE = 28       # the longest comparison the lobby's sample clue uses
 @dataclass(frozen=True)
 class Settings:
     pick: int = 20          # seconds for the Clue Giver to choose an anime
-    prepare: int = 20       # seconds to construct the first clue before guessing opens
+    prepare: int = 90       # seconds to construct the first clue before guessing opens
     guess: int = 120        # seconds of clues and guesses
     result: int = 8         # seconds on the answer, with its theme
     fresh: int = 15         # seconds without a clue before the Clue Giver can ask for new phrases
@@ -61,8 +61,8 @@ class Settings:
     rounds: int = 0         # the game ends after this many rounds (one Clue Giver each); 0 for no limit
     target: int = 0         # ...or once someone reaches this score; 0 for none
     tiebreak: bool = False  # a tie for the lead at the end plays on until someone's ahead
-    solver: int = 5         # a right guess in the first BAND seconds, to the guesser and the Clue Giver alike; one
-                            # less for each BAND seconds after, never below 1
+    solver: int = 3         # a right guess in the first band (the guessing time over this), to the guesser and the
+                            # Clue Giver alike; one less in each band after, never below 1, and 1 once the hints show
     solver_medium: int = 1  # more for the guesser if it's a medium anime...
     solver_hard: int = 2    # ...or a hard one
     medium: int = 3         # more for the Clue Giver if it's a medium anime...
@@ -101,6 +101,11 @@ class Clue:
     reference: Reference | None = None
     tag: str | None = None
     negative: bool = False
+
+
+def band_text(seconds):
+    """Seconds for the rules: whole if they are, else to a tenth."""
+    return int(seconds) if float(seconds).is_integer() else round(seconds, 1)
 
 
 def hint_text(title, letters):
@@ -156,6 +161,7 @@ class Game(PartyGame):
         self.hint_stage = 0         # 1: the title shows as blanks; 2: with its first letter
         self.winner = None          # who got it
         self.solved_in = None       # seconds it took
+        self.solved_hinted = False  # whether the title hints were showing when it was got
         self.giver_gone = None      # when the Clue Giver went missing during their turn
         self.points = {}            # "solver" / "giver" -> what the right guess was worth to each
         self.results, self.scored, self.reveal_sent = {}, False, False
@@ -463,6 +469,8 @@ class Game(PartyGame):
         if anime.id == secret.id or anime.franchise in secret.franchises:
             self.winner = key
             self.solved_in = round(self._clock(now) - self.clock_start, 1)
+            self._update_hint(now)
+            self.solved_hinted = self.hint_stage > 0
             self._show_answer(self._clock(now))
             return True
         self.guesses += 1
@@ -522,11 +530,19 @@ class Game(PartyGame):
         """The Clue Giver's extra for an anime of that popularity group."""
         return (0, self.settings.medium, self.settings.hard)[tier]
 
-    def time_points(self, seconds):
-        """What a right guess this many seconds in is worth before the difficulty: full in the first BAND seconds,
-        one less for each BAND after, never below 1 (unless the setting is 0)."""
+    def band(self):
+        """Seconds a right guess holds its points for, one less after each: the guessing time cut into one band
+        per point, so the last band ends with the clock (time the host adds stays at the lowest)."""
+        return self.settings.guess / max(1, self.settings.solver)
+
+    def time_points(self, seconds, hinted=False):
+        """What a right guess this many seconds in is worth before the difficulty: full in the first band, one less
+        in each band after, never below 1 (unless the setting is 0), and only 1 once the title hints show."""
         top = self.settings.solver
-        return max(min(1, top), top - int(seconds // BAND))
+        lowest = min(1, top)
+        if hinted:
+            return lowest
+        return max(lowest, top - int(seconds // self.band()))
 
     def used(self):
         """How many of each player's guesses have been in a clue, each counted once."""
@@ -547,7 +563,7 @@ class Game(PartyGame):
             return
         results = Counter()
         if self.winner is not None:
-            tier, base = self.cards[self.card].tier, self.time_points(self.solved_in)
+            tier, base = self.cards[self.card].tier, self.time_points(self.solved_in, self.solved_hinted)
             self.points = {"solver": base + self.solver_bonus(tier), "giver": base + self.giver_bonus(tier)}
             results[self.winner] += self.points["solver"]
             results[self.giver] += self.points["giver"]
@@ -714,7 +730,8 @@ class Game(PartyGame):
             if answered else [],
             "answer_revealed": shown,
             "playing": self.card if shown else reference.id if reference else None,
-            "scoring": {"solver": self.settings.solver, "band": BAND,
+            "scoring": {"solver": self.settings.solver, "band": band_text(self.band()),
+                        "hint_floor": self.settings.hints and self.settings.solver > 1,
                         "solver_bonus": [self.solver_bonus(tier) for tier in range(len(TIERS))],
                         "giver_bonus": [self.giver_bonus(tier) for tier in range(len(TIERS))],
                         "helper": self.settings.helper},

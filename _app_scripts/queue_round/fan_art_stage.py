@@ -127,6 +127,14 @@ def info_text(view, join_url=""):
 RULES_TIERS = ("WELL KNOWN", "MIDDLING", "OBSCURE")
 
 
+def _choice_text(tiers):
+    """What the artist chooses from: the popularity groups the playlist (or its difficulty mode) has."""
+    names = [f"**{RULES_TIERS[tier].lower()}**" for tier in sorted(set(tiers))]
+    if len(names) == 1:
+        return f"one of three {names[0]} anime"
+    return f"one of three anime: {', '.join(names[:-1])} or {names[-1]}"
+
+
 def _rules_stroke(color, size, points):
     """A stroke as the artist's page sends it: colour, size, smoothing, the first point, then each step."""
     out = [color, size, 6, *points[0]]
@@ -247,8 +255,9 @@ class Stage(PartyStage):
                     ("pts", party_lobby.quarters(scoring["artist"]), "**The artist**, by how many guess it"))
         return party_lobby.Rules(
             goal=goal,
-            steps=(("Each round, the **artist** picks one of three anime: **well known**, **middling** or **obscure**.",
-                    lambda canvas, box: party_lobby.choices(self, canvas, box, samples["offers"], RULES_TIERS,
+            steps=((f"Each round, the **artist** picks {_choice_text(samples['tiers'])}.",
+                    lambda canvas, box: party_lobby.choices(self, canvas, box, samples["offers"],
+                                                            [RULES_TIERS[tier] for tier in samples["tiers"]],
                                                             samples["picked"])),
                    ("They **draw it** on the player page, and it shows here as it's drawn. **No writing** the title!",
                     self._rules_drawing),

@@ -99,14 +99,15 @@ def get_series_popularity(data):
     global _series_popularity_cache
 
     if _series_popularity_cache is None:
-        _series_popularity_cache = {}
-        for anime in state.metadata.anime_metadata.values():
+        cache = {}      # filled before it's shared: party game decks are built on worker threads
+        for anime in list(state.metadata.anime_metadata.values()):
             pop = anime.get("popularity") or 10000
             if not isinstance(pop, (int, float)):
                 pop = 10000  # placeholder values like "N/A"
             for s in metadata_display.series_list(anime, fallback_title=False):
-                if s not in _series_popularity_cache or pop < _series_popularity_cache[s]:
-                    _series_popularity_cache[s] = pop
+                if s not in cache or pop < cache[s]:
+                    cache[s] = pop
+        _series_popularity_cache = cache
 
     pops = [_series_popularity_cache[s] for s in metadata_display.series_list(data, fallback_title=False) if s in _series_popularity_cache]
     fallback = data.get("popularity") or 10000

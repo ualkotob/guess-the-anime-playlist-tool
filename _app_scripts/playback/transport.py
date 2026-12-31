@@ -168,6 +168,13 @@ def add_session_history():
     session_stats.add_session_history(state.playback.currently_playing, state.lightning.light_mode,
                                       state.metadata.playlist, playlist_marks.SYSTEM_PLAYLISTS,
                                       bool(state.lightning.fixed_lightning_round_playlist_data))
+    try:
+        from _app_scripts.queue_round import bingo_cards
+        bingo_cards.theme_started(state.playback.currently_playing, state.lightning.light_mode,
+                                  bool(state.lightning.fixed_lightning_round_playlist_data))
+    except Exception:
+        from core.app_logging import log_exception
+        log_exception("Bingo cards: a theme starting failed")
 
 
 def update_playlist_name(name=None):
@@ -1168,6 +1175,8 @@ def update_seek_bar():
             # not reset it. Keep ticking it while playback is paused so its
             # pause-compensation logic can exclude the paused interval.
             _tick_paused_lightning_answer(player)
+        elif party.active():
+            pass        # a party game's own playback (Key Frame): none of the playlist's skips, popups or censors
         else:
             player_time = player.get_time()
             if player_time != state.seek.last_player_time:

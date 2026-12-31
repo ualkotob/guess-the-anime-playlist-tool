@@ -497,10 +497,10 @@ def test_the_first_right_guess_ends_the_round_and_scores():
     assert clue(game, "kon", 3) and clue(game, "kon", 4)
     assert guess(game, "seat3", "frieren", 10)
     assert game.phase == "result" and game.winner == "seat3" and game.solved_in == 9
-    assert game.results == {"seat3": 7, "seat0": 10, "seat1": 1}     # hard: 5 each, +2 and +5; K-On! used, twice
+    assert game.results == {"seat3": 5, "seat0": 8, "seat1": 1}      # hard: 3 each, +2 and +5; K-On! used, twice
     view = game.view(10, "seat2")
     assert view["winner"] == "Player 3" and view["card"] is None and view["seconds"] == 9
-    assert view["points"] == {"solver": 7, "giver": 10} and game.player_view(10, "seat2")["points"] == {}
+    assert view["points"] == {"solver": 5, "giver": 8} and game.player_view(10, "seat2")["points"] == {}
     assert view["helpers"] == [{"name": "Player 1", "used": 1}]      # an anime counts once however many clues use it
     assert view["playing"] == ANIME["kon"].id                         # the reference theme carries on until the flip
     assert game.player_view(10, None)["card"] is None
@@ -508,7 +508,7 @@ def test_the_first_right_guess_ends_the_round_and_scores():
     game.tick(10 + REVEAL_AT + .01)
     assert game.revision > revision
     assert game.player_view(10 + REVEAL_AT + .01, "seat2")["card"]["title"] == "Frieren"
-    assert game.player_view(10 + REVEAL_AT + .01, "seat2")["points"] == {"solver": 7, "giver": 10}
+    assert game.player_view(10 + REVEAL_AT + .01, "seat2")["points"] == {"solver": 5, "giver": 8}
     assert game.view(10 + REVEAL_AT, "seat2")["playing"] == ANIME["frieren"].id
     assert not guess(game, "seat2", "frieren", 11)
 
@@ -517,10 +517,10 @@ def test_any_anime_of_the_franchise_is_right():
     game, _ = make_game()
     pick(game, "naruto")
     assert guess(game, "seat1", "shippuden", 2)
-    assert game.winner == "seat1" and game.results == {"seat1": 5, "seat0": 5}
+    assert game.winner == "seat1" and game.results == {"seat1": 3, "seat0": 3}
 
 
-@pytest.mark.parametrize("name, solver, giver", [("naruto", 5, 5), ("spy", 6, 8), ("bleach", 7, 10)])
+@pytest.mark.parametrize("name, solver, giver", [("naruto", 3, 3), ("spy", 4, 6), ("bleach", 5, 8)])
 def test_a_harder_anime_is_worth_more_most_of_all_to_the_giver(name, solver, giver):
     game, _ = make_game()
     pick(game, name)
@@ -528,8 +528,8 @@ def test_a_harder_anime_is_worth_more_most_of_all_to_the_giver(name, solver, giv
     assert game.results == {"seat1": solver, "seat0": giver}
 
 
-@pytest.mark.parametrize("seconds, points", [(0, 5), (29.9, 5), (30, 4), (45, 4), (60, 3), (119, 2)])
-def test_a_right_guess_is_worth_one_less_every_thirty_seconds(seconds, points):
+@pytest.mark.parametrize("seconds, points", [(0, 3), (39.9, 3), (40, 2), (79.9, 2), (80, 1), (119, 1)])
+def test_a_right_guess_is_worth_one_less_each_third_of_the_guessing_time(seconds, points):
     game, _ = make_game()
     pick(game, "naruto", now=1)
     assert guess(game, "seat1", "naruto", 1 + seconds)
@@ -538,9 +538,27 @@ def test_a_right_guess_is_worth_one_less_every_thirty_seconds(seconds, points):
 
 def test_points_never_drop_below_one():
     game, _ = make_game(guess=300)
-    assert [game.time_points(seconds) for seconds in (119, 120, 150, 299)] == [2, 1, 1, 1]
+    assert game.band() == 100
+    assert [game.time_points(seconds) for seconds in (99.9, 100, 200, 299, 450)] == [3, 2, 1, 1, 1]  # added time: 1
+    assert game.time_points(0, hinted=True) == 1
     game, _ = make_game(solver=0)
-    assert game.time_points(0) == 0 and game.time_points(200) == 0
+    assert game.time_points(0) == 0 and game.time_points(200) == 0 and game.time_points(0, hinted=True) == 0
+
+
+@pytest.mark.parametrize("hints, seconds, points", [(True, 29, 2), (True, 31, 1), (False, 31, 2)])
+def test_a_guess_once_the_title_hints_show_scores_the_lowest(hints, seconds, points):
+    game, _ = make_game(guess=60, hints=hints)      # 20 s steps: the blanks come with 30 s left, in the 2-point step
+    pick(game, "naruto", now=1)
+    assert guess(game, "seat1", "naruto", 1 + seconds)
+    assert game.results == {"seat1": points, "seat0": points}
+    assert game.view(1 + seconds, None)["scoring"]["hint_floor"] is hints
+
+
+def test_the_rules_give_the_step_in_whole_seconds_or_tenths():
+    game, _ = make_game()
+    assert game.view(0, None)["scoring"]["band"] == 40
+    game, _ = make_game(guess=100, solver=3)
+    assert game.view(0, None)["scoring"]["band"] == 33.3
 
 
 def test_everyone_tied_for_the_most_used_scores_once_someone_gets_it():
@@ -552,7 +570,7 @@ def test_everyone_tied_for_the_most_used_scores_once_someone_gets_it():
         assert clue(game, name, 6)
     assert say(game, 6)                                  # a tag clue uses nobody's guess
     assert guess(game, "seat3", "frieren", 8)
-    assert game.results == {"seat3": 7, "seat0": 10, "seat1": 1, "seat2": 1}
+    assert game.results == {"seat3": 5, "seat0": 8, "seat1": 1, "seat2": 1}
 
 
 def test_nobody_scores_if_nobody_gets_it():
@@ -645,7 +663,7 @@ def test_turn_record_for_the_session_log():
     first = game.clues[0]
     assert record["clues"] == [{"tag": first.tag, "not": first.negative},
                                {"phrase": game.clues[1].phrase, "anime": "K-On!"}] and record["used"] == {"Player 1": 1}
-    assert record["points"] == {"Player 2": 7, "Player 0": 10, "Player 1": 1} and record["guessers"] == 3
+    assert record["points"] == {"Player 2": 5, "Player 0": 8, "Player 1": 1} and record["guessers"] == 3
     assert record["hints"] == 0 and record["seconds"] == 4
     assert "getting_warmer" in session_stats.PARTY_GAMES
 
@@ -658,7 +676,7 @@ def test_finishing_mid_round_scores_nothing_for_it():
     assert game.phase == "finished" and game.results == {} and game.seats["seat1"].score == 0
 
 
-def test_saved_default_points_move_to_the_new_scoring_and_custom_ones_stay():
+def test_saved_defaults_update_and_custom_values_stay():
     from _app_scripts.queue_round import getting_warmer
 
     try:
@@ -667,10 +685,16 @@ def test_saved_default_points_move_to_the_new_scoring_and_custom_ones_stay():
         assert (saved["medium"], saved["hard"], saved["helper"], saved["fresh"]) == (3, 5, 1, 20)
         getting_warmer.load_settings({"version": 1, "guess": 90, "solver": 2, "medium": 3, "hard": 4})
         saved = getting_warmer.settings_config()
-        assert (saved["guess"], saved["solver"], saved["medium"], saved["hard"]) == (120, 5, 3, 5)
-        getting_warmer.load_settings({"version": 4, "medium": 6, "hard": 9})
-        assert (getting_warmer.settings_config()["medium"], getting_warmer.settings_config()["hard"]) == (6, 9)
-        assert getting_warmer.settings_config()["version"] == 4
+        assert (saved["guess"], saved["solver"], saved["medium"], saved["hard"]) == (120, 3, 3, 5)
+        getting_warmer.load_settings({"version": 4, "prepare": 20, "medium": 6, "hard": 9})
+        saved = getting_warmer.settings_config()
+        assert (saved["prepare"], saved["medium"], saved["hard"], saved["version"]) == (90, 6, 9, 6)
+        getting_warmer.load_settings({"version": 4, "prepare": 45})
+        assert getting_warmer.settings_config()["prepare"] == 45
+        getting_warmer.load_settings({"version": 5, "solver": 5})        # the old quick-guess default
+        assert getting_warmer.settings_config()["solver"] == 3
+        getting_warmer.load_settings({"version": 5, "solver": 4})
+        assert getting_warmer.settings_config()["solver"] == 4
     finally:
         getting_warmer.load_settings({})
 

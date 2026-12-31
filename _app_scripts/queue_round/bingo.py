@@ -132,8 +132,11 @@ MODE = PartyMode(
             "place": "Seconds to place each call",
             "reveal": "Show each reveal: the squares it fits and everyone's result (seconds)",
             "calls": "Most calls in a round",
-            "points": f"{POINTS} first place in a round (the places after get evenly less, down to 0)"},
-    limits={"rounds": (0, 999), "place": (10, 60), "reveal": (4, 20), "calls": (10, 60), "points": (0, 40)},
+            "points": f"{POINTS} first place in a round (the places after get evenly less, down to 0)",
+            "cards": "Bingo cards during regular themes (everyone's own card on the player page)",
+            "card_bonus": f"{POINTS} a finished Bingo card's bonus (plus 1 for every 2 filled squares)"},
+    limits={"rounds": (0, 999), "place": (10, 60), "reveal": (4, 20), "calls": (10, 60), "points": (0, 40),
+            "cards": (0, 1), "card_bonus": (0, 40)},
     build_deck=_build_deck, deck_args=lambda: (party_session.difficulty_ranges(), date.today().year),
     minimum=lambda settings: MINIMUM,
     requirement="anime with cover art and details",
@@ -148,6 +151,16 @@ SETTINGS_VERSION = MODE.version
 queued, queue_pending, active, finished, playing = MODE.queued, MODE.queue_pending, MODE.active, MODE.finished, MODE.playing
 clear_queue, toggle_queue, open_settings = MODE.clear_queue, MODE.toggle_queue, MODE.open_settings
 settings_config, load_settings = MODE.settings_config, MODE.load_settings
+
+
+def _apply_settings(values, _load=MODE.load_settings):
+    """The settings window's Apply: Bingo cards turn on or off on every page straight away."""
+    _load(values)
+    from _app_scripts.queue_round import bingo_cards
+    bingo_cards.settings_changed()
+
+
+MODE.load_settings = _apply_settings        # the window's Apply (startup loads go through load_settings above)
 start, resume_playback, dismiss = MODE.start, MODE.resume_playback, MODE.dismiss
 pause, advance, finish, close_window, click = MODE.pause, MODE.advance, MODE.finish, MODE.close_window, MODE.click
 

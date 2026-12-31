@@ -26,7 +26,7 @@ from _app_scripts.file import scoreboard_control
 from _app_scripts.file.banners import open_banner
 from _app_scripts.file.web_server import web_server
 from _app_scripts.playback import media_player
-from _app_scripts.queue_round import party_lobby, party_teams
+from _app_scripts.queue_round import party_lobby, party_rules_book, party_teams
 from _app_scripts.queue_round.party_game import EXTEND_SECONDS, RECAP_SECONDS
 
 
@@ -36,6 +36,8 @@ CLIP_FADE_OUT = 0.35        # seconds for a reveal clip to fade out before the n
 CLIP_SPAN = 25              # minimum seconds to leave in a theme when choosing its start
 CLIP_SEAM = 1.5             # seconds a theme fades out over before its file ends: then another of the card's themes
                             # takes over, from its start, or with only the one it loops, faded back in
+NORMAL_MODE = 2             # the infinite playlist's difficulty mode with every popularity group
+UNPLAYED = (float("inf"), float("-inf"))    # the popularity range of a group the difficulty mode leaves out
 FINAL_SECONDS = 8           # the final standings, before autoplay moves on to the playlist
 
 
@@ -118,15 +120,27 @@ def playlist_source():
     playlist = state.metadata.playlist
     infinite_settings = infinite.get_infinite_settings()
     return {"playlist": list(playlist.get("playlist", [])), "infinite": playlist.get("infinite"),
-            "filter": dict(playlist.get("filter") or {}), "infinite_settings": dict(infinite_settings)}
+            "filter": dict(playlist.get("filter") or {}), "infinite_settings": dict(infinite_settings),
+            "difficulty": playlist.get("difficulty")}
+
+
+def mode_groups(source):
+    """The popularity groups a playlist's difficulty mode plays: all three, unless it's infinite and on another mode."""
+    from _app_scripts.playlists import infinite
+
+    mode = source.get("difficulty") if source.get("infinite") else None
+    return infinite.difficulty_ranges[NORMAL_MODE if mode is None else mode]
 
 
 def difficulty_ranges():
-    """The popularity ranges of the infinite playlist's easy, medium and hard groups (read on the main thread)."""
+    """The popularity ranges of the infinite playlist's easy, medium and hard groups (read on the main thread). A
+    group its difficulty mode leaves out is nobody's nearest, so a series the mode counts as easy is dealt as easy,
+    its lesser-known seasons too."""
     from _app_scripts.playlists import infinite
 
     configured = infinite.get_infinite_settings()["difficulty_groups"]
-    return [tuple(configured[name]["range"]) for name in ("easy", "medium", "hard")]
+    played = mode_groups(state.metadata.playlist)
+    return [tuple(configured[name]["range"]) if name in played else UNPLAYED for name in ("easy", "medium", "hard")]
 
 
 def tier_of(data, ranges):
@@ -135,11 +149,39 @@ def tier_of(data, ranges):
     return min(range(len(ranges)), key=lambda i: max(ranges[i][0] - rank, rank - ranges[i][1], 0))
 
 
+def mode_distance(data, source):
+    """How far an anime's popularity is from what the playlist's difficulty mode plays: 0 if it plays it (always, for
+    a playlist that isn't infinite). Matches the infinite playlist, which can count a whole series as its best-known
+    anime (its group_series setting)."""
+    from _app_scripts.playlists import infinite
+    from _app_scripts.queue_round.lightning_rounds import variety_round
+
+    if not source.get("infinite"):
+        return 0
+    settings = {**infinite.INFINITE_SETTINGS_DEFAULT, **(source.get("infinite_settings") or {})}
+    rank = variety_round.get_series_popularity(data) if settings["group_series"] else rank_of(data)
+    distances = []
+    for name in mode_groups(source):
+        low, high = settings["difficulty_groups"][name]["range"]
+        if low <= rank <= high:
+            return 0
+        distances.append(low - rank if rank < low else rank - high)
+    return min(distances)
+
+
+def _mode_note(source):
+    """" on MODE: VERY EASY", when the playlist's difficulty mode leaves some of its anime out."""
+    if len(mode_groups(source)) == 3:
+        return ""
+    return f" on {state.playlist_ui.difficulty_options[source['difficulty']]}"
+
+
 def collect_anime(source, one_per_series=True):
     """The playlist's anime for a deck, most popular first: (data, title, entry, themes).
 
-    Only anime with cover art and a title count. Prefer the playlist's OP/ED entries for clips,
-    using the anime's catalogued themes if the playlist only contains other material.
+    Only anime with cover art and a title count, and on an infinite playlist only the ones its filter and difficulty
+    mode play. Prefer the playlist's OP/ED entries for clips, using the anime's catalogued themes if the playlist only
+    contains other material.
     one_per_series keeps only the best-known anime of each franchise. Runs on the deck worker.
     """
     from _app_scripts.file.metadata import metadata_display, metadata_fetch
@@ -163,7 +205,7 @@ def collect_anime(source, one_per_series=True):
         if not isinstance(cover, str) or not cover.startswith(("https://", "http://")):
             continue
         title = metadata_display.get_display_title(data)
-        if title == "No Title Found":
+        if title == "No Title Found" or mode_distance(data, source):
             continue
         identity = str(data.get("mal") or data.get("mal_id") or title.casefold())
         if identity not in entries_by_anime:
@@ -315,7 +357,8 @@ class PartyMode:
 
         root = state.widgets.root
         options = self.settings
-        job = self._worker.submit(self.build_deck, playlist_source(), *self.deck_args())
+        source = playlist_source()
+        job = self._worker.submit(self.build_deck, source, *self.deck_args())
         self._queue_job = job       # pending before the other is taken out, so a game it was ending stays ending
         for other in PartyMode.registry:     # one party game in the queue at a time
             if other is not self:
@@ -342,8 +385,8 @@ class PartyMode:
             if size < minimum:
                 PartyMode.follow_queue()
                 refresh_up_next()
-                notify(f"{title} needs at least {minimum} {self.requirement}. {nothing_to_play() or f'This playlist has {size}.'}",
-                       error=True)
+                has = nothing_to_play() or f"This playlist has {size}{_mode_note(source)}."
+                notify(f"{title} needs at least {minimum} {self.requirement}. {has}", error=True)
                 return
             self._queued = (cards, options)
             refresh_up_next()
@@ -587,6 +630,8 @@ class PartySession:
     rules_doc = None            # the lobby's how to play for the player page (party_lobby.page_rules, keyed)...
     rules_pictures = None       # ...its pictures: (what they were drawn from, their address)
     rules_sent = {}             # sid -> the rules key its page has (set in __init__ too)
+    rules_view = None           # the lobby's last view, for the scoreboard's rules once the game's under way...
+    scoreboard_shown = None     # ...and what those were when last sent: (text, whether the scoreboard was running)
 
     def __init__(self, mode, game, next_index):
         self.mode = mode
@@ -637,6 +682,11 @@ class PartySession:
             state.widgets.player.set_fullscreen(True)
 
     # ── hooks ─────────────────────────────────────────────────────────────
+    @staticmethod
+    def prepare_rules_pictures(stage, game):
+        """Anything the lobby's pictures need that the board doesn't fetch itself, for drawing them off screen with
+        no session (party_rules_book): on a worker thread, before the covers are waited for."""
+
     def _info_card(self, view):
         """The card whose info popup shows now, if any."""
         return None
@@ -742,6 +792,7 @@ class PartySession:
         self._stop_clip()
         self._background(False, immediate=True)
         self._update_scoreboard(closing=True)
+        scoreboard_control.set_party_rules(None)
         information_popup.hide_entry_popup()
         self.clip_worker.shutdown(wait=False, cancel_futures=True)
         if self.clip:
@@ -1090,11 +1141,34 @@ class PartySession:
             address = f"/party_image/rules-{hashlib.sha1(data).hexdigest()[:16]}"
             web_server.set_party_image(address.rsplit("/", 1)[1], data)
             self.rules_pictures = ((*source, loaded), address)
+            party_rules_book.keep(self.mode, self.game.settings, doc, data)     # for browsing the games later
             current = True
         doc["image"] = address if current else None
         doc["key"] = hashlib.sha1(json.dumps(doc, sort_keys=True).encode()).hexdigest()[:12]
         if self.rules_doc is None or self.rules_doc["key"] != doc["key"]:
             self.rules_doc = doc
+
+    def _update_scoreboard_rules(self, public, changed):
+        """The game's goal and scoring in the scoreboard's rules from the lobby to the end, following the settings and
+        the players (more of them, more paid places). Sent again if the scoreboard is opened during the game, as it
+        starts without rules."""
+        text, _running = self.scoreboard_shown or (None, None)
+        if changed or text is None:
+            if self.game.phase == "lobby":
+                self.rules_view = public
+            if self.rules_view is None:
+                return
+            seats = public["seats"] or getattr(self.game, "players", None) or self.rules_view["seats"]
+            view = {**self.rules_view, **public, "rules_samples": self.rules_view.get("rules_samples"),
+                    "seats": seats}     # (after the lobby: the round's players, who its places are for)
+            rules = self.stage.lobby_rules(view)
+            if rules is None:
+                return
+            text = party_lobby.scoreboard_rules(self.mode.title, party_lobby.page_rules(view, rules))
+        shown = (text, scoreboard_control.is_running())
+        if shown != self.scoreboard_shown:
+            self.scoreboard_shown = shown
+            scoreboard_control.set_party_rules(text)
 
     # ── the host's settings ───────────────────────────────────────────────
     def _applies_now(self, name):
@@ -1289,6 +1363,10 @@ class PartySession:
             self._update_rules(public)
         except Exception:
             log_exception(f"{self.mode.title} page rules failed")
+        try:
+            self._update_scoreboard_rules(public, changed)
+        except Exception:
+            log_exception(f"{self.mode.title} scoreboard rules failed")
         self._send_views(now, connections, changed or colors_changed)
         self.published = game.revision
         try:

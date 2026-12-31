@@ -27,8 +27,9 @@ import _app_scripts.playlists.infinite as infinite
 import _app_scripts.bonus.bonus as bonus
 import _app_scripts.queue_round.lightning_rounds.lightning_settings as lightning_settings
 import _app_scripts.queue_round.lightning_rounds.trivia_round as trivia_round
-from _app_scripts.queue_round import (abridged, bidding_war, bingo, cash_out, casting, crossover, fake_title, fan_art, getting_warmer,
-                                      higher_lower, hot_takes, imposter, majority, not_this_year, overlap, plot_points, ranking,
+from _app_scripts.queue_round import (abridged, bidding_war, bingo, cash_out, casting, crossover, doodle_chain, fake_title, fan_art,
+                                      getting_warmer,
+                                      higher_lower, hot_takes, imposter, key_frame, majority, not_this_year, overlap, plot_points, ranking,
                                       safe_bet, storyteller, timeline, vibe_check, whod_win, witness)
 from core.app_logging import log_exception
 from core.game_state import state
@@ -312,6 +313,8 @@ def save_config():
         "bidding_war_settings": bidding_war.settings_config(),
         "witness_settings": witness.settings_config(),
         "casting_settings": casting.settings_config(),
+        "doodle_chain_settings": doodle_chain.settings_config(),
+        "key_frame_settings": key_frame.settings_config(),
         "cash_out_settings": cash_out.settings_config(),
         "getting_warmer_settings": getting_warmer.settings_config(),
         "ranking_settings": ranking.settings_config(),
@@ -399,6 +402,8 @@ def load_config():
             bidding_war.load_settings(config.get("bidding_war_settings"))
             witness.load_settings(config.get("witness_settings"))
             casting.load_settings(config.get("casting_settings"))
+            doodle_chain.load_settings(config.get("doodle_chain_settings"))
+            key_frame.load_settings(config.get("key_frame_settings"))
             cash_out.load_settings(config.get("cash_out_settings"))
             getting_warmer.load_settings(config.get("getting_warmer_settings"))
             ranking.load_settings(config.get("ranking_settings"))

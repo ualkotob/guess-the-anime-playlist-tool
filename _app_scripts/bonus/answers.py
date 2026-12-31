@@ -513,9 +513,11 @@ def _push_web_scores(*, to_sid=None):
 
 def _push_web_toggles():
     """Push current toggle states to all web host clients."""
-    from _app_scripts.queue_round import (abridged, bidding_war, bingo, cash_out, casting, crossover, fake_title, fan_art,
-                                          getting_warmer, higher_lower, hot_takes, imposter, majority, not_this_year, overlap, party,
+    from _app_scripts.queue_round import (abridged, bidding_war, bingo, cash_out, casting, crossover, doodle_chain, fake_title,
+                                          fan_art,
+                                          getting_warmer, higher_lower, hot_takes, imposter, key_frame, majority, not_this_year, overlap, party,
                                           plot_points, ranking, safe_bet, storyteller, timeline, vibe_check, whod_win, witness)
+    from _app_scripts.queue_round import bingo_cards
 
     # Kept in sync even while stopped so preset changes reach the buzz gate.
     web_server.set_multi_buzz(bool(state.playback.bonus_settings.get(
@@ -604,10 +606,15 @@ def _push_web_toggles():
         "abridged_active": abridged.active(),
         "bingo_queued": bingo.queued(),
         "bingo_active": bingo.active(),
+        "bingo_cards_on": bingo_cards.enabled(),
         "witness_queued": witness.queued(),
         "witness_active": witness.active(),
         "casting_queued": casting.queued(),
         "casting_active": casting.active(),
+        "doodle_chain_queued": doodle_chain.queued(),
+        "doodle_chain_active": doodle_chain.active(),
+        "key_frame_queued": key_frame.queued(),
+        "key_frame_active": key_frame.active(),
         "cash_out_queued": cash_out.queued(),
         "cash_out_active": cash_out.active(),
         "getting_warmer_queued": getting_warmer.queued(),

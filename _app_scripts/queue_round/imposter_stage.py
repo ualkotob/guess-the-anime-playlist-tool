@@ -140,7 +140,7 @@ class Stage(GridStage):
                     lambda canvas, box: self._rules_slots(canvas, box, samples["clues"], voted=True))),
             scoring=(("pts", scoring["found"], "**Voting** for the Imposter"),
                      ("pts", scoring["caught"], "**Every innocent**, if the Imposter's caught and guesses wrong"),
-                     ("pts", scoring["escaped"], f"**The Imposter**, getting away: +{scoring['unseen']} with no votes"),
+                     ("pts", scoring["escaped"], f"**The Imposter**, getting away: {scoring['unseen']} with no votes"),
                      ("pts", scoring["guessed"], "**A caught Imposter** who guesses the secret anime")),
             ending=party_lobby.game_end(view))
 

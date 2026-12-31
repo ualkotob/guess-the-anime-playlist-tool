@@ -20,6 +20,7 @@ from _app_scripts.queue_round.party_session import CLIP_SPAN, PartyMode, PartySe
 
 
 BANNER = "banners/not_this_year_round.webp"     # drawn by tools/build_not_this_year_banner.py
+NEAREST = 5             # anime a year gets when the difficulty mode plays none from it: the nearest in popularity
 
 
 def _points(value):
@@ -28,9 +29,11 @@ def _points(value):
 
 def _coming_up():
     settings = MODE.settings
-    return ("No Thanks!, with anime: each card's number is the year it aired, hidden until someone takes it.\n"
-            "Take the anime and its chips, or pay a chip to pass. A run of years in a row\n"
-            "costs only its oldest. Lowest score wins each deck.\n\n"
+    year = ("Each one's year and points show while it's up." if settings.open_years
+            else "Each one's year stays hidden until someone takes it.")
+    return (f"Anime come up one at a time, and newer ones are worth more points. {year}\n"
+            "On your turn, take the anime and the chips on it, or pay a chip to pass. Years in a row count only\n"
+            "the oldest. Lowest score wins each deck: your anime's points, minus your chips.\n\n"
             f"Each deck: first place {_points(settings.points)}, last nothing, and the places between evenly spread, "
             "to the nearest point. Ties share the points for their places, rounded down.")
 
@@ -57,7 +60,7 @@ def _card(data, title, key, tracks, entry, ranges):
 
 def _build_deck(source, ranges, this_year):
     """The playlist's anime in the window of years, sequels too, each in its popularity group; a year the playlist
-    hasn't got comes from the whole collection (on the deck worker)."""
+    hasn't got comes from the whole collection, as near its difficulty mode as there is (on the deck worker)."""
     cards = []
     for data, title, entry, themes in party_session.collect_anime(source, one_per_series=False):
         mal = str(data.get("mal") or data.get("mal_id") or "").strip()
@@ -71,17 +74,18 @@ def _build_deck(source, ranges, this_year):
     cards = [card for card in cards if first <= card.year <= newest]
     missing = set(range(first, newest + 1)) - {card.year for card in cards}
     if missing:
-        cards += _from_collection(missing, ranges, {card.id for card in cards})
+        cards += _from_collection(missing, ranges, {card.id for card in cards}, source)
     return Pool(tuple(cards), first)
 
 
-def _from_collection(years, ranges, have):
-    """Anime from the whole collection for years the playlist hasn't got: a cover, a title and a theme to play."""
+def _from_collection(years, ranges, have, source):
+    """Anime from the whole collection for years the playlist hasn't got: a cover, a title and a theme to play. All of
+    a year's that the playlist's difficulty mode plays, or the few nearest to it in popularity."""
     from _app_scripts.file.metadata import metadata_display
     from _app_scripts.queue_round.cash_out_deck import ANIME_TYPES, BLOCKED_GENRES
     from _app_scripts.queue_round.majority_search import theme_entries
 
-    found = []
+    found = {}          # year -> [(how far from the mode, rank, card)]
     for mal, data in list(state.metadata.anime_metadata.items()):
         key = f"mal:{mal}"
         if (not isinstance(data, dict) or key in have or party_session.year_of(data) not in years
@@ -97,8 +101,13 @@ def _from_collection(years, ranges, have):
             continue
         card = _card(data, title, key, tracks, tracks[0], ranges)
         if card is not None:
-            found.append(card)
-    return found
+            found.setdefault(card.year, []).append(
+                (party_session.mode_distance(data, source), party_session.rank_of(data), card))
+    cards = []
+    for options in found.values():
+        played = [card for distance, _rank, card in options if not distance]
+        cards += played or [card for _distance, _rank, card in sorted(options, key=lambda option: option[:2])[:NEAREST]]
+    return cards
 
 
 class Session(PartySession):

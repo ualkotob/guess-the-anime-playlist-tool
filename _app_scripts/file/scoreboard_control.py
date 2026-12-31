@@ -449,6 +449,8 @@ def _with_link(line, url):
 
 
 _last_rules = None      # the last set_rules() arguments, for resend_rules()
+_party_rules = None     # a party game's rules, up in place of the file's while it's played
+_AFTER_PARTY_MS = 500   # by then, what follows a party game has set its own rules
 
 
 def resend_rules():
@@ -457,41 +459,65 @@ def resend_rules():
         set_rules(*_last_rules)
 
 
+def set_party_rules(text):
+    """Put a party game's rules on the scoreboard in place of the rules file's, or None to put those back.
+
+    Without a rules file nothing goes up, as in a normal round. The file's come back a moment later, as another
+    party game may follow at once: every command is sent on its own thread, so two close together could swap.
+    """
+    global _party_rules
+    _party_rules = text
+    if text:
+        _send_rules()
+    else:
+        state.widgets.root.after(_AFTER_PARTY_MS, _send_rules)
+
+
+def _file_rules(rules_dict, type):
+    """The rules file's text for a kind of round: its title, that round's lines and its end."""
+    section = {"anime": "lightning_anime", "character": "lightning_character",
+               "trivia": "lightning_trivia"}.get(type, "standard")
+    text = "\n".join(rules_dict.get("global_title", [])) + "\n" + "\n".join(rules_dict.get(section, []))
+    if rules_dict.get("global_end"):
+        text += "\n" + "\n".join(rules_dict["global_end"])
+    return text
+
+
+def _send_rules():
+    """Send the scoreboard the rules that apply now, the party game's or the file's, with the players' link under them."""
+    if _last_rules is None:
+        return
+    rules_dict, type, web_server, _push_web_toggles = _last_rules
+    rules_txt = "[RULES]" + (_party_rules or _file_rules(rules_dict, type))
+    if web_server is not None and web_server.is_running():
+        url = web_server.get_url().replace("http://", "").replace("https://", "")
+        footer = rules_dict.get("server_footer", [])
+        if url and footer:      # no link yet while a quick tunnel is getting its own
+            if _party_rules:
+                rules_txt += "\n####### "       # (a small gap)
+            for line in footer:
+                rules_txt += "\n" + _with_link(line, url)
+    send_command(rules_txt)
+
+
 def set_rules(rules_dict, type=None, web_server=None, push_web_toggles=None):
-    """Format *rules_dict* and send it to the scoreboard (and web clients if running)."""
+    """Format *rules_dict* and send it to the web clients if running, and to the scoreboard (where a party game's
+    rules stay up until it's over)."""
     global _last_rules
     if not rules_dict:
         return
     _last_rules = (rules_dict, type, web_server, push_web_toggles)
 
-    rules_txt = f"[RULES]{chr(10).join(rules_dict.get('global_title', []))}\n"
-    if type == "anime":
-        rules_txt += "\n".join(rules_dict.get("lightning_anime", []))
-    elif type == "character":
-        rules_txt += "\n".join(rules_dict.get("lightning_character", []))
-    elif type == "trivia":
-        rules_txt += "\n".join(rules_dict.get("lightning_trivia", []))
-    else:
-        rules_txt += "\n".join(rules_dict.get("standard", []))
-    if rules_dict.get("global_end"):
-        rules_txt += "\n" + "\n".join(rules_dict.get("global_end", []))
-
     if web_server is not None:
         web_header = "\n".join(rules_dict.get("global_title", []))
-        web_rules  = rules_txt.replace("[RULES]", "", 1)
+        web_rules = _file_rules(rules_dict, type)
         if web_header:
             web_rules = web_rules.replace(web_header, "", 1)
         web_server.set_rules_text(web_header, web_rules.strip())
+        if web_server.is_running() and push_web_toggles:
+            push_web_toggles()
 
-        if web_server.is_running():
-            if push_web_toggles:
-                push_web_toggles()
-            url = web_server.get_url().replace("http://", "").replace("https://", "")
-            if url:     # none yet while a quick tunnel is getting its link
-                for line in rules_dict.get("server_footer", []):
-                    rules_txt += "\n" + _with_link(line, url)
-
-    send_command(rules_txt)
+    _send_rules()
 
 
 # ── GitHub release helpers ────────────────────────────────────────────────────

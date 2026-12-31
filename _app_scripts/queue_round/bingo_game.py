@@ -53,6 +53,8 @@ class Settings:
     reveal: int = 8         # seconds on each reveal
     calls: int = 30         # most calls in a round
     points: int = 8         # first place's points in a round; the places after get evenly less, down to 0 for last
+    cards: bool = False     # Bingo cards during regular themes (bingo_cards): each player's own card, off by default
+    card_bonus: int = 5     # a finished card's bonus, on top of 1 for every 2 filled squares
 
 
 class Game(PartyGame):

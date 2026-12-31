@@ -251,6 +251,10 @@ def wire_web_server():
     web_server.set_buzzer_lock_callback(_on_buzzer_lock_changed)
     web_server.set_multi_buzz(bool(state.playback.bonus_settings.get(
         'buzzer', bonus.BONUS_SETTINGS_DEFAULT['buzzer']).get('multi_buzz', False)))
+    from _app_scripts.queue_round import bingo_cards
+    web_server.set_bingo_cards_hooks(bingo_cards.hooks())
+    from _app_scripts.queue_round import party_rules_book
+    web_server.set_party_games_hooks(party_rules_book.hooks())
 
 
 def _handle_host_action(action: str, data: dict):
@@ -339,9 +343,11 @@ def _handle_host_action(action: str, data: dict):
                         'toggle_hot_takes', 'toggle_whod_win', 'toggle_safe_bet', 'toggle_plot_points',
                         'toggle_vibe_check', 'toggle_bidding_war', 'toggle_witness', 'toggle_casting',
                         'toggle_cash_out', 'toggle_getting_warmer', 'toggle_ranking', 'toggle_not_this_year',
-                        'toggle_bingo', 'toggle_abridged', 'toggle_overlap'):
-            from _app_scripts.queue_round import (abridged, bidding_war, bingo, cash_out, casting, crossover, fake_title, fan_art, getting_warmer,
-                                                  higher_lower, hot_takes, imposter, majority, not_this_year, overlap, plot_points,
+                        'toggle_bingo', 'toggle_abridged', 'toggle_overlap', 'toggle_doodle_chain',
+                        'toggle_key_frame'):
+            from _app_scripts.queue_round import (abridged, bidding_war, bingo, cash_out, casting, crossover, doodle_chain, fake_title, fan_art,
+                                                  getting_warmer,
+                                                  higher_lower, hot_takes, imposter, key_frame, majority, not_this_year, overlap, plot_points,
                                                   ranking, safe_bet, storyteller, timeline, vibe_check, whod_win, witness)
             game = {'toggle_storyteller': storyteller, 'toggle_timeline': timeline, 'toggle_imposter': imposter,
                     'toggle_crossover': crossover,
@@ -352,9 +358,27 @@ def _handle_host_action(action: str, data: dict):
                     'toggle_bidding_war': bidding_war, 'toggle_witness': witness, 'toggle_casting': casting,
                     'toggle_cash_out': cash_out, 'toggle_getting_warmer': getting_warmer,
                     'toggle_ranking': ranking, 'toggle_not_this_year': not_this_year,
-                    'toggle_bingo': bingo, 'toggle_abridged': abridged, 'toggle_overlap': overlap}[action]
+                    'toggle_bingo': bingo, 'toggle_abridged': abridged, 'toggle_overlap': overlap,
+                    'toggle_doodle_chain': doodle_chain, 'toggle_key_frame': key_frame}[action]
             game.toggle_queue(lambda message, error=False: web_server.push_party_queue_message(
                 data.get('_sid'), message, error=error))
+        elif action == 'bingo_cards_toggle':
+            from _app_scripts.queue_round import bingo_cards
+            bingo_cards.toggle()
+        elif action == 'bingo_cards_clear':
+            from _app_scripts.queue_round import bingo_cards
+            cleared = bingo_cards.clear_all()
+            web_server.push_party_queue_message(
+                data.get('_sid'), f"Cleared {cleared} Bingo card{'s' if cleared != 1 else ''}; everyone has a new card.")
+        elif action == 'bingo_cards_score':
+            from _app_scripts.queue_round import bingo_cards
+            if bingo_cards.enabled():
+                scored = bingo_cards.score_all()
+                web_server.push_party_queue_message(
+                    data.get('_sid'), f"Scored {scored} Bingo card{'s' if scored != 1 else ''}; everyone has a new card.")
+            else:
+                web_server.push_party_queue_message(
+                    data.get('_sid'), "Bingo cards are off: turn on Bingo Cards first.", error=True)
         elif action in ('stop_queues', 'stop_lightning'):
             transport.stop_all_queues()
             bonus_answers._push_web_toggles()

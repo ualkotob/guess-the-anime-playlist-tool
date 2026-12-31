@@ -37,7 +37,16 @@ def _playlist_page(paths, total):
                 "playlist": {
                     "name": "Remote Playlist",
                     "tracksCount": total,
-                    "tracks": [{"video": {"path": path}} for path in paths],
+                    **{
+                        f"p{page}": {
+                            "nodes": [
+                                {"position": index + 1, "video": {"path": path}}
+                                for index, path in enumerate(paths)
+                                if index // 100 == page
+                            ]
+                        }
+                        for page in range(animethemes_api.PLAYLIST_PAGES_PER_REQUEST)
+                    },
                 }
             }
         }
@@ -221,7 +230,8 @@ def test_animethemes_playlist_filters_to_local_files_but_counts_every_track(monk
     ],
 )
 def test_animethemes_playlist_failure_is_reported_as_no_result(monkeypatch, response):
-    _stub_playlist_pages(monkeypatch, response)
+    # A query error falls back to the cursor walk, which gets the same answer.
+    _stub_playlist_pages(monkeypatch, response, response)
 
     assert playlist_sources.get_animethemes_matching_files("hash", True) == (None, None, None)
 

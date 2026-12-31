@@ -945,7 +945,7 @@ _BUILD = {
     "cash": _cash, "bust": _bust,
     "year_roll": _year_roll, "run": _run,
 }
-NAMES = ("tick_3", "tick_2", "tick_1", *_BUILD, *(f"got_it_{place}" for place in range(1, GOT_IT_STEPS + 1)),
+NAMES = ("tick_5", "tick_4", "tick_3", "tick_2", "tick_1", *_BUILD, *(f"got_it_{place}" for place in range(1, GOT_IT_STEPS + 1)),
          *(f"bid_{step}" for step in range(1, BID_STEPS + 1)),
          *(f"coins_{count}" for count in range(1, COINS_STEPS + 1)),
          *(f"cash_{count}" for count in range(1, CASH_STEPS + 1)),
@@ -1016,6 +1016,21 @@ def warm_up(names):
 def _sound(name):
     """The effect as a pygame Sound. A WAV lets SDL convert it to the active mixer format."""
     return pygame.mixer.Sound(file=BytesIO(_wav(name)))
+
+
+def play_once(name):
+    """Play an effect once away from a party board (Bingo cards' finished card over a regular theme), at the party
+    effects volume."""
+    if not pygame.mixer.get_init():
+        return
+    from _app_scripts.toggles.audio_toggles import mixer_volume
+
+    volume = mixer_volume() * state.controls.party_effects_volume
+    if volume <= 0:
+        return
+    sound = _sound(name)
+    sound.set_volume(volume)
+    sound.play()
 
 
 class PartySounds:

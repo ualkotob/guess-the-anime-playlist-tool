@@ -26,6 +26,20 @@ def _mpv_opts(**extra):
     )
 
 
+def _show_exact_overlay_colors(raw_player):
+    """Draw overlay colors as given, so a censor matches the video color it was picked from.
+
+    By default mpv adapts overlays to the contrast each monitor reports while SDR
+    video passes through almost unchanged, so #343434 came out as #2F2F2F on one
+    monitor and #3B3B3B on another. 1000:1 is the contrast mpv assumes overlays
+    were made for. Set after construction so an mpv without the option still starts.
+    """
+    try:
+        raw_player['target-contrast'] = '1000'
+    except Exception as e:
+        print(f"mpv: overlay colors may not match the video exactly: {e}")
+
+
 def create_player(mpv):
     """Build the MediaPlayer, register observers, and return it.
 
@@ -33,7 +47,9 @@ def create_player(mpv):
     cannot run without a working mpv player.
     """
     try:
-        player = MediaPlayer(mpv.MPV(**_mpv_opts(force_window='no')))
+        raw_player = mpv.MPV(**_mpv_opts(force_window='no'))
+        _show_exact_overlay_colors(raw_player)
+        player = MediaPlayer(raw_player)
         mpv_events.register_observers(player)
         return player
     except Exception as _e:

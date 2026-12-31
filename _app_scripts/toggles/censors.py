@@ -3,7 +3,9 @@
 import os
 import json
 import copy
+import ctypes
 import random as _random
+import sys
 import threading
 import time
 import tkinter as tk
@@ -571,7 +573,12 @@ def check_file_censors(filename, time, check_title=True):
                             _cur_osd_size = state.widgets.player.get_osd_size()
                         except Exception:
                             _cur_osd_size = (0, 0)
-                        if (not _colors_close(censor_entry.get("color"), _censor_color)
+                        # Skipping near-identical colors is for dynamic drift only;
+                        # a picked color has to show exactly.
+                        _shown_color = censor_entry.get("color")
+                        _color_current = (_shown_color == _censor_color if censor.get("color")
+                                          else _colors_close(_shown_color, _censor_color))
+                        if (not _color_current
                                 or not censor_entry.get("committed") or _cur_osd_size != _censor_osd_last_size):
                             censor_entry["color"] = _censor_color
                             _osd_dirty = True
@@ -1300,23 +1307,49 @@ class RectangleDrawerOverlay:
 # ---------------------------------------------------------------------------
 # ColorPickerOverlay
 # ---------------------------------------------------------------------------
+_PICKER_DIM_ALPHA = 0.3
+
+
+def _exclude_from_screenshots(window):
+    """Leave *window* out of screenshots, so colors are read as if it weren't there.
+
+    Returns whether it worked. Before Windows 10 2004 the window would come out
+    solid black instead, so it isn't tried there.
+    """
+    try:
+        if sys.getwindowsversion().build < 19041:
+            return False
+        window.update_idletasks()
+        hwnd = ctypes.c_void_p(int(window.wm_frame(), 16))
+        wda_exclude_from_capture = 0x11
+        return bool(ctypes.windll.user32.SetWindowDisplayAffinity(hwnd, wda_exclude_from_capture))
+    except Exception:
+        return False
+
+
+def _undo_picker_dimming(color):
+    """Return the color under the picker's black overlay, to within a step or two."""
+    return tuple(min(255, round(channel / (1 - _PICKER_DIM_ALPHA))) for channel in color)
+
+
 class ColorPickerOverlay:
     def __init__(self, on_color_picked):
         self.on_color_picked = on_color_picked
         self.root = tk.Toplevel()
         self.root.attributes("-fullscreen", True)
-        self.root.attributes("-alpha", 0.3)
+        self.root.attributes("-alpha", _PICKER_DIM_ALPHA)
         self.root.configure(cursor="cross", bg="black")
+        self._reads_dimmed = not _exclude_from_screenshots(self.root)
 
         self._preview = tk.Toplevel(self.root)
         self._preview.wm_overrideredirect(True)
         self._preview.attributes("-topmost", True)
-        self._preview.attributes("-alpha", 0.92)
         self._swatch = tk.Label(self._preview, width=8, height=2, relief="solid", bd=1)
         self._swatch.pack()
         self._hex_label = tk.Label(self._preview, font=("Consolas", 11, "bold"),
                                    width=9, relief="solid", bd=0, padx=4, pady=2)
         self._hex_label.pack()
+        _exclude_from_screenshots(self._preview)
         self._after_id = None
         self.root.bind("<Motion>", self._on_motion)
         self.root.bind("<Button-1>", self.on_click)
@@ -1331,8 +1364,10 @@ class ColorPickerOverlay:
     def _update_preview(self, x, y):
         self._after_id = None
         try:
-            color = pyautogui.screenshot(region=(x, y, 1, 1)).getpixel((0, 0))
-            hex_color = '#{:02X}{:02X}{:02X}'.format(*color[:3])
+            color = pyautogui.screenshot(region=(x, y, 1, 1)).getpixel((0, 0))[:3]
+            if self._reads_dimmed:
+                color = _undo_picker_dimming(color)
+            hex_color = '#{:02X}{:02X}{:02X}'.format(*color)
             brightness = 0.299 * color[0] + 0.587 * color[1] + 0.114 * color[2]
             fg = "black" if brightness > 128 else "white"
             self._swatch.config(bg=hex_color)

@@ -7,6 +7,7 @@ A game's stage opts in by returning a Rules from its lobby_rules(view); the othe
 are static: their pictures show sample anime (from the game's own pool) and sample names, not the room's players.
 
 The player page shows the same: page_rules gives the text, and page_pictures the steps' pictures in the page's colours.
+The scoreboard's rules, up for the whole game, are its goal and scoring (scoreboard_rules).
 
 Sizes are written at 1080p and scale with the screen.
 """
@@ -33,6 +34,7 @@ PAGE_ZOOM = 2           # ...drawn twice that size, for sharp screens
 PAGE_CARD = (36, 36, 36)        # the player page's colours: a step's card (#242424), its text...
 PAGE_INK = (255, 255, 255)
 PAGE_INVERSE = ((221, 221, 221), (17, 17, 17))     # ...and its light chips (#ddd, #111)
+SCOREBOARD_LINE = 34    # characters: the scoreboard widens to its longest line, and the example rules are about this wide
 
 
 @dataclass(frozen=True)
@@ -198,11 +200,52 @@ def page_rules(view, rules):
             points = row[1]
             rows.append({"pts": f"{points[0]}–{points[1]}" if isinstance(points, tuple) else points, "text": row[2]})
         elif row[0] == "places":
-            rows.append({"text": row[1], "places": [list(tile) for tile in ladder(places_count(view), row[2])]})
+            rows.append({"text": row[1], "places": [list(tile) for tile in ladder(places_count(view), row[2])],
+                         "top": row[2]})
         else:
             rows.append({"text": row[1]})
     return {"goal": rules.goal, "steps": [caption for caption, _picture in rules.steps], "scoring": rows,
-            "ending": rules.ending}
+            "ending": rules.ending, "min_players": view["min_players"]}
+
+
+def for_room(doc, players):
+    """A page_rules doc with its place tiles for a room of this many players (browsing the games between them)."""
+    count = max(players, doc.get("min_players") or 0)
+    return {**doc, "scoring": [{**row, "places": [list(tile) for tile in ladder(count, row["top"])]}
+                               if "top" in row else row for row in doc["scoring"]]}
+
+
+def _scoreboard_lines(text, rest=""):
+    """Bold-marked text in lines the scoreboard's width, those after the first starting with rest. Bold that carries
+    on over a line ends and starts again, as the scoreboard styles each line alone."""
+    lines, line, size, bold = [], "", 0, False
+    for word in text.split(" "):
+        length = len(word.replace("**", ""))
+        if line and size + 1 + length > SCOREBOARD_LINE:
+            lines.append(line + ("**" if bold else ""))
+            line, size = ("**" if bold else "") + word, length
+        elif line:
+            line, size = f"{line} {word}", size + 1 + length
+        else:
+            line, size = word, length
+        if word.count("**") % 2:
+            bold = not bold
+    return [rest * bool(index) + one for index, one in enumerate([*lines, line])]
+
+
+def scoreboard_rules(title, doc):
+    """A page_rules doc as rules for the scoreboard, in its markdown: the game's name, its goal and its scoring."""
+    lines = [f"# **__{title.upper()}:__**", *_scoreboard_lines(doc["goal"]), "####### "]     # (a small gap)
+    for row in doc["scoring"]:
+        if row.get("pts") is None:
+            lines += _scoreboard_lines(row["text"])
+        else:
+            unit = "PT" if row["pts"] == 1 else "PTs"
+            lines += _scoreboard_lines(f"**{row['pts']} {unit}** " + row["text"].replace("**", ""), rest="> ")
+        if row.get("places"):       # a place and its points stay on one line
+            places = [f"{place}\u00a0**{points}**" if points else place for place, points in row["places"]]
+            lines += ["> " + line for line in _scoreboard_lines(", ".join(places))]
+    return "\n".join(lines)
 
 
 def page_pictures(stage, rules):

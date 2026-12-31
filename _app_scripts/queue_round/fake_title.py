@@ -49,6 +49,7 @@ def _build_deck(source, settings):
     everywhere = fake_title_pool.pool(metadata, settings.recent_years, settings.max_members)
     chosen = everywhere
     if settings.playlist_only:
+        source = {**source, "difficulty": None}     # the pool wants little-known series, whatever the difficulty mode
         only = {str(data.get("mal") or data.get("mal_id") or "")
                 for data, _title, _entry, _themes in party_session.collect_anime(source, one_per_series=False)}
         only.discard("")
@@ -105,6 +106,17 @@ class Session(PartySession):
         self.censored = {}      # card -> (job, when it was started)
         self.ready = set()      # cards whose censored cover the board and the phones have
         self._prepare(time.monotonic())
+
+    @staticmethod
+    def prepare_rules_pictures(stage, game):
+        """The sample's censored cover, which the board never fetches itself (a session censors it in a lobby)."""
+        card_id = game.sample_card
+        if card_id is None:
+            return
+        card = game.cards[card_id]
+        made = censor_cover(card.id, card.cover)
+        if made is not None:
+            stage.provide(game.cover_key(card_id), made[0])
 
     def _prepare(self, now):
         """Censor the covers coming up, and hand over the ones that are done."""

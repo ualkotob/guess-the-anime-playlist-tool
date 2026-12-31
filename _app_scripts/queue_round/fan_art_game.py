@@ -446,7 +446,8 @@ class Game(Ink, PartyGame):
                     offers.append(rng.choice(group or [card for card in cards if card not in offers]))
                 wrong = rng.choice([card for card in cards if card not in offers and card.tier == 0]
                                    or [card for card in cards if card not in offers])
-                self.samples = {"offers": [card.title for card in offers], "picked": rng.randrange(3),
+                self.samples = {"offers": [card.title for card in offers],
+                                "tiers": [min(card.tier, 2) for card in offers], "picked": rng.randrange(3),
                                 "wrong": wrong.title}
         return self.samples
 

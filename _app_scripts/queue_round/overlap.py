@@ -34,7 +34,7 @@ def _points(value):
 def _coming_up():
     settings = MODE.settings
     rings = "three rings" if settings.rings == 3 else "two rings"
-    return (f"Things in Rings, with anime: {rings} each hide a rule, about the title, the year or the tags.\n"
+    return (f"A board of {rings}, each hiding a rule about the title, the year or the tags.\n"
             "Each anime that comes up goes inside every ring whose rule it fits. Tap where you think it goes.\n"
             "Once you think you know every rule, lock in your solve: one try each set.\n\n"
             f"{_points(settings.correct)} for the right area. A solve with every rule right: "

@@ -53,7 +53,7 @@ TUTORIAL_CONTENT = [
                 ("h2",  "New here? Go to the next page"),
                 ("p",   "Press Next Page at the bottom of this window to open First Steps. "
                         "It walks you through getting the anime data, playing your first themes, and hosting party games."),
-                ("tip", "All menu options have tooltips explaining their function."),
+                ("tip", "Almost all menu options have tooltips explaining their function."),
                 ("tip", "This tutorial is a work in progress(10% I'd say so far), and will be expanded over time to cover all features. "
                         "If you stumble across this program and have questions, you can reach out on GitHub or Discord (Ramun_Flame)."),
             ],
@@ -144,7 +144,7 @@ TUTORIAL_CONTENT = [
         "title": "Metadata & Import",
         "content": [
             ("h1",  "Metadata & Import"),
-            ("p",   "Metadata provides full informaiton for each theme, like full titles, song names, etc. "
+            ("p",   "Metadata provides full information for each theme, like full titles, song names, etc. "
                     "You can build the playable catalog directly from AnimeThemes and AniSongDB; the imported "
                     "metadata package adds richer ratings, tags, characters, and other information."),
             ("h2",  "Importing Metadata"),
@@ -180,26 +180,24 @@ TUTORIAL_CONTENT = [
                     ("h2",  "Files from AniSongDB / Anime Music Quiz"),
                     ("ul",  [
                         "Use FILE → Refresh Metadata → Refresh AniSongDB Catalog once to download the complete catalog.",
-                        "AniSongDB/AMQ video files use an opaque media ID followed by .webm, such as megmfn.webm. Current catalog IDs are 6 or 16 alphanumeric characters.",
-                        "These native media basenames are detected directly and do not need an AnimeThemes-style name.",
-                        "You may also identify a renamed file with [ASDB]123 or [AMQ]123 using its AMQ song ID, or [ANNSONG]123 using its ANN song ID.",
-                        "The ID-style filename selects AniSongDB as the likely source first, and the catalog then confirms the exact song.",
-                        "The app retains the full catalog record and stores AniSongDB, AMQ, ANN, MAL, AniList, aniDB, and Kitsu IDs where available.",
-                        "AniSongDB HQ/MQ videos use the same streaming, cache, and download controls as AnimeThemes videos. The catalog is stored separately. Videos for MAL/theme-slug gaps are available to playlists; when AnimeThemes or a local file already covers the theme, the AniSongDB video appears as an alternate in the theme/version list without being added to normal playlist source pools."
+                        "Their files have random letters and numbers for a name, like megmfn.webm. Keep that name and the app recognises them.",
+                        "If you rename one, add its AMQ song ID as [ASDB]123 or [AMQ]123, or its ANN song ID as [ANNSONG]123.",
+                        "Themes that only AniSongDB has can be added to playlists and streamed, like the ones from AnimeThemes. "
+                        "If AnimeThemes or your own files already have a theme, the AniSongDB video is just another version you can pick for it."
                     ]),
                     ("h2",  "Files not from animethemes.moe, but have entries on myanimelist",),
                     ("ul",  [
                         "Name these following the following format:",
                         "AnimeTitle-OP1-[MAL]123[ART]Artist Name[SNG]Song Name.webm",
                         "The AnimeTitle can be anything, and doesn't matter.",
-                        "The slug after bust be OP or ED, and a number.",
-                        "If it's a special theme, you can use an udnerscore after the number(OP1_EN).",
+                        "The slug after must be OP or ED, and a number.",
+                        "If it's a special theme, you can use an underscore after the number (OP1_EN).",
                         "You can also add version numbers, like OP1v2.",
                         "The [MAL] tag is required, and is the ID from the url on the anime's myanimelist page.",
                         "For example, for https://myanimelist.net/anime/12345/Example_Anime, the MAL ID is 12345.",
-                        "The [ART] and [SNG] tags are for the theme's artist and song name. These are optional, but recommended to add."
+                        "The [ART] and [SNG] tags are for the theme's artist and song name. These are optional, but recommended to add.",
                         "Anidb and Anilist data is fetched based on the MAL ID, but [ADB] and [ALT] tags can be added if it's not fetching the correct data.",
-                        "When [SNG] or [ART] is missing, the app can use the MAL ID and OP/ED slug to fill it from AniSongDB when the match is unambiguous. Explicit tags always take priority.",
+                        "When [SNG] or [ART] is missing, the app fills it in from AniSongDB if it can tell which song it is. Tags in the filename always come first.",
                     ]),
                     ("h2",  "Game Themes"),
                     ("ul",  [
@@ -213,10 +211,9 @@ TUTORIAL_CONTENT = [
                         "Anything that doesn't meet the above requirements can only get metadata if manually provided.",
                         "You need to create a manual_metadata.json file in the metadata folder, and add entries for each file there.",
                         "This would follow the same format as the anime_metadata file, so you can just copy paste an entry from there and fill it out.",
-                        "The entry's ID(top level label, usually the MAL id, with a unique ID of your choosing, that should use letters to avoid duplicating MAL ids.)",
-                        "The name the file with the ID tagged, like the following.",
-                        "ThemeTitle-OP1-[ID]UniqueID.webm",
-                        "This Id is not in the url of the source page, but on the right side of the page."
+                        "Replace the entry's ID (the top level label, usually the MAL ID) with a unique ID of your choosing. Use letters in it, to avoid duplicating a MAL ID.",
+                        "Then name the file with the ID tagged, like the following.",
+                        "ThemeTitle-OP1-[ID]UniqueID.webm"
                     ]),
                     ("sep",),
                     ("tip", "Although all the examples use .webm, that is not required and other formats can be used."),
@@ -488,6 +485,7 @@ TUTORIAL_CONTENT = [
                         "The rules folder next to the program has Example Rules.json. Copy it, rename it and edit it.",
                         "A rules file has lines for normal play and for the anime, character and trivia lightning rounds. "
                         "The scoreboard shows the set for the current round, and the player page shows them too.",
+                        "During a party game the scoreboard shows that game's goal and scoring instead, with nothing to add to the file.",
                         "Lines under server_footer show under the rules while the web server is online, with [URL] replaced by the player link. A long link is split over a few lines.",
                     ]),
                     ("tip", "Sync Scoreboard Colors in FILE → Configuration Settings keeps the scoreboard's colors matching the app's Background Color and Text Color."),
@@ -516,7 +514,7 @@ TUTORIAL_CONTENT = [
                     ("p", "Opens the settings window. Hover over a setting to see what it does, then press SAVE SETTINGS. "
                           "Some settings only show when they apply, like the scoreboard settings once the scoreboard is downloaded."),
                     ("ul", [
-                        "Sound: Volume Level, Stream Volume Boost (for YouTube clips and trailers) and BGM Volume.",
+                        "Sound: Volume Level, Stream Volume Boost (for YouTube clips and trailers), BGM Volume and Party Sound Effects Volume.",
                         "Online themes: Themes Cache Size, Auto-Download Themes, Online Source (AnimeThemes or AniSongDB first, or only one), "
                         "Downloaded Files and Excluded Downloads.",
                         "Skip Play Settings: play a set number of seconds of each theme, then jump forward, with fades.",
@@ -564,7 +562,7 @@ TUTORIAL_CONTENT = [
                                 "Click PLAYLIST → Create Playlist → Infinite",
                                 "Choose Local Files Only or Include Streaming Themes",
                                 "Set the Difficulty Mode in the PLAYLIST menu.",
-                                "By default, new infinite playlists have recommended filters enabled. See the Filters section for more info."
+                                "By default, new infinite playlists have recommended filters enabled. You can see or change them in PLAYLIST → Filter Playlist → Open Filter Editor."
                             ]),
                             ("h2",  "Difficulty Modes"),
                             ("p",   "Difficulty modes are an easy way to switch between showing popular or more obscure themes. "
@@ -572,14 +570,14 @@ TUTORIAL_CONTENT = [
                                     "Easy: Popularity 1-250\n"
                                     "Medium: Popularity 251-1000\n"
                                     "Hard: Popularity 1001 and above\n"
-                                    "These can be customized in the configuration settings. These are the mode options."),
+                                    "These can be customized in PLAYLIST → Infinite Settings (difficulty_groups). These are the mode options."),
                             ("ul",  [
                                 "Mode: Very Easy — Includes only Easy themes.",
                                 "Mode: Easy — Includes Easy and Medium themes.",
                                 "Mode: Normal — Includes Easy, Medium, and Hard themes.",
                                 "Mode: Hard — Includes Medium and Hard themes.",
                                 "Mode: Very Hard — Includes only Hard themes.",
-                                "Mode: Random — Includes themes from all difficulty levels, and disables release and popularity balancing for a more chaotic order..",
+                                "Mode: Random — Includes themes from all difficulty levels, and disables release and popularity balancing for a more chaotic order.",
                             ]),
                             ("h2",  "Infinite Playlist Settings"),
                             ("p",   "Under PLAYLIST → Infinite Settings you can edit specific infinite settings, and save and load templates. Here are the options:"),
@@ -587,15 +585,15 @@ TUTORIAL_CONTENT = [
                                 "max_history_check: This is how far back in the playlist it will check to boost less played themes. Setting this higher can cause it to run slower.",
                                 "difficulty_groups: You can edit the parameters of each difficulty group.",
                                 "difficulty_groups > range: Set the minimum and max popularity of the group. Use 'inf' for the max value.",
-                                "difficulty_groups > cooldown: Set modifiers for how often themes from this group can show up. It's basedon number of themes in the group, additionally multiplied by this modifier. The first value is how often a series can appear, and the second is how often an individual theme can appear.",
+                                "difficulty_groups > cooldown: Set modifiers for how often themes from this group can show up. It's based on the number of themes in the group, multiplied by this modifier. The first value is how often a series can appear, and the second is how often an individual theme can appear.",
                                 "difficulty_groups > file_boost_limit: How much a file can be boosted by being unplayed for awhile.",
-                                "minimum_cooldown: Adds minimum repeat gaps across all difficulty modes, based on the full eligible pool after filtering. Longer normal cooldowns still apply. Duplicate sources, versions, and selection boosts do not increase the pool counts.",
-                                "minimum_cooldown > series_ratio / theme_ratio: Fractions of distinct eligible series and themes used for the repeat gaps. Both default to 0.25 (25 percent). Set either to 0 to disable that minimum.",
-                                "minimum_cooldown > series_cap / theme_cap: Caps on the added minimum gaps, in tracks. Defaults are 20 for a series and 50 for an individual theme. If a subgroup is blocked, other eligible subgroups are tried first. The minimum is relaxed only when the whole pool is blocked.",
+                                "minimum_cooldown: The fewest themes that have to play before a series or theme can come up again, in any difficulty mode. It's based on how many are left after filtering. If a normal cooldown is longer, that one is used.",
+                                "minimum_cooldown > series_ratio / theme_ratio: How long that gap is, as a share of the series and themes in the playlist. Both default to 0.25 (25 percent). Set either to 0 to disable it.",
+                                "minimum_cooldown > series_cap / theme_cap: The longest that gap can be, in themes. The defaults are 20 for a series and 50 for an individual theme. It's only shortened if there's nothing else left to play.",
                                 "ending_limit_ratio: Limits the ratio of ending themes to opening themes. 0.5 will not let it exceed 50 percent ending themes. Set to 1 to disable.",
-                                "insert_limit_ratio: Limits insert themes as a fraction of all theme types in the same recent-history window as ending_limit_ratio, including queued themes. Defaults to 0.1 (10 percent). Set to 1 to disable. Like the ending limit, this is a soft limit applied when the current group has enough alternatives; insert-only groups remain playable.",
+                                "insert_limit_ratio: Limits how many of the recent themes can be insert songs. Defaults to 0.1 (10 percent). Set to 1 to disable. It can go over if there isn't much else to pick from.",
                                 "recent_boost_multiplier: This boosts themes from the last 3 seasons, making them more likely to appear and reducing cooldowns. [0] is the most recent season, [1] is the second most recent, and so on.",
-                                "favorites_boost_multiplier: This boosts themes from anime marked as favorites more likely to appear and reducing cooldowns. Set to 1 to disable.",
+                                "favorites_boost_multiplier: This boosts themes marked as favorites, making them more likely to appear and reducing cooldowns. Set to 1 to disable.",
                                 "score_boost: This boosts themes based on their score, making higher scored themes more likely to appear. The boost is based on how much higher the score is from the min_score. Set multiplier to 0 to disable.",
                                 "group_series: This causes themes from the same series(Like Dr. Stone Season 4, and Season 1), to appear in the same difficulty groups. This causes themes from lower popularities to appear in easier difficulties if they are from the same series as a popular theme. When disabled, themes from later seasons play less if not the same popularity.",
                                 "tag_cooldown: This adds a cooldown to themes with the same tag. For example, if you set it to 3, after playing a theme with the 'mecha' tag, it won't play another theme with the 'mecha' tag for at least 3 more themes. Set to 0 to disable.",
@@ -603,16 +601,16 @@ TUTORIAL_CONTENT = [
                                 "deduplicate_files: This setting deduplicates files with multiple formats, so you don't play the 480p version of a theme if a 720p version exists.",
                                 "deduplicate_versions: This will deduplicate different versions for themes, picking the one with the best format, or just the first one if they are the same. Versions are on the same cooldown as each other, so even when it's disabled a different version of a theme won't appear until its file cooldown is up.",
                                 "preload_track_count: This controls how many tracks are preloaded ahead. This is mostly useful if you are streaming themes, and should probably not be edited. The preloaded themes don't appear in the playlist, and are fetched in the background.",
-                                "show_first_time_plays_on_end_card: Shows how many themes played for the first time in the current infinite playlist during this session. Enabled by default; only shown for named infinite playlists with at least 1,000 regular played entries. Uses existing playlist and session history, excludes lightning rounds and themes absent from played playlist history, and adds no tracking. Double-click to toggle, then Apply."
+                                "show_first_time_plays_on_end_card: Shows on the end screen how many themes played for the first time in this playlist during the session. Lightning rounds don't count. Only for saved infinite playlists that have played at least 1,000 themes."
                             ]),
                             ("sep",),
                             ("h2",  "Detailed Explanation of Infinite Logic"),
                             ("p",   "If you're curious, here's a detailed explanation of the balance/logic of infinite playlists. Basically, it first splits the themes into "
-                                    "different difficulty groups as listed above. then each group is split into 3 even groups by release date. On Normal mode, this results in "
+                                    "different difficulty groups as listed above. Then each group is split into 3 even groups by release date. On Normal mode, this results in "
                                     "9 groups of themes(Easy Old, Easy Mid, Easy New, Medium Old, Medium Mid, Medium New, Hard Old, Hard Mid, Hard New). A pattern is randomly created "
                                     "that ensures every three themes in a pattern will include an Easy, Medium, and Hard theme, as well as an Old, Mid, and New theme. An example would be "
-                                    "(Hard New, Medium Mid, Easy Old, Easy Mid, Medium New, Hard Old, Medium Old, Easy New, Hard Mid)"
-                                    "This ensures a balance of themes so you don't have to wait too long to get a theme from every category. The in the above section details other boosts/filter that affect the themes played."),
+                                    "(Hard New, Medium Mid, Easy Old, Easy Mid, Medium New, Hard Old, Medium Old, Easy New, Hard Mid). "
+                                    "This ensures a balance of themes so you don't have to wait too long to get a theme from every category. The settings above cover the other boosts and filters that affect the themes played."),
                         ],
                     },
                     {
@@ -620,7 +618,7 @@ TUTORIAL_CONTENT = [
                         "content": [
                             ("h1",  "Standard Playlist"),
                             ("p",   "Creates a flat playlist from all files in your directory/metadata. "
-                                    "This is just a standard playlistas you'd expect, and doesn't need extra explanations "
+                                    "This is just a standard playlist as you'd expect, and doesn't need extra explanations "
                                     "like the infinite playlist. Themes are in the order they are found in the directory/metadata."),
                             ("ul",  [
                                 "Click PLAYLIST → Create Playlist → Standard",
@@ -630,31 +628,31 @@ TUTORIAL_CONTENT = [
                             ("h2",  "Sort"),
                             ("p",   "You can sort the playlist by various criteria such as title, season, etc."),
                             ("ul",  [
-                                "Click PLAYLIST → Sort → Criteria → Ascending or Descending",
+                                "Click PLAYLIST → Sort Playlist → Criteria → Ascending or Descending",
                             ]),
                             ("h2",  "Shuffle"),
                             ("p",   "Shuffling randomizes the order of themes in the playlist. The two types are Random and Weighted."),
                             ("ul",  [
-                                "Click PLAYLIST → Shuffle → Type",
+                                "Click PLAYLIST → Shuffle Playlist → Type",
                                 "Random Shuffle — Completely random order.",
-                                "Weighted Shuffle — Balances popularity, season, and series to create a balanced playlist."
-                                "Similar to the logic of Infinite playlist,but is limited based on the distribution of the files.",
+                                "Weighted Shuffle — Balances popularity, season, and series to create a balanced playlist. "
+                                "Similar to the logic of an Infinite playlist, but limited based on the distribution of the files.",
                             ]),
                             ("sep",),
-                            ("tip", "Even a streamable theme is added to a playlist, it will stream regardless of the option picked at playlist creation. "
+                            ("tip", "If a streamable theme is added to a playlist, it will stream regardless of the option picked at playlist creation. "
                                     "The option only determines if streamable themes are included initially on creation."),
                         ],
                     },
                     {
-                        "title": "From AniList",
+                        "title": "From AniList ID",
                         "content": [
-                            ("h1",  "AniList & AnimeThemes Playlists"),
+                            ("h1",  "AniList Playlists"),
                             ("p",   "Generate a playlist directly from an AniList user's anime list. "
                                     "Has the same options as a Standard playlist."),
                             ("ul",  [
                                 "PLAYLIST → Create Playlist → From AniList ID",
                                 "Choose Local Files Only or Include Streaming Themes",
-                                "You will need to provide the AniList username.",
+                                "You will need to provide the AniList username (not the ID number).",
                                 "You can choose to include only complete anime, or all in their list.",
                                 "You also can decide if you want this playlist to auto update on startup. "
                                 "If enabled, it will fetch their list on startup and update the playlist with any new anime or changes to their list. "
@@ -663,7 +661,7 @@ TUTORIAL_CONTENT = [
                         ],
                     },
                     {
-                        "title": "From AnimeThemes Playlists",
+                        "title": "From AnimeThemes Playlist",
                         "content": [
                             ("h1",  "AnimeThemes Playlists"),
                             ("p",   "Generate a playlist directly from an AnimeThemes playlist. "
@@ -683,8 +681,8 @@ TUTORIAL_CONTENT = [
                         "content": [
                             ("h1",  "From Session Log"),
                             ("p",   "Generate a playlist directly from a session log. Will match the themes played in the log, if possible, and mark "
-                                    "themes played in lightning rounds accordningly. It cannot replay the lightning rounds the same as the log specifies, "
-                                    "it's just to make clear which themes were played as lightning rounds. If played normally, the mark will be removed."
+                                    "themes played in lightning rounds accordingly. It cannot replay the lightning rounds the same as the log specifies, "
+                                    "it's just to make clear which themes were played as lightning rounds. If played normally, the mark will be removed. "
                                     "Has the same options as a Standard playlist."),
                             ("ul",  [
                                 "PLAYLIST → Create Playlist → From Session Log",
@@ -940,9 +938,9 @@ TUTORIAL_CONTENT = [
         ],
     },
     {
-        "title": "QUEUE [🛠]", "icon": "⚡",
+        "title": "QUEUE ROUND [🛠]", "icon": "⚡",
         "content": [
-            ("h1", "QUEUE [🛠]"),
+            ("h1", "QUEUE ROUND [🛠]"),
             ("p", "[WORK IN PROGRESS] Queue special round types, lightning rounds, and YouTube videos."),
         ],
         "subs": [
@@ -1090,13 +1088,16 @@ TUTORIAL_CONTENT = [
                     ("h2", "Starting a game"),
                     ("ul", [
                         "Click QUEUE ROUND → Party Games and pick a game. The app builds the game's deck from the current playlist, "
-                        "and says so if the playlist doesn't have enough for it.",
+                        "and says so if the playlist doesn't have enough for it. An infinite playlist's filter and difficulty mode count too: "
+                        "on Mode: Very Easy, only well-known anime come up.",
                         "The game starts when the next theme would play, after any queued YouTube videos, searches or fixed lightning rounds. "
                         "Click it again to take it out of the queue. Only one party game can be queued at a time.",
                         "The screen shows the game's rules and the link to join. Players open the player page, enter a name, and are seated.",
                         "As host, press Start game on the player page, or Next in the app. A 5-second countdown starts; press it again to start at once. "
                         "Each game needs a minimum number of players, listed on its page below.",
                         "Before starting, the host can change the number of rounds, the target score and a few other settings on the player page.",
+                        "Players can look through the games and read how to play them at any time with the PARTY GAMES button at the top left of the player page. "
+                        "When space is tight, it shows only its dice icon.",
                     ]),
                     ("h2", "During a game"),
                     ("ul", [
@@ -1116,10 +1117,10 @@ TUTORIAL_CONTENT = [
                     ("ul", [
                         "A game ends after its set number of rounds or when someone reaches the target score. With neither set, it plays on until the host ends it.",
                         "With Tie for the lead on, a tie for first plays on a round at a time until someone's ahead.",
-                        "QUEUE → Party Games → End Game, or End Game on the player page, ends it after this round or immediately.",
+                        "QUEUE ROUND → Party Games → End Game, or End Game on the player page, ends it after this round or immediately.",
                         "The final standings stay on the screen with music playing. Press Play or Next to go back to the playlist.",
                     ]),
-                    ("tip", "Each game's timers, points and how it ends are under QUEUE → Party Games → Settings."),
+                    ("tip", "Each game's timers, points and how it ends are under QUEUE ROUND → Party Games → Settings."),
                 ],
                 "subs": [
                     {
@@ -1180,7 +1181,7 @@ TUTORIAL_CONTENT = [
                         "content": [
                             ("h1", "Bidding War [🛠]"),
                             ("p", "An auction for anime from the playlist. Everyone has two secret goals, AniList genres or tags like "
-                                  "\"Mecha\" or \"Time Manipulation\", and buys the anime they think carry them. Players: 3 or more."),
+                                  "\"Mecha\" or \"Time Manipulation\", and buys the anime they think carry them. Players: 2 or more."),
                             ("h2", "How a game goes"),
                             ("ul", [
                                 "At the start of each auction, every player is dealt two goals, one worth 2 points and one worth 3. Only you see yours, "
@@ -1220,7 +1221,7 @@ TUTORIAL_CONTENT = [
                                 "Each round deals a new board: 24 categories around a wildcard middle that takes any anime, once. The screen "
                                 "shows the board with every square named, and everyone's own grid beside it. Each player also has the board "
                                 "on the player page.",
-                                "Each call is one anime, with its cover, title and theme. It always fits at least one square. Everyone has 15 "
+                                "Each call is one anime, with its cover, title and theme. It always fits at least one square. Everyone has 30 "
                                 "seconds (a setting) to tap a square they think it fits, or skip. A pick can move until time's up, and the "
                                 "clock is cut short once everyone has decided.",
                                 "At the reveal, the squares it fits light up and the anime's info shows. A right pick fills its square; a wrong "
@@ -1247,11 +1248,12 @@ TUTORIAL_CONTENT = [
                         ],
                     },
                     {
-                        "title": "Cash Out [🛠]",
+                        "title": "Cash Out (retired) [🛠]",
                         "content": [
                             ("h1", "Cash Out [🛠]"),
+                            ("p", "This game is retired, so it's hidden. To play it, turn on QUEUE ROUND → Party Games → Show retired games."),
                             ("p", "Push your luck down a deck of anime. Each round has a category, like Aired in 2016, Made by "
-                                  "Bones or MAL score 7.5 or higher. Players: 3 or more."),
+                                  "Bones or MAL score 7.5 or higher. Players: 2 or more."),
                             ("h2", "How a round goes"),
                             ("ul", [
                                 "The round's deck is mostly anime that fit the category, and some that don't (8 of 28, by "
@@ -1285,7 +1287,7 @@ TUTORIAL_CONTENT = [
                         "content": [
                             ("h1", "Casting [🛠]"),
                             ("p", "Vote on an anime, then cast everyone as its characters, yourself included. Each role goes to "
-                                  "whoever most people cast in it. Players: 3 to 25."),
+                                  "whoever most people cast in it. Players: 2 to 25."),
                             ("h2", "How a round goes"),
                             ("ul", [
                                 "Six anime are on the screen: three popular, two less so, one obscure. Everyone votes for one on "
@@ -1310,11 +1312,48 @@ TUTORIAL_CONTENT = [
                         ],
                     },
                     {
+                        "title": "Doodle Chain [🛠]",
+                        "content": [
+                            ("h1", "Doodle Chain [🛠]"),
+                            ("p", "Drawing telephone with anime. Everyone starts a chain from an anime, the chains go round the "
+                                  "table, drawn and guessed in turn on the player page, then each one is shown on the screen, step "
+                                  "by step. Players: 3 to 12."),
+                            ("h2", "How a game goes"),
+                            ("ul", [
+                                "Everyone picks the anime their chain starts from, out of six: three well known, two middling and "
+                                "one obscure. With Own picks on (a setting), they can search for any anime instead.",
+                                "Each chain goes round the table: the next player draws the anime, the one after guesses the drawing "
+                                "by searching for any anime, the next draws that guess, and so on. With an even number of players, "
+                                "starters draw their own pick first; with an odd number, the next player does, so every chain ends "
+                                "on a guess.",
+                                "There's no clock. The screen shows each player's steps, what they're on and for how long, and who "
+                                "they're waiting for.",
+                                "A player who leaves has their steps skipped: a chain waiting on them ends there. Players who join "
+                                "late watch and play the next game.",
+                                "Once every chain is done, each is shown on the screen. An intro names whose chain is next and who "
+                                "it went through, and its starter starts it when everyone's ready. Then the anime it started from, "
+                                "each drawing replaying in a couple of seconds, each guess turning over after a moment with a check "
+                                "or a cross, then where it started beside "
+                                "where it ended. Its starter moves it on from their page, or back a step to see one again (within "
+                                "that chain); the host can too.",
+                                "The theme of the anime being drawn plays through the reveal, and changes when a guess gets "
+                                "another anime.",
+                            ]),
+                            ("h2", "Scoring"),
+                            ("ul", [
+                                "Each guess that gets the anime that was drawn scores for the guesser and the artist. Any season of "
+                                "the right anime counts.",
+                            ]),
+                            ("tip", "Doodle Chain: draw what the next player will recognise, not every detail."),
+                            ("p", "It uses the playlist's anime with cover art, one per franchise."),
+                        ],
+                    },
+                    {
                         "title": "Fake Title [🛠]",
                         "content": [
                             ("h1", "Fake Title [🛠]"),
                             ("p", "Each round shows the cover of an anime you probably haven't seen, with its title hidden. "
-                                  "Everyone makes up a title for it, then picks the real one from among the fakes. Players: 3 or more."),
+                                  "Everyone makes up a title for it, then picks the real one from among the fakes. Players: 2 or more."),
                             ("h2", "How a round goes"),
                             ("ul", [
                                 "Everyone writes a fake title on the player page.",
@@ -1339,7 +1378,7 @@ TUTORIAL_CONTENT = [
                         "content": [
                             ("h1", "Fan Art [🛠]"),
                             ("p", "Each round, one player (the artist) draws an anime on the player page while everyone else guesses it. "
-                                  "The drawing shows on the screen as it's made. Players: 3 or more."),
+                                  "The drawing shows on the screen as it's made. Players: 2 or more."),
                             ("h2", "How a round goes"),
                             ("ul", [
                                 "The artist picks one of three anime from the playlist: one well known, one middling and one obscure. They only see the titles.",
@@ -1353,7 +1392,7 @@ TUTORIAL_CONTENT = [
                             ]),
                             ("h2", "Scoring"),
                             ("ul", [
-                                "The first right guess scores the most, and each later right guess scores less.",
+                                "The first right guess scores the most, the second a little less, and any after that the least.",
                                 "The artist scores for each quarter of the guessers who get it, rounded up. Late arrivals count only if they guess.",
                             ]),
                         ],
@@ -1386,7 +1425,8 @@ TUTORIAL_CONTENT = [
                             ]),
                             ("h2", "Scoring"),
                             ("ul", [
-                                "A right guess in the first 30 seconds is worth 5 points, and 1 less for every 30 seconds after, never below 1. "
+                                "A quick right guess is worth 3 points. The guessing time is cut into three: 1 less in each third after "
+                                "the first (with 2 minutes, every 40 seconds), never below 1, and only 1 once the title hints show. "
                                 "The guesser and the clue giver both score it.",
                                 "A medium or hard anime adds a bonus: a small one for the guesser and a bigger one for the clue giver.",
                                 "If someone gets it, whoever had the most guesses used in comparisons scores too. Each guess counts once, and ties all score.",
@@ -1416,7 +1456,7 @@ TUTORIAL_CONTENT = [
                             ("h1", "Hot Takes [🛠]"),
                             ("p", "Everyone writes funny answers to anime prompts, like \"Write a review of Bleach\" or \"A rejected title for Frieren\". "
                                   "Then the answers go head to head, without names, and everyone who didn't write them votes for the one they like best. "
-                                  "Players: 4 or more."),
+                                  "Players: 3 or more."),
                             ("h2", "How a round goes"),
                             ("ul", [
                                 "Each prompt goes to two players. By default everyone writes one answer. With an odd number of players, "
@@ -1451,10 +1491,42 @@ TUTORIAL_CONTENT = [
                             ("h2", "Scoring"),
                             ("ul", [
                                 "Voting for the Imposter scores.",
-                                "When the Imposter is caught, each innocent player scores.",
-                                "A caught Imposter who guesses the anime scores.",
+                                "When the Imposter is caught, each innocent player scores, unless the Imposter then guesses the anime.",
+                                "A caught Imposter who guesses the anime scores instead.",
                                 "An Imposter who escapes scores, and scores more if nobody voted for them at all.",
                             ]),
+                        ],
+                    },
+                    {
+                        "title": "Key Frame [🛠]",
+                        "content": [
+                            ("h1", "Key Frame [🛠]"),
+                            ("p", "One frame of an opening is on the screen and its song plays with the video hidden. Everyone sets the "
+                                  "second they think the frame appears. Players: 1 or more."),
+                            ("h2", "How a round goes"),
+                            ("ul", [
+                                "Everyone picks a theme from ten of their own on the player page: mostly well known, with a few "
+                                "lesser known ones, and never the same anime offered to two players. You can change your pick until "
+                                "time's up.",
+                                "With Re-roll on, each player can swap all ten for new ones once a round. The old ones don't come back.",
+                                "The picks are played one after another, in a random order. The screen shows who picked each one.",
+                                "A theme's song starts a few seconds early, under a 3-2-1. Then 20 seconds of it play while the screen "
+                                "counts them. Tap the second you think the frame first appears; you can change it until the last "
+                                "countdown ends, 5 seconds after the part does.",
+                                "The seconds that count are the ones on the screen, so it doesn't matter if your stream is behind.",
+                                "Everyone's names land on the seconds they set, and the video plays. The points come in the moment the "
+                                "frame appears.",
+                                "Once every pick has been played, the round's scores are shown.",
+                                "A theme that can't be played is left out. If there's still time, its player can pick another.",
+                            ]),
+                            ("h2", "Scoring"),
+                            ("ul", [
+                                "The right second scores the most, then one second off, then two. Anything further off scores nothing.",
+                                "The game ends after a number of rounds, at a target score, or when you end it (settings).",
+                            ]),
+                            ("tip", "Key Frame: openings change shot with the music. Listen for where the frame would fit."),
+                            ("p", "It uses the playlist's anime with cover art and an opening or an ending, from your files or "
+                                  "streamed. Parts of a video you've censored are never used."),
                         ],
                     },
                     {
@@ -1462,7 +1534,7 @@ TUTORIAL_CONTENT = [
                         "content": [
                             ("h1", "Majority [🛠]"),
                             ("p", "Each round has a prompt like \"An anime with a vampire\". Everyone names an anime that fits, and the biggest group scores. "
-                                  "Anime from the same franchise count as the same answer. Players: 3 or more."),
+                                  "Anime from the same franchise count as the same answer. Players: 2 or more."),
                             ("h2", "How a round goes"),
                             ("ul", [
                                 "One player picks the prompt from three, or writes their own. With The host picks every prompt on, the host picks each time.",
@@ -1496,7 +1568,7 @@ TUTORIAL_CONTENT = [
                                 "With no chips, you have to take it. A choice is final once you tap it.",
                                 "Whoever takes an anime sees its year with everyone: the year rolls in, then its info shows. "
                                 "They then turn up the next one and decide first.",
-                                "Each turn has 10 seconds (a setting). Time's up passes for you while you have chips, and takes if you don't. "
+                                "Each turn has 10 seconds (a setting), and 5 more when a new anime has just come up. Time's up passes for you while you have chips, and takes if you don't. "
                                 "A player who's away is played the same way, so nobody wins by leaving.",
                                 "Each deck mixes well-known anime with deeper cuts, so most years have to be worked out from the cover, "
                                 "the theme and what's been taken.",
@@ -1558,7 +1630,7 @@ TUTORIAL_CONTENT = [
                         "content": [
                             ("h1", "Plot Points [🛠]"),
                             ("p", "Everyone sees a board of 16 words. Each round, one player (the Clue Giver) secretly chooses an anime and the two "
-                                  "words on the board it fits best. Everyone else sees the anime and picks the two words. Players: 3 or more."),
+                                  "words on the board it fits best. Everyone else sees the anime and picks the two words. Players: 2 or more."),
                             ("h2", "How a round goes"),
                             ("ul", [
                                 "The Clue Giver chooses from three anime from the playlist: one well known, one middling and one obscure. "
@@ -1573,7 +1645,7 @@ TUTORIAL_CONTENT = [
                             ]),
                             ("h2", "Scoring"),
                             ("ul", [
-                                "Each word a guesser finds scores.",
+                                "Each word a guesser finds scores, and finding both scores extra.",
                                 "The Clue Giver scores for each quarter of possible word matches, rounded up. Late arrivals count only if they pick.",
                             ]),
                         ],
@@ -1608,7 +1680,7 @@ TUTORIAL_CONTENT = [
                         "content": [
                             ("h1", "Safe Bet [🛠]"),
                             ("p", "Each round, one player (the namer) names as many anime as they can that fit a category, "
-                                  "and everyone else bets how many they'll manage. Players: 3 or more."),
+                                  "and everyone else bets how many they'll manage. Players: 2 or more."),
                             ("h2", "How a round goes"),
                             ("ul", [
                                 "The namer secretly picks a category from three; only the chosen one is shown.",
@@ -1623,7 +1695,7 @@ TUTORIAL_CONTENT = [
                             ("ul", [
                                 "The closest bet scores, over or under, and all tied bets score. An exact bet scores more.",
                                 "A setting switches to the closest bet without going over, where a bet over the count scores nothing.",
-                                "The namer scores for every bet under their count.",
+                                "The namer scores for each quarter of the bets under their count, rounded up, and a bonus if every bet is.",
                             ]),
                         ],
                     },
@@ -1673,11 +1745,12 @@ TUTORIAL_CONTENT = [
                         ],
                     },
                     {
-                        "title": "Vibe Check [🛠]",
+                        "title": "Vibe Check (retired) [🛠]",
                         "content": [
                             ("h1", "Vibe Check [🛠]"),
+                            ("p", "This game is retired, so it's hidden. To play it, turn on QUEUE ROUND → Party Games → Show retired games."),
                             ("p", "Each round has a word that isn't a fact, like \"Cozy\", \"Overrated\" or \"Rainy Day\", and a board of anime "
-                                  "from the playlist. Everyone picks the anime they think the others will link to the word. Players: 3 or more."),
+                                  "from the playlist. Everyone picks the anime they think the others will link to the word. Players: 2 or more."),
                             ("h2", "How a round goes"),
                             ("ul", [
                                 "The board has 14 anime, one per franchise, mixing well known, middling and obscure ones. None has the word in its title. "
@@ -1698,9 +1771,10 @@ TUTORIAL_CONTENT = [
                         ],
                     },
                     {
-                        "title": "Who'd Win? [🛠]",
+                        "title": "Who'd Win? (retired) [🛠]",
                         "content": [
                             ("h1", "Who'd Win? [🛠]"),
+                            ("p", "This game is retired, so it's hidden. To play it, turn on QUEUE ROUND → Party Games → Show retired games."),
                             ("p", "Two anime characters go head to head over a secret prompt, like \"Who'd make the best babysitter?\". "
                                   "The two players argue it out, everyone else votes, and the winner stays on as champion. Players: 3 or more."),
                             ("h2", "How a matchup goes"),
@@ -1731,7 +1805,7 @@ TUTORIAL_CONTENT = [
                         "content": [
                             ("h1", "Witness [🛠]"),
                             ("p", "A lineup of 12 anime characters, and one player, the witness, who secretly knows which of them is "
-                                  "the target. Everyone else narrows it down from the witness's yes-or-no answers. Players: 3 or more."),
+                                  "the target. Everyone else narrows it down from the witness's yes-or-no answers. Players: 2 or more."),
                             ("h2", "How a case goes"),
                             ("ul", [
                                 "The witness sees the target on their player page, picks one of three questions about personality, "
@@ -1760,7 +1834,7 @@ TUTORIAL_CONTENT = [
                         "title": "Settings [🛠]",
                         "content": [
                             ("h1", "Party Game Settings [🛠]"),
-                            ("p", "Each party game has its own settings window under QUEUE → Party Games → Settings:"),
+                            ("p", "Each party game has its own settings window under QUEUE ROUND → Party Games → Settings:"),
                             ("ul", [
                                 "Timers, in seconds, for each step of a round.",
                                 "Points for each way of scoring.",
@@ -1859,7 +1933,7 @@ TUTORIAL_CONTENT = [
                 "content": [
                     ("h1", "Multiple Choice [🛠]"),
                     ("p", "Guess the anime from 4 titles, labelled A to D. "
-                          "The wrong ones are similar anime (shared studios and tags), never from the same series."),
+                          "The wrong ones are similar anime (studio, tags and how close they aired), never from the same series."),
                     ("ul", [
                         "Worth 2 points, or 1 in lightning rounds.",
                         "Good for players who know the anime but can't recall its name.",
@@ -2615,6 +2689,54 @@ TUTORIAL_CONTENT = [
 ]
 
 
+_UNFINISHED = "[WORK IN PROGRESS]"
+_MOST_RESULTS = 30      # rows a search shows: a row for every page with "the" in it is slow to draw
+
+
+def _plain_title(title):
+    return title.replace(" [🛠]", "")
+
+
+def _page_text(content):
+    """A page's text for searching, without the unfinished marks."""
+    parts = []
+    for item in content:
+        for value in item[1:]:
+            parts.extend([value] if isinstance(value, str) else value)
+    return " ".join(parts).replace(_UNFINISHED, "").replace("[🛠]", "").lower()
+
+
+def search_pages(pages, query):
+    """Indexes of the (title, path, content) pages that have every word of the query, best first.
+
+    Titles count most, then the section a page is in, then its text; written pages come before unfinished ones.
+    """
+    query = " ".join(query.lower().split())
+    words = query.split()
+    if len(query) < 2:
+        return []
+    found = []
+    for index, (title, path, content) in enumerate(pages):
+        title = _plain_title(title).lower()
+        section = " ".join(path).lower()
+        text = _page_text(content)
+        if not all(word in title or word in section or word in text for word in words):
+            continue
+        if title.startswith(query):
+            rank = 0
+        elif all(word in title for word in words):
+            rank = 1
+        elif query in text:
+            rank = 2
+        elif all(word in text for word in words):
+            rank = 3
+        else:
+            rank = 4
+        unfinished = any(_UNFINISHED in str(item) for item in content)
+        found.append((rank, unfinished, index))
+    return [index for *_, index in sorted(found)]
+
+
 def show_tutorial_popup(root, *, bg_color, hl_color, root_font,
                         get_window_pos, is_shown, on_close):
     """Opens the Help & Tutorial window with a sidebar-driven layout.
@@ -2685,11 +2807,30 @@ def show_tutorial_popup(root, *, bg_color, hl_color, root_font,
     sidebar_frame.pack(side="left", fill="y")
     sidebar_frame.pack_propagate(False)
 
+    search_bar = tk.Frame(sidebar_frame, bg=_SIDEBAR_BG, padx=scl(6, 'UI'), pady=scl(6, 'UI'))
+    search_bar.pack(side="top", fill="x")
+    tk.Label(search_bar, text="🔍", bg=_SIDEBAR_BG, fg="#cccccc", font=_SUB_FONT).pack(side="left")
+    search_text = tk.StringVar(_tutorial_window)
+    # A tk.Entry: the app's keyboard shortcuts stay quiet while one has the focus.
+    search_entry = tk.Entry(
+        search_bar, textvariable=search_text, bg="black", fg="white", insertbackground="white",
+        font=_SUB_FONT, relief="flat", highlightthickness=scl(1, 'UI'),
+        highlightcolor=hl_color, highlightbackground="gray35")
+    clear_btn = tk.Button(
+        search_bar, text="✕", bg=_SIDEBAR_BG, fg="#cccccc", font=_SUB_FONT, relief="flat", bd=0,
+        activebackground=_HOVER_BG, activeforeground="white", cursor="hand2",
+        command=lambda: search_text.set(""))
+    search_entry.pack(side="left", fill="x", expand=True, padx=(scl(4, 'UI'), 0), ipady=scl(2, 'UI'))
+
     sidebar_canvas = tk.Canvas(sidebar_frame, bg=_SIDEBAR_BG, highlightthickness=0)
     sidebar_scroll = tk.Scrollbar(sidebar_frame, orient="vertical", command=sidebar_canvas.yview)
     sidebar_canvas.configure(yscrollcommand=sidebar_scroll.set)
     sidebar_inner = tk.Frame(sidebar_canvas, bg=_SIDEBAR_BG)
     _sid_win = sidebar_canvas.create_window((0, 0), window=sidebar_inner, anchor="nw")
+    # One or the other shows: every page as a tree, or the pages a search found
+    tree_frame = tk.Frame(sidebar_inner, bg=_SIDEBAR_BG)
+    tree_frame.pack(fill="x")
+    results_frame = tk.Frame(sidebar_inner, bg=_SIDEBAR_BG)
     sidebar_scroll.pack(side="right", fill="y")
     sidebar_canvas.pack(side="left", fill="both", expand=True)
 
@@ -2750,6 +2891,7 @@ def show_tutorial_popup(root, *, bg_color, hl_color, root_font,
         lmargin1=scl(10, 'UI'), lmargin2=scl(10, 'UI'), rmargin=scl(10, 'UI'))
     content_text.tag_configure("sep_space",
         font=(root_font[0], 5), spacing1=2, spacing3=2)
+    content_text.tag_configure("found", background="#ffd54a", foreground="black")
 
     # ── Content renderer ──────────────────────────────────────────────────────
     def _render_content(content_list):
@@ -2779,6 +2921,7 @@ def show_tutorial_popup(root, *, bg_color, hl_color, root_font,
     # ── Sidebar state ─────────────────────────────────────────────────────────
     _all_btns   = []        # list of (button, is_top_level)
     _nav_pages  = []        # ordered list of (btn, content, expanders) for content nodes
+    _page_info  = []        # the same pages as (title, path, content), for searching
     _nav_index  = [0]
 
     def _deselect_all():
@@ -2793,7 +2936,7 @@ def show_tutorial_popup(root, *, bg_color, hl_color, root_font,
         sidebar_canvas.configure(scrollregion=sidebar_canvas.bbox("all"))
 
     def _scroll_sidebar_to(btn):
-        """Scroll the sidebar just far enough to show a button."""
+        """Scroll the sidebar just far enough to show a button (or a search result)."""
         sidebar_inner.update_idletasks()
         _update_scrollregion()
         total = sidebar_inner.winfo_height()
@@ -2816,12 +2959,119 @@ def show_tutorial_popup(root, *, bg_color, hl_color, root_font,
         _deselect_all()
         btn.config(bg=_SEL_BG, fg="white")
         _render_content(content)
-        _scroll_sidebar_to(btn)
+        if _searching():
+            _mark_words()
+            _select_result()
+        else:
+            _scroll_sidebar_to(btn)
         prev_btn.config(state=tk.NORMAL if idx > 0 else tk.DISABLED)
         next_btn.config(state=tk.NORMAL if idx < len(_nav_pages) - 1 else tk.DISABLED)
 
+    # ── Search ────────────────────────────────────────────────────────────────
+    _results = {}           # page index -> its row, best match first
+
+    def _searching():
+        return bool(search_text.get().strip())
+
+    def _mark_words():
+        """Highlight the searched words on the page, and scroll to the first one."""
+        content_text.tag_remove("found", "1.0", tk.END)
+        for word in (word for word in search_text.get().split() if len(word) > 1):
+            at = content_text.search(word, "1.0", tk.END, nocase=True)
+            while at:
+                end = f"{at}+{len(word)}c"
+                content_text.tag_add("found", at, end)
+                at = content_text.search(word, end, tk.END, nocase=True)
+        first = content_text.tag_nextrange("found", "1.0")
+        if first:
+            content_text.see(first[0])
+
+    def _color_row(row, color):
+        for widget in (row, *row.winfo_children()):
+            widget.config(bg=color)
+
+    def _select_result():
+        for index, row in _results.items():
+            _color_row(row, _SEL_BG if index == _nav_index[0] else _SIDEBAR_BG)
+        if _nav_index[0] in _results:
+            _scroll_sidebar_to(_results[_nav_index[0]])
+
+    def _add_result(index):
+        title, path, _content = _page_info[index]
+        row = tk.Frame(results_frame, bg=_SIDEBAR_BG, padx=scl(10, 'UI'), pady=scl(4, 'UI'), cursor="hand2")
+        row.pack(fill="x")
+        wrap = scl(185, 'UI')
+        tk.Label(row, text=_plain_title(title), bg=_SIDEBAR_BG, fg="white", anchor="w", justify="left",
+                 wraplength=wrap, font=(*_SUB_FONT, "bold")).pack(fill="x")
+        if path:
+            tk.Label(row, text=" → ".join(path), bg=_SIDEBAR_BG, fg="#aaaaaa", anchor="w", justify="left",
+                     wraplength=wrap, font=(root_font[0], root_font[1] - 1)).pack(fill="x")
+
+        def hover(color):
+            if index != _nav_index[0]:
+                _color_row(row, color)
+
+        for widget in (row, *row.winfo_children()):
+            widget.bind("<Button-1>", lambda e: _go_to_page(index))
+            widget.bind("<MouseWheel>", _sidebar_mousewheel)
+            widget.bind("<Enter>", lambda e: hover(_HOVER_BG))
+            widget.bind("<Leave>", lambda e: hover(_SIDEBAR_BG))
+        _results[index] = row
+
+    def _search(*_):
+        for widget in results_frame.winfo_children():
+            widget.destroy()
+        _results.clear()
+        if not _searching():
+            clear_btn.pack_forget()
+            results_frame.pack_forget()
+            tree_frame.pack(fill="x")
+            content_text.tag_remove("found", "1.0", tk.END)
+            _scroll_sidebar_to(_nav_pages[_nav_index[0]][0])
+            return
+        clear_btn.pack(side="right")
+        tree_frame.pack_forget()
+        results_frame.pack(fill="x")
+        found = search_pages(_page_info, search_text.get())
+        count = "Nothing found" if not found else "1 page" if len(found) == 1 else f"{len(found)} pages"
+        if len(found) > _MOST_RESULTS:
+            count = f"Best {_MOST_RESULTS} of {len(found)} pages"
+        if len(search_text.get().strip()) < 2:
+            count = "Keep typing…"
+        tk.Label(results_frame, text=count, bg=_SIDEBAR_BG, fg="#aaaaaa", anchor="w", font=_SUB_FONT,
+                 padx=scl(10, 'UI')).pack(fill="x")
+        for index in found[:_MOST_RESULTS]:
+            _add_result(index)
+        sidebar_inner.update_idletasks()
+        _update_scrollregion()
+        sidebar_canvas.yview_moveto(0)
+        _mark_words()
+        for index, row in _results.items():
+            if index == _nav_index[0]:
+                _color_row(row, _SEL_BG)
+
+    def _step_result(step):
+        """Open the next or previous result: the first one if the open page isn't a result."""
+        order = list(_results)
+        if order:
+            here = order.index(_nav_index[0]) + step if _nav_index[0] in _results else 0
+            _go_to_page(order[max(0, min(here, len(order) - 1))])
+        return "break"
+
+    def _focus_search(event=None):
+        search_entry.focus_set()
+        search_entry.select_range(0, tk.END)
+        return "break"
+
+    search_text.trace_add("write", _search)
+    search_entry.bind("<Return>", lambda e: _step_result(1))
+    search_entry.bind("<Down>", lambda e: _step_result(1))
+    search_entry.bind("<Up>", lambda e: _step_result(-1))
+    search_entry.bind("<Escape>", lambda e: search_text.set(""))
+    _tutorial_window.bind("<Control-f>", _focus_search)
+
     # ── Recursive tree builder ─────────────────────────────────────────────────
-    def _build_tree(parent, nodes, level=0, expanders=()):
+    def _build_tree(parent, nodes, level=0, expanders=(), path=()):
         indent = "  " * (level + 1)
         for node in nodes:
             title   = node.get("title", "")
@@ -2875,9 +3125,10 @@ def show_tutorial_popup(root, *, bg_color, hl_color, root_font,
             if content:
                 page = len(_nav_pages)
                 _nav_pages.append((btn, content, own_expanders))
+                _page_info.append((title, path, content))
 
             if subs:
-                _build_tree(children_frame, subs, level + 1, own_expanders)
+                _build_tree(children_frame, subs, level + 1, own_expanders, (*path, _plain_title(title)))
 
                 def _click(p=page, col=_col, set_collapsed=_set_collapsed):
                     # Clicking opens the section; clicking the page you're already on folds it.
@@ -2896,7 +3147,7 @@ def show_tutorial_popup(root, *, bg_color, hl_color, root_font,
                 lambda e, b=btn: b.config(bg=_SIDEBAR_BG) if b.cget("bg") == _HOVER_BG else None)
             btn.bind("<MouseWheel>", _sidebar_mousewheel)
 
-    _build_tree(sidebar_inner, TUTORIAL_CONTENT)
+    _build_tree(tree_frame, TUTORIAL_CONTENT)
     sidebar_inner.update_idletasks()
     sidebar_canvas.configure(scrollregion=sidebar_canvas.bbox("all"))
 
